@@ -11,9 +11,18 @@ import { check, CoordValid, LocTypeValid, NumberPositive, SeqTypeValid, SpotAnim
 import World from '#/engine/World.js';
 import { simCrowdPhantom } from '#/simcrowd.js';
 import Environment from '#/util/Environment.js';
+import { secureRandom } from '#/util/SecureRandom.js';
 import Midi from '#/cache/midi/Midi.js';
 
+// rs-sdk: identifies this server process. map_clock restarts from 0 on every boot, so content
+// that stores a tick in a saved varp pairs it with this to tell which boot the tick belongs to.
+const BOOT_ID: number = Math.floor((performance.timeOrigin + performance.now()) / 1000) & 0x7fffffff;
+
 const ServerOps: CommandHandlers = {
+    [ScriptOpcode.MAP_BOOT]: state => {
+        state.pushInt(BOOT_ID);
+    },
+
     [ScriptOpcode.MAP_CLOCK]: state => {
         state.pushInt(World.currentTick);
     },
@@ -220,8 +229,9 @@ const ServerOps: CommandHandlers = {
             for (let z = -8; z <= 0; z += 8) {
                 for (const loc of World.gameMap.getZone(coord.x + x, coord.z + z, coord.level).getAllLocsUnsafe()) {
                     const type = check(loc.type, LocTypeValid);
+                    const type2 = check(loc.type2, LocTypeValid); // loc_change can leave the base and current types with different active values
 
-                    if (type.active !== 1) {
+                    if (type.active !== 1 && type2.active !== 1) {
                         continue;
                     }
 
@@ -333,7 +343,7 @@ const ServerOps: CommandHandlers = {
             return;
         }
         // Uniform roll among the collected candidates.
-        state.pushInt(eligible[Math.floor(Math.random() * eligible.length)]);
+        state.pushInt(eligible[Math.floor(secureRandom() * eligible.length)]);
     },
 
     [ScriptOpcode.MAP_MULTIWAY]: state => {

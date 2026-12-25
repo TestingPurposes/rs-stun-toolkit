@@ -28,17 +28,17 @@ import { tempBlockStep, leafWallList } from '../leaf-walls.js';
  *   noRouteBail QLIB_NOROUTE_BAIL=0   walkOp gives up after 3 plans in a row found no route (was: re-plan every tick to maxTicks)
  *   learnSteps  QLIB_LEARN_STEPS=0    walkOp walls a step the server keeps refusing (no known door explains it) for that walk
  *   finishPages QLIB_TELE_PAGES=0     tele() finishes/closes an open dialog and waits out a same-tick CLOSE_MODAL before the click
- *   walkClear   QLIB_WALK_CLEAR=1     walkOp sends a pure walk (no door op / finalOp in that flush) as MOVE_GAMECLICK (385a; opt-in since fix 391)
+ *   walkClear   QLIB_WALK_CLEAR=1     walkOp sends a pure walk (no door op / finalOp in that flush) as MOVE_GAMECLICK (385a; opt-in since an earlier fix)
  */
 export const QLIB = {
     doorAware: process.env.QLIB_DOOR_AWARE !== '0',
     noRouteBail: process.env.QLIB_NOROUTE_BAIL !== '0',
     learnSteps: process.env.QLIB_LEARN_STEPS !== '0',
     finishPages: process.env.QLIB_TELE_PAGES !== '0',
-    // session 11 fix 391 (qx315-324 @99bdb995: 385a as a global default killed the main in Eadgar 4/10 (A/B e391a-g): a
+    // (a sim run: 385a as a global default killed the main in Eadgar 4/10 (A/B e391a-g): a
     // 'done' check that passes on the door tile before the server ran the door op lost that op to the next GAMECLICK walk).
     // 385a is now OPT-IN: legends segC turns it on for its own walks (seg-c.ts segC wrapper); QLIB_WALK_CLEAR=1 forces it on.
-    walkClear: process.env.QLIB_WALK_CLEAR === '1',   // session 11 fix 385a
+    walkClear: process.env.QLIB_WALK_CLEAR === '1',
 };
 
 export type Tile = { x: number; z: number };
@@ -79,6 +79,15 @@ export function dropAllOf(bot: SpeedBot, objs: Array<number | string>): number {
     return n;
 }
 export function log(bot: SpeedBot, t0: number, s: string): void { console.log(`[q +${String(bot.tickCount - t0).padStart(4)}] ${s}`); }
+/** fix wh-resume (a bot Witch's House wedged 2 x 2,500 t with no module line in the route log): a sink for the
+ *  module lines the route log must show. route-lib setLogFile installs it; logRoute = log + the sink (console once). */
+let ROUTE_SINK: ((line: string) => void) | null = null;
+export function setRouteSink(f: ((line: string) => void) | null): void { ROUTE_SINK = f; }
+export function logRoute(bot: SpeedBot, t0: number, s: string): void {
+    const line = `[q +${String(bot.tickCount - t0).padStart(4)}] ${s}`;
+    console.log(line);
+    if (ROUTE_SINK) { try { ROUTE_SINK(line); } catch { /* ignore */ } }
+}
 
 /** Compress 1-tile steps (starting AFTER `from`) to turning points (copy of core's private helper). */
 export function turning(from: Tile, steps: Tile[]): Tile[] {
@@ -143,10 +152,10 @@ export function closedDoorOnRoute(bot: SpeedBot, level: number, route: Tile[], f
         for (const t of [a, b, ...corners]) {
             const cd = tr.closedDoorAt(level, t.x, t.z);
             if (!cd) continue;
-            // session 11 fix 394 (qx327-331/334 'dimintheis finish: npc 664 not opened', 81469d9e): a door whose STATIC placement is
+            // ('dimintheis finish: npc 664 not opened'): a door whose STATIC placement is
             // its OPEN leaf (Dimintheis 1531@3278,3404 a3) has no navgrid geometry at the live CLOSED leaf's tile (1530@3277,3404 a2),
             // so the 'door ON the route' rule flagged the step INTO that tile and every op went out from the tile before it (diagonal /
-            // wrong side = never in reach; simdoors boot-closed seeds failed 5/6; fix 393 removed the accident that hid it). Take the
+            // wrong side = never in reach; simdoors boot-closed seeds failed 5/6; an earlier fix removed the accident that hid it). Take the
             // edge from the zone stream (liveLocInfo shape/angle): the door is met on the step that CROSSES it. QLIB_LIVE_DOORGEO=0 reverts.
             const li = process.env.QLIB_LIVE_DOORGEO !== '0' ? bot.liveLocInfo.get(`${level},${t.x},${t.z}`) : undefined;
             const geo = n.getDoorAt(level, t.x, t.z) ?? (li && li.id === cd.locId && li.shape >= 0 && li.angle >= 0 ? { x: t.x, z: t.z, shape: li.shape, angle: li.angle } : undefined);
@@ -204,7 +213,7 @@ export function approachNpc(bot: SpeedBot, n: NpcRef, send: () => void, o: { doo
         // stop on the last tile before the npc's own tile
         while (dense.length && cheb(dense[dense.length - 1]!, n) === 0) dense.pop();
         tiles = dense.length;
-        // session 11 fix 347 (qx135p witchpot 'rat: kill/loot not done', 244 t: the rat on the doorway tile 2956,3205, us
+        // (a sim run witchpot 'rat: kill/loot not done', 244 t: the rat on the doorway tile 2956,3205, us
         // outside at 2956,3206, door 1530 closed between; findLongPath steps through the door, the npc's own tile is popped,
         // dense is empty, so this check never ran and every OPNPC was parked behind the door, optrace 'apcalled false' 310 t):
         // an npc one step away across a closed door counts too (route [me, npc]); goOpenDoor ops it from here. WP_DOORNPC=0 reverts.
@@ -223,7 +232,7 @@ export function approachNpc(bot: SpeedBot, n: NpcRef, send: () => void, o: { doo
             if (off) { bot.sendRoute([off], true); tiles = 1; }
         }
     }
-    // FINAL3 (PX3, ported from FINAL8): a level-up page left open by the last xp drop (spell, potion, quest reward)
+    // a sim run (PX3, ported from a sim run): a level-up page left open by the last xp drop (spell, potion, quest reward)
     // blocks the interaction; core sendRoute continues it before a MOVE, but an adjacent op sends no MOVE: continue it here
     // (also the objbox unlock page and the wilderness warning)
     clearBlockers(bot);
@@ -293,7 +302,7 @@ export function routeToLocD(bot: SpeedBot, loc: locScene.SceneLoc, stand?: Tile)
 export function opLocGo(bot: SpeedBot, loc: locScene.SceneLoc, op = 1, stand?: Tile): number {
     const r = routeToLocD(bot, loc, stand);
     if (r.opened) return r.tiles;   // a closed door first: the loc op would be discarded behind it (re-try next call)
-    clearBlockers(bot);   // FINAL3 (PX3): as opNpcGo
+    clearBlockers(bot);   // a sim run (PX3): as opNpcGo
     bot.opLoc(loc.x, loc.z, loc.id, op); bot.queueFlush();
     return r.tiles;
 }
@@ -302,7 +311,7 @@ export function useOnLocGo(bot: SpeedBot, obj: number | string, loc: locScene.Sc
     if (slot < 0) throw new Error(`useOnLocGo: ${obj} not held`);
     const r = routeToLocD(bot, loc, stand);
     if (r.opened) return r.tiles;
-    clearBlockers(bot);   // FINAL3 (PX3): as opNpcGo
+    clearBlockers(bot);   // a sim run (PX3): as opNpcGo
     bot.useItemOnLoc(loc.x, loc.z, loc.id, id, slot); bot.queueFlush();
     return r.tiles;
 }
@@ -316,6 +325,7 @@ export function pickupGo(bot: SpeedBot, obj: number | string, at: Tile): number 
         tiles = dense.length;
         if (dense.length) bot.sendRoute(turning(me, dense), true);
     }
+    if (bot.free() === 0 && bot.count(id) <= 0 && bot.tickCount - ((bot as any).__fullPickTick ?? -100) >= 100) { (bot as any).__fullPickTick = bot.tickCount; console.log(`[op-nudge] pickup ${objDebugName(id)}@${at.x},${at.z}: the pack is full (28/28), the game will refuse it`); }
     bot.opObj(at.x, at.z, id, 3); bot.queueFlush();
     return tiles;
 }
@@ -376,23 +386,33 @@ export async function talk(bot: SpeedBot, type: number | number[], plan: FTok[],
     if (o.noOp) opTick = t0;
     const snap = new Map(bot.ifText);
     const freshText = () => { for (const [k, v] of bot.ifText) if (snap.get(k) !== v && o.firstText!.test(v)) return true; return false; };
-    // session 10 (generic drop-proofing): a reconnect closes every modal server-side and kills the npc script that waited
+    // (generic drop-proofing): a reconnect closes every modal server-side and kills the npc script that waited
     // on a page; the dialog is gone and done() never comes. After a reconnect with the dialog closed and not done: OPNPC
     // again and answer adaptively (the npc may now be at a later stage, so the blind plan is not re-sent). Q_TALK_REOP=0 = old.
     const acct = String((bot as any).loginUser ?? '').toLowerCase();
     let rc = reconnectsOf(acct), reopened = 0;
+    // an npc hit closes the dialog (upstream: hits use a strong queue, which no longer waits for the page):
+    // closed for 4 t without done() while something is fighting us -> talk again. Q_TALK_HIT=0 = off.
+    const dmg0 = bot.damageTaken; let shutAt = -1, hitReopens = 0, foeSeen = false;   // foeSeen: a blocked hit does no damage and the attacker may be gone again
+    const attacked = () => bot.damageTaken > dmg0 || Array.from({ length: bot.npcCount }, (_, i) => bot.npcs[bot.npcIndices[i]!] as any).some(q => q && !(Array.isArray(type) ? type : [type]).includes(q.typeId) && (q.faceEntity ?? -1) >= 32768);
     while (bot.tickCount - t0 < maxTicks && !bot.disposed) {
         if (done()) return { ok: true, ticks: bot.tickCount - t0, firstPage };
         if (sentTick >= 0 && !o.noOp && reconnectsOf(acct) !== rc && bot.chatModalId === -1 && process.env.Q_TALK_REOP !== '0' && reopened < 3) {
             rc = reconnectsOf(acct); reopened++; sentTick = -1; opTick = -100;
             console.log(`[q] ${o.label ?? 'talk'}: reconnect during the talk, dialog gone: re-opening (${reopened})`);
         }
-        // session 11 fix 298b Q_TALK_REOP2 (qx53m/qyy06m: the dialog re-opened after a reconnect was closed again 1 t later by
+        // Q_TALK_REOP2 (the dialog re-opened after a reconnect was closed again 1 t later by
         // the post-reconnect run button (if_close, see 298a); the reopen above fires once per reconnect, so the talk then
         // idled to its limit): after a reopen, a dialog that closed again without done() is re-opened too (same < 3 cap). =0 reverts.
         else if (reopened > 0 && sentTick >= 0 && !o.noOp && bot.chatModalId === -1 && bot.mainModalId === -1 && bot.tickCount - sentTick >= 3 && process.env.Q_TALK_REOP2 !== '0' && reopened < 3) {
             reopened++; sentTick = -1; opTick = -100;
             console.log(`[q] ${o.label ?? 'talk'}: re-opened dialog closed again without the result: re-opening (${reopened})`);
+        }
+        if (sentTick < 0 || inDialog(bot)) shutAt = -1; else if (shutAt < 0) shutAt = bot.tickCount;
+        if (sentTick < 0) foeSeen = false; else if (!foeSeen) foeSeen = attacked();
+        if (shutAt >= 0 && !o.noOp && bot.tickCount - shutAt >= 4 && hitReopens < 10 && process.env.Q_TALK_HIT !== '0' && foeSeen) {
+            hitReopens++; reopened = Math.max(reopened, 1); sentTick = -1; opTick = -100; shutAt = -1;
+            console.log(`[q] ${o.label ?? 'talk'}: a hit closed the dialog: talking again (${hitReopens})`);
         }
         if (sentTick < 0) {
             if (inDialog(bot) && (reopened > 0 || !o.firstText || freshText())) {
@@ -641,11 +661,11 @@ export async function walkOp(bot: SpeedBot, dest: Tile, finalOp: (() => void | b
                 continue;
             }
             if (replans >= Math.max(closeAfter, 20)) { if (o.log !== false) console.log(`[q] walkOp(${dest.x},${dest.z}) wedged at (${me.x},${me.z}) npcs near: ${npcsOf(bot, [...new Set(Array.from({ length: bot.npcCount }, (_, i) => bot.npcs[bot.npcIndices[i]!]?.typeId ?? -1))]).filter(q => q.d <= 3).map(q => q.type + '@' + q.x + ',' + q.z).join(' ')}`); return false; }
-            const prevNext = route && stall >= replanAt ? route[Math.min(route.length - 1, idx + 1)] : null;
+            const prevNext: Tile | null = route && stall >= replanAt ? route[Math.min(route.length - 1, idx + 1)] : null;
             route = prevNext ? withNpcBlocks(bot, level, () => detour(me, prevNext)) ?? plan(me) : plan(me); replans++; idx = 0; sentEndIdx = -1;
             if (!route) {
                 // NO ROUTE (QLIB.noRouteBail): 3 plans in a row found nothing -> give up instead of re-planning every tick
-                // session 6 (allchaos qt12/qt13: Sea Slug platform 2 tiles, Tourist Trap mine, Blue Moon inn): an OPEN door/gate's leaf
+                // (a chaos run: Sea Slug platform 2 tiles, Tourist Trap mine, Blue Moon inn): an OPEN door/gate's leaf
                 // walls the only way (the planner treats live leaves as walls): before giving up, close one next to us and re-plan
                 // (at most twice per walk). QLIB_NOROUTE_CLOSE=0 reverts.
                 if (bail && nullPlans >= 2 && noRouteCloses < 2 && process.env.QLIB_NOROUTE_CLOSE !== '0') {
@@ -678,10 +698,16 @@ export async function walkOp(bot: SpeedBot, dest: Tile, finalOp: (() => void | b
             await bot.tick(1); continue;
         }
         if (opPending && finalOp && !door) { opPending = finalOp() === false; bot.queueFlush(); }   // target came into view
+        // op-nudge: beside a target whose own tile cannot be walked on there is no step left to carry the op: send it alone, again after 15 t without an answer
+        else if (finalOp && !door && idx === route.length - 1 && cheb(me, dest) <= Math.max(near, 1) && bot.chatModalId === -1 && bot.mainModalId === -1 && process.env.QLIB_OP_AT_END !== '0'
+            && (opSentTick === -100 || (stall >= 4 && bot.tickCount - opSentTick >= 15))) {
+            if (opSentTick !== -100 && o.log !== false) console.log(`[op-nudge] walkOp(${dest.x},${dest.z}): no answer for ${bot.tickCount - opSentTick} t at (${me.x},${me.z}), op sent again`);
+            opPending = finalOp() === false; opSentTick = bot.tickCount; bot.queueFlush();
+        }
         const remaining = sentEndIdx - idx;
         if (sentEndIdx < 0 || (sentEndIdx !== segEnd && remaining <= 4) || stall >= 2) {
             const steps = route.slice(idx + 1, segEnd + 1);
-            // session 11 fix 385a (qx312m retry: 'walk gujuo spot' from (2823,2926) sat 20 t while a Jungle Savage fight held the
+            // (a sim run retry: 'walk gujuo spot' from (2823,2926) sat 20 t while a Jungle Savage fight held the
             // bot (engine 't62674-62718 interact op 4 npc 931 target kept | steps 0 wp false'), the refused-step learner walled all
             // 4 steps -> 'no route' -> ROUTE STOPPED): a MOVE_OPCLICK never clears the engine interaction (MoveClickHandler:
             // clearPendingAction only for a plain click; upstream = live), so an attack / auto-retaliate target outlives every
@@ -828,13 +854,13 @@ export async function addWalls(walls: Wall[]): Promise<void> {
     }
 }
 
-/** session 11 fix 393 (user: 'we can run through most npcs'): the engine gives every npc blockwalk=npc by default, which sets
+/** (user: 'we can run through most npcs'): the engine gives every npc blockwalk=npc by default, which sets
  *  only NPC_OCC; a player's step checks BLOCK_NPC_AND_PLAYERS (Player.ts:776), set only by blockwalk=all (World.ts:1683).
  *  So only these 26 types block a player (content *.npc blockwalk=all, ids from pack/npc.pack): black_knight_titan,
  *  boulder_legends/upass, castlewars barricades x4, crane_posessed_mine, eadgar_storeroom_guard, flytrap, hauntedmine carts
  *  + boss cart, ikov firewarrior/guardians, kittens_mew, mm aberab/elder guards/trapdoor guard/trefaji, nasty trees. */
 export const BLOCKWALK_ALL = new Set<number>([221, 939, 986, 1533, 1535, 1532, 1534, 1542, 1150, 151, 1544, 1545, 1546, 1547, 1548, 277, 275, 274, 767, 1432, 1461, 1462, 1460, 1431, 152, 1226]);
-/** Run a planner query with the visible PLAYER-BLOCKING npcs' tiles marked blocked (fix 393: only BLOCKWALK_ALL types;
+/** Run a planner query with the visible PLAYER-BLOCKING npcs' tiles marked blocked (only BLOCKWALK_ALL types;
  *  QLIB_NPC_BLOCK_ALL=1 restores the old 'every visible npc' rule). Tiles already blocked statically are left alone. */
 export function withNpcBlocks<T>(bot: SpeedBot, level: number, fn: () => T): T {
     const me = bot.tile(); const added: Tile[] = []; const allNpcs = process.env.QLIB_NPC_BLOCK_ALL === '1';
@@ -852,7 +878,7 @@ export function openLoc(l: { x: number; z: number; level?: number; width?: numbe
 
 // ---------------------------------------------------------------------------------------------------------
 // situation(): one-line diagnostic snapshot for stalls/aborts. Says WHERE the
-// trainee is, what is open, which npcs stand around, and the LIVE state of every door/gate near it (the static map and the
+// account is, what is open, which npcs stand around, and the LIVE state of every door/gate near it (the static map and the
 // planners treat doors as open; on the demo other players open and close them), plus the last game messages.
 // ---------------------------------------------------------------------------------------------------------
 let DIAG_DOORS: Record<string, { state: 'open' | 'closed'; pair: number | null }> | null = null;
@@ -879,8 +905,9 @@ export function situation(bot: SpeedBot, radius = 6): string {
             const n = bot.npcs[bot.npcIndices[i]!]; if (!n) continue; const t = bot.npcTileOf(n); const d = cheb(t, me);
             if (d <= radius + 2) npcs.push(`${locScene.npcName(n.typeId) || n.typeId}#${n.typeId}@${t.x},${t.z} d${d}`);
         }
+        // (LIVE: 'msgs: []'): getChat's default is PLAYER chat only; type 0 = the server's game messages
         let msgs: string[] = [];
-        try { msgs = (bot as any).getChat({ limit: 4 }).map((m: any) => `${m.sender ? m.sender + ': ' : ''}${m.text}`); } catch { /* no chat log */ }
+        try { msgs = (bot as any).getChat({ limit: 4, types: [0, 1, 2, 3, 6, 7], includeSelf: true }).map((m: any) => `${m.sender ? m.sender + ': ' : ''}${m.text}`); } catch { /* no chat log */ }
         const pack = bot.inv().map(s => `${s.obj}x${s.count}`).join(',');
         return `pos ${p.x},${p.z},${p.level} modal ${bot.mainModalId}/${bot.chatModalId} hp ${bot.stat('hitpoints').cur} | doors: ${doors.join('; ') || 'none'} | npcs: ${npcs.join('; ') || 'none'} | msgs: ${JSON.stringify(msgs)} | pack ${pack.slice(0, 200)}`;
     } catch (e) { return `situation failed: ${(e as Error).message}`; }
@@ -926,7 +953,7 @@ export function openDoorAt(bot: SpeedBot, id: number, x: number, z: number, leve
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// pack room (fix 9): rewards are silently lost with a full pack (spine request, south #6: N unnoted items)
+// pack room: rewards are silently lost with a full pack (spine request, south #6: N unnoted items)
 // ---------------------------------------------------------------------------------------------------------
 let STACKABLE: Set<number> | null = null;
 /** Is this obj stackable (its .obj config says stackable=yes, or it is a cert_* note)? */
@@ -968,7 +995,7 @@ export function slotsFor(bot: SpeedBot, items: Array<{ obj: number | string; n: 
  * pack makes those steps finish with no effect ('can't carry', grandtree 285 / legends 289 / upass 280: see
  * learnings/quest-bot-failure-patterns.md #1), so call this first. Drops, in order: stacks from `drop` (default: the
  * tutorial kit junk KIT_JUNK), then the surplus of each `floor` entry above its count (e.g. { shark: 3 }), never anything
- * in `keep`. Up to `rounds` rounds: a drop sent while the player is delayed is discarded (qyt05), so it is re-sent.
+ * in `keep`. Up to `rounds` rounds: a drop sent while the player is delayed is discarded, so it is re-sent.
  * Resolves true once free() >= slots, false if nothing droppable is left (the caller decides: bank, or fail honestly).
  */
 export async function ensureFreeSlots(bot: SpeedBot, slots: number, o: { drop?: Array<number | string>; keep?: Array<number | string>; floor?: Record<string, number>; maxTicks?: number; rounds?: number; log?: (s: string) => void } = {}): Promise<boolean> {
@@ -991,7 +1018,7 @@ export async function ensureFreeSlots(bot: SpeedBot, slots: number, o: { drop?: 
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// effect checks and resume guards (learnings/quest-bot-failure-patterns.md #2, #3)
+// effect checks and resume guards
 // ---------------------------------------------------------------------------------------------------------
 /**
  * Run `act` (a talk, op, use...) and then wait up to `settle` ticks for `effect()` (the item arrived, the npc's job line was

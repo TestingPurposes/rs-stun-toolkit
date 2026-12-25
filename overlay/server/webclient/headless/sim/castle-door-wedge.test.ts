@@ -7,7 +7,7 @@
 // (3215,3211) and loc 1530 @ (3208,3211), both shape 0 angle 1. The planner treats both as passable and
 // routes (3215,3211)->(3104,3161) straight north through the 1536 edge. The bot stands ON the door tile.
 //
-// Live (..05, logs/paths/rm-acct15.log): the bot passed that door earlier (so its tracker
+// Live: the bot passed that door earlier (so its tracker
 // saw the LOC_DEL = OPEN), sat >500 ticks on L1 with the Duke while the door reverted (loc_del(500)),
 // climbed down — every L0 zone arrives as UPDATE_ZONE_FULL_FOLLOWS, which RESETS the zone to the map and
 // re-sends only differences, so the reverted (closed) door was never re-announced — and the tracker kept

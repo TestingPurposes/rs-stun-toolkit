@@ -162,6 +162,9 @@ export interface TeleportCaps {
     fromUnderground?: boolean;                      // default true (no script forbids it)
     costTiles?: number;                             // planner cost of one teleport (default 15 tiles)
     minSaveTiles?: number;                          // teleport must beat walking by at least this (default 10)
+    // TRAVEL TELE RESERVE (LB_TRAVEL_TELE): obj -> count the cast may NOT spend (e.g. escape runes /
+    // jewellery). A spell is usable only with inv - reserve >= runes; an item only with more charged items than reserved. Unset = old rule.
+    reserve?: Record<number, number>;
 }
 
 const invGet = (inv: TeleportCaps['inv'], obj: number): number =>
@@ -188,10 +191,10 @@ export function teleportUsable(t: TeleportDef, caps: TeleportCaps, from?: TeleCo
         if ((caps.magicLevel ?? 0) < (t.magicLevel ?? 1)) return { ok: false, why: `magic ${caps.magicLevel ?? 0} < ${t.magicLevel}` };
         if (t.quest && !caps.quests?.[t.quest]) return { ok: false, why: `quest ${t.quest}` };
         const free = freeRunes(caps.worn);
-        for (const r of t.runes ?? []) if (!free.has(r.obj) && invGet(caps.inv, r.obj) < r.count) return { ok: false, why: `runes ${r.obj} x${r.count}` };
+        for (const r of t.runes ?? []) if (!free.has(r.obj) && invGet(caps.inv, r.obj) - (caps.reserve?.[r.obj] ?? 0) < r.count) return { ok: false, why: `runes ${r.obj} x${r.count}${caps.reserve?.[r.obj] ? ` (+${caps.reserve[r.obj]} reserved)` : ''}` };
         return { ok: true };
     }
-    for (const o of t.items ?? []) if (invGet(caps.inv, o) > 0) return { ok: true };
+    { let held = 0, kept = 0; for (const o of t.items ?? []) { held += invGet(caps.inv, o); kept += caps.reserve?.[o] ?? 0; } if (held > kept) return { ok: true }; if (held > 0) return { ok: false, why: 'charged item reserved' }; }
     return { ok: false, why: 'no charged item in pack' };
 }
 

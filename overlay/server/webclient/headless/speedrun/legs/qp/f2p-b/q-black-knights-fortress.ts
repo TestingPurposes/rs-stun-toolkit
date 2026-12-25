@@ -1,5 +1,5 @@
 // q-black-knights-fortress.ts — Black Knights' Fortress (3 QP), cheat-free. Lane f2p-b (agent fg). Rebuilt as a speedrun leg
-// (the old kbd-swarm runner needs DoorTracker.openLeavesNear, which our private repo main lacks).
+// (the old kbd-swarm runner needs DoorTracker.openLeavesNear, which the toolkit does not have).
 //
 // Content (rev 289): areas/area_falador/scripts/sir_amik_varze.rs2 (SA), quests/quest_blackknight/scripts/quest_blackknight.rs2 (QB),
 // ladders+stairs/scripts/ladders.rs2 + stairs.rs2, doors/scripts/open_and_close_doors.rs2
@@ -165,7 +165,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     const log = mkLog(bot, 'bkf', o.log !== false);
     { const s0 = log.split; log.split = (k: string) => { s0(k); failHook(k); }; }
     const qp0 = bot.getVarp(101), done = completeCheck(bot, qp0, QUEST.qp);
-    // session 10: on a retry / resume, the stage from the quest JOURNAL (blackknight_journal.rs2): 1 Amik's talk done, 2 the grill
+    // on a retry / resume, the stage from the quest JOURNAL (blackknight_journal.rs2): 1 Amik's talk done, 2 the grill
     // heard, 3 the potion sabotaged (then the cabbage is gone: only Amik is left). 0 on a fresh attempt. BKF_RESUME=0 reverts.
     let js = 0;
     if (isResuming(bot) && process.env.BKF_RESUME !== '0') {
@@ -195,12 +195,12 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         // A/B FG_BKF_TRAVEL: fally (default: a 2nd Falador Teleport, 176 steps, no wilderness) | glory (Edgeville, walk kept
         // south of the wilderness: 201 steps) | wild (Edgeville through wilderness levels 1-4: 133 steps, warning modal)
         const travel = process.env.FG_BKF_TRAVEL ?? 'fally';
-        // session 11: on a resume the route's own travel may already have used a Falador Teleport: a 2nd one from the square
-        // cannot move > 8 tiles and reads as failed (q-lib tele; fork qya06). Already near Falador: walk from here. BKF_FALLY_HERE=0 reverts.
+        // on a resume the route's own travel may already have used a Falador Teleport: a 2nd one from the square
+        // cannot move > 8 tiles and reads as failed (q-lib tele; a sim run). Already near Falador: walk from here. BKF_FALLY_HERE=0 reverts.
         const nearFally = js >= 1 && process.env.BKF_FALLY_HERE !== '0' && bot.minusedlevel === 0 && Math.max(Math.abs(bot.tile().x - 2965), Math.abs(bot.tile().z - 3379)) <= 20;
         if (nearFally) log.split('tele Falador (already here)');
         else if (travel === 'fally') {
-            if (!(bot.stat('magic').level >= 37 && hasRunes(bot, { lawrune: 2, airrune: 6, waterrune: 2 }))) fail(bot, 'need 2 Falador Teleports (magic 37 + runes)');
+            if (process.env.SR_SPELL_WALK !== '1' && !(bot.stat('magic').level >= 37 && hasRunes(bot, { lawrune: 2, airrune: 6, waterrune: 2 }))) fail(bot, 'need 2 Falador Teleports (magic 37 + runes)');
             if (!(await tele(bot, 'falador_teleport')).ok) fail(bot, 'Falador Teleport failed');
             log.split('tele Falador');
         } else { await glory(bot, 'edgeville', 'glory'); log.split('glory Edgeville'); }
@@ -247,7 +247,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         const th = bot.tickCount; let lastU = -100, sabotaged = false;
         const snap2 = new Map(bot.ifText);
         while (!sabotaged || bot.chatModalId !== -1) {
-            // session 11 fix 366b (qx193p: a drop right after the use ate the 'successfully sabotaged' page; the cabbage was gone and the
+            // (a drop right after the use ate the 'successfully sabotaged' page; the cabbage was gone and the
             // journal said stage 3): inv_del runs first (quest_blackknight.rs2:101), the stage update 8 t later (4x p_delay(2)), so
             // the cabbage gone 12 t after our use = sabotaged. BK_CABBAGE_GONE=0 reverts.
             if (!sabotaged && lastU >= 0 && n('cabbage') === 0 && bot.tickCount - lastU >= 12 && process.env.BK_CABBAGE_GONE !== '0') sabotaged = true;
@@ -262,27 +262,27 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         log.split('cabbage');
         }
         // 6. back to Sir Amik
-        // session 11 fix 366 (qx193p: a drop at the hole -> retries resumed at journal stage 3 after the route's own travel had cast
+        // (a drop at the hole -> retries resumed at journal stage 3 after the route's own travel had cast
         // Falador Teleport to the square; this 2nd cast from (2964,3376) cannot move > 8 tiles, q-lib tele read it as failed:
         // 'Falador Teleport failed' x2, 39 t + 3 casts each, then bkf SKIPPED for the partner): step 2's BKF_FALLY_HERE check, for
         // step 6 too. BK_FALLY_BACK=0 reverts.
         if (process.env.BK_FALLY_BACK !== '0' && bot.minusedlevel === 0 && Math.max(Math.abs(bot.tile().x - 2965), Math.abs(bot.tile().z - 3379)) <= 20) log.split('tele Falador (already here)');
         else {
-        if (!(bot.stat('magic').level >= 37 && hasRunes(bot, FALLY_RUNES))) fail(bot, 'no Falador Teleport (magic 37 + runes)');
+        if (process.env.SR_SPELL_WALK !== '1' && !(bot.stat('magic').level >= 37 && hasRunes(bot, FALLY_RUNES))) fail(bot, 'no Falador Teleport (magic 37 + runes)');
         if (!(await tele(bot, 'falador_teleport')).ok) fail(bot, 'Falador Teleport failed');
         log.split('tele Falador');
         }
         await castleUp(bot, log);
-        // session 11 fix 396c (qx353m: Amik's chat opened (optrace t65813 modal 2) but closed after the player's first page, never his
+        // (Amik's chat opened (optrace t65813 modal 2) but closed after the player's first page, never his
         // reply; %spy stayed 3 (retry journal: stage 3) -> 'amik2: no completion' + a 60 t retry. First in 605 bkf DONEs; the closer
         // is not in the logs). Without completion, talk again: at %spy 3 the reward dialog replays (sir_amik_varze.rs2:67-73).
-        // BK_396C=0 = one talk as before; BK_396C_TEST=1 = the first talk is closed after page 1 (= the qx353 state)
+        // BK_AMIK_AGAIN=0 = one talk as before; BK_AMIK_AGAIN_TEST=1 = the first talk is closed after page 1 (= the sim run state)
         let s2: string[] = [];
-        for (let k = 0; k < (process.env.BK_396C === '0' ? 1 : 3) && !done(); k++) {
-            if (k > 0) console.log(`[bkf] 396c: amik2 gave no completion (seen ${JSON.stringify(s2.slice(-3))}); talking to Sir Amik again (${k + 1}/3)`);
-            if (k === 0 && process.env.BK_396C_TEST === '1') {
-                await openNpc(bot, AMIK, AMIK_AT, 'amik2 396c TEST'); bot.closeModal(); bot.queueFlush(); await bot.tick(2);
-                s2 = ['(396c TEST: chat closed after page 1)']; console.log(`[bkf] 396c TEST: closed Amik's chat after page 1`); continue;
+        for (let k = 0; k < (process.env.BK_AMIK_AGAIN === '0' ? 1 : 3) && !done(); k++) {
+            if (k > 0) console.log(`[bkf] amik2 gave no completion (seen ${JSON.stringify(s2.slice(-3))}); talking to Sir Amik again (${k + 1}/3)`);
+            if (k === 0 && process.env.BK_AMIK_AGAIN_TEST === '1') {
+                await openNpc(bot, AMIK, AMIK_AT, 'amik2 TEST'); bot.closeModal(); bot.queueFlush(); await bot.tick(2);
+                s2 = ['(TEST: chat closed after page 1)']; console.log(`[bkf] TEST: closed Amik's chat after page 1`); continue;
             }
             s2 = await talkAll(bot, AMIK, AMIK_AT, [], 'amik2', { maxTicks: 40, done });
             if (!done()) await bot.until(done, 10);

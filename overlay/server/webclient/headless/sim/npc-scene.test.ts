@@ -1,8 +1,8 @@
 // npc-scene: the headless stack's static NPC spawn index, checked against KNOWN GROUND TRUTH.
 //
 // Every placement assertion here is something we already knew independently, from learnings/ —
-// the five Ardougne knights, the Lumbridge cow pen (learnings/real-content-map.md:16), the Lumbridge goblins (:17), the
-// NE chicken pen and the Al Kharid warriors (learnings/KEY-FINDINGS.md:166), and the Edgeville
+// the five Ardougne knights, the Lumbridge cow pen, the Lumbridge goblins (:17), the
+// NE chicken pen and the Al Kharid warriors, and the Edgeville
 // dungeon hill giants (learnings/real-content-map.md:1253, "npc 117, (3099-3110, 9827-9845)").
 // If the parser ever drifts off the map data, these break.
 import { describe, test, expect, beforeAll } from 'bun:test';
@@ -32,14 +32,14 @@ describe('build', () => {
         const s = npcScene.stats();
         expect(s.built).toBe(true);
         // 483 map squares ship; 296 of them contain an NPC section with rows.
-        expect(s.mapSquares).toBe(330);   // rev 289: 534 squares ship, 330 carry NPC rows (274: 483 / 296)
+        expect(s.mapSquares).toBe(337);   // rev 289, base d2bdcffea: 8 new map squares (Fenkenstrain, werewolf agility course): 542 squares ship, 337 carry NPC rows (274: 483 / 296)
         // Every non-empty line in every `==== NPC ====` section.
-        expect(s.spawns).toBe(8142);   // rev 289 (274: 7321)
-        expect(s.zones).toBe(4871);
-        expect(s.npcTypes).toBe(1597);   // rev 289 (274: 1359)
+        expect(s.spawns).toBe(8368);   // rev 289 (274: 7321)
+        expect(s.zones).toBe(5014);
+        expect(s.npcTypes).toBe(1680);   // rev 289 (274: 1359)
         // 1114 of the 1359 npc types are actually placed somewhere. The other 245 are
         // script-spawned (npc_add) or quest-only, and no camp query can ever reach them.
-        expect(s.typesPlaced).toBe(1259);   // rev 289 (274: 1114)
+        expect(s.typesPlaced).toBe(1320);   // rev 289 (274: 1114)
         expect(s.membersOnlySpawns).toBe(242);   // rev 289 (274: 234)
     });
 
@@ -54,7 +54,7 @@ describe('build', () => {
         const perLevel = [0, 1, 2, 3].map(level =>
             npcScene.census({ minX: 0, maxX: 20000, minZ: 0, maxZ: 20000, level })
                 .reduce((a, r) => a + r.count, 0));
-        expect(perLevel).toEqual([7565, 390, 166, 21]);   // rev 289 (274: [6818, 357, 131, 15])
+        expect(perLevel).toEqual([7748, 415, 184, 21]);   // rev 289 (274: [6818, 357, 131, 15])
         expect(perLevel.reduce((a, b) => a + b, 0)).toBe(npcScene.stats().spawns);
     });
 
@@ -255,13 +255,13 @@ describe('GROUND TRUTH: other well-known spawn sets', () => {
 
     test('the Edgeville dungeon hill giants are npc 117 (real-content-map.md:1253)', () => {
         // The note: "the Edgeville-dungeon hill giants (npc 117, (3099-3110, 9827-9845))".
-        // Confirmed — AND the display name in this cache is 'Giant', not 'Hill Giant'.
-        expect(npcScene.npcSpawnDef(117)!.name).toBe('Giant');
-        expect(npcScene.npcSpawnTypeIds(/^Hill Giant$/i)).toEqual([]);
-        expect(npcScene.npcSpawnsByName(/^Hill Giant$/i)).toEqual([]);
+        // Confirmed — AND the display name on this base is 'Hill giant' (older bases called it 'Giant').
+        expect(npcScene.npcSpawnDef(117)!.name).toBe('Hill giant');
+        expect(npcScene.npcSpawnTypeIds(/^Giant$/i)).toEqual([]);
+        expect(npcScene.npcSpawnsByName(/^Giant$/i)).toEqual([]);
 
-        const giants = npcScene.npcSpawnsByName(/^Giant$/i);
-        expect(giants.length).toBe(27);
+        const giants = npcScene.npcSpawnsByName(/^Hill giant$/i);
+        expect(giants.length).toBe(39);
         expect(giants.every(s => s.id === 117)).toBe(true);
 
         const dungeon = giants.filter(s => s.x >= 3090 && s.x <= 3125 && s.z >= 9800 && s.z <= 9860);
@@ -269,7 +269,7 @@ describe('GROUND TRUTH: other well-known spawn sets', () => {
         expect(dungeon[0]!.x).toBe(3099);
         expect(dungeon[0]!.z).toBe(9832);
         // ...and it is the biggest Giant camp in the world by a factor of two.
-        const best = npcScene.findSpawnClusters(/^Giant$/i, { radius: 15, limit: 1 })[0]!;
+        const best = npcScene.findSpawnClusters(/^Hill giant$/i, { radius: 15, limit: 1 })[0]!;
         expect(best.count).toBe(12);
         expect(best.x).toBe(3111);
         expect(best.z).toBe(9838);
@@ -516,8 +516,8 @@ describe('process-global singleton', () => {
 
         // ...and a rebuild from scratch reproduces the same index.
         npcScene.init();
-        expect(npcScene.stats().spawns).toBe(8142);
-        expect(npcScene.stats().zones).toBe(4871);
+        expect(npcScene.stats().spawns).toBe(8368);
+        expect(npcScene.stats().zones).toBe(5014);
         expect(npcScene.npcSpawnsByName(/^Knight of Ardougne$/i).map(s => ({ x: s.x, z: s.z })))
             .toEqual(KNIGHT_SPAWNS);
     });

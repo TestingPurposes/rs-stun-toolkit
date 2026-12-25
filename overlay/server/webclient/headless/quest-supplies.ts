@@ -561,7 +561,7 @@ export async function driveDpSupplies(bot: any, opts: SupDriveOpts): Promise<boo
 
 // =====================================================================================================================
 // GEAR BUY: travel to a shop, buy ONE item with the proven shop task, then WIELD it.
-// The RC-99 law accounts fight Dad (Troll Stronghold) with FISTS — at str/def 75 acct11 still fled at hp ~16 with all
+// Dad (Troll Stronghold) fought with FISTS: at str/def 75 a bot still fled at hp ~16 with all
 // 20 sharks eaten (42 retreats). Adamant longsword (1301) @ Varrock swordshop (swordshop1 npc 551, op3=Trade), 3,200 gp.
 // cfg GB_CFG_<user>: npc=<type>;at=<x>,<z>;buy=<obj>   — status gb=run|done|fail
 // =====================================================================================================================

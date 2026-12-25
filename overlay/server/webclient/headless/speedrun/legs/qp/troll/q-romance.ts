@@ -52,7 +52,7 @@ async function latchTalk(c: Ctx, type: number, stand: Tile | null, answers: RegE
     dismiss(bot);
 }
 
-/** troll_love_journal.rs2 open lines -> [%troll_love, STAGES step], latest first (session 10) */
+/** troll_love_journal.rs2 open lines -> [%troll_love, STAGES step], latest first */
 const ROMANCE_STAGES: Array<[RegExp, [number, string]]> = [
     [/QUEST COMPLETE/i, [45, 'done']], [/talk to Ug to get my reward/i, [40, 'ug3']], [/have to defeat Arrg/i, [35, 'arrg']],
     [/give the Trollweiss to Ug/i, [30, 'ug2']], [/get the Trollweiss from the plateau/i, [25, 'flower']],
@@ -69,7 +69,7 @@ export async function run(bot: SpeedBot, o: RomanceOpts = {}): Promise<{ ok: boo
     bot.holdDialogs = true;
     const qp0 = qp(bot);
     RS = -1;
-    // session 10 (the route passed a fixed from 'ug1'): on a retry / resume, the step the quest JOURNAL shows. ROMANCE_RESUME=0 reverts.
+    // (the route passed a fixed from 'ug1'): on a retry / resume, the step the quest JOURNAL shows. ROMANCE_RESUME=0 reverts.
     if ((!o.from || o.from === 'ug1') && isResuming(bot) && process.env.ROMANCE_RESUME !== '0') {
         if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); }
         const [st, step] = await journalStage<[number, string]>(bot, 'troll_love', ROMANCE_STAGES, [-1, o.from ?? 'ug1'], s => c.log(s));
@@ -125,8 +125,8 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         for (let k = 0; k < 4 && inHut(); k++) await obstacle(c, { id: 3745, x: 2822, z: 3555 }, null, () => !inHut(), 'Tenzing\'s door (out)');
         }
         // Dunstan: "I need a sled!!" -> 20; again with the materials -> the toboggan (22)
-        if (RS < 20) await latchTalk(c, DUNSTAN, { x: 2919, z: 3576 }, [/^I need a sled!!$/, /^Yes\.$/], [/yew or maple logs/, /bar of iron and some rope/], () => false, 'dunstan-sled');
-        if (RS < 22 && bot.count('trollromance_toboggon') === 0) await latchTalk(c, DUNSTAN, { x: 2919, z: 3576 }, [/^See you!$/, /^Where can I get wax from\?$/], [], () => bot.count('trollromance_toboggon') > 0, 'dunstan-make');
+        if (RS < 20) await latchTalk(c, DUNSTAN, { x: 2919, z: 3576 }, [/^I need a sled!!$/, /^Yes\.$/, ...(process.env.TR_SLED_BOTH !== '0' ? [/^See you!$/, /^Where can I get wax from\?$/] : [])], [/yew or maple logs/, /bar of iron and some rope/], () => process.env.TR_SLED_BOTH !== '0' && bot.count('trollromance_toboggon') > 0, 'dunstan-sled');   // romance-sled
+        if (RS < 22 && bot.count('trollromance_toboggon') === 0) await latchTalk(c, DUNSTAN, { x: 2919, z: 3576 }, [/^See you!$/, /^Where can I get wax from\?$/, ...(process.env.TR_SLED_BOTH !== '0' ? [/^I need a sled!!$/, /^Yes\.$/] : [])], [], () => bot.count('trollromance_toboggon') > 0, 'dunstan-make');   // romance-sled
         prayOff(bot);
         // wax: swamp tar on the bucket of wax (cake tin held) -> sled wax; wax on the toboggan -> waxed
         for (let k = 0; k < 3 && bot.count('trollromance_wax') === 0; k++) {
@@ -158,6 +158,11 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
     ug2: async c => {
         const bot = c.bot;
         dismiss(bot);
+        // the chill at the ice cave mouth lowers every stat (chill.rs2); near level 61 that is enough to refuse the spell: wait it out here
+        if (bot.stat('magic').cur < 61 && bot.stat('magic').level >= 61) {
+            c.log(`magic ${bot.stat('magic').cur}/${bot.stat('magic').level} after the cold: waiting for 61`);
+            await bot.until(() => bot.stat('magic').cur >= 61 || dead(bot), 900);
+        }
         if (!(await tele(bot, 'trollheim_teleport')).ok) c.fail('trollheim teleport (Eadgar\'s Ruse, magic 61, 2 fire + 2 law)');
         c.mark('trollheim');
         await goto(c, 'l1w');

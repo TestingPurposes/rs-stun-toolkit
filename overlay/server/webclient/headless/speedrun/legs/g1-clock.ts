@@ -60,6 +60,13 @@ export interface GatherOpts {
     reanchor?: boolean;                    // clock: re-anchor the 3-tick schedule on each observed success (default off: purely periodic, robust to a constant link delay)
     lagMs?: number;                        // TEST: delay every burst by this many ms (simulates demo RTT locally)
     stallTicks?: number;                   // no success for this long -> re-pick
+    idleTicks?: number;                    // plain: re-op after this many ticks without a success or a burst (default 8). Fishing wants
+                                           // more: an op1 that lands while the spot's %action_delay loop is mid-cycle (not on its +3
+                                           // cast tick) ends the interaction (attempt_fish_* labels), so a frequent idle re-op KILLS
+                                           // a running loop (train-fishing.ts idle 8 -> 1 roll per ~16 t instead of 6)
+    retapTicks?: number;                   // plain: after an IDLE re-op, op again this many ticks later (fishing: 6 = one roll cycle; a
+                                           // second op 6 t after the first always leaves the loop running: it either lands on the
+                                           // +3 cast branch again or restarts a loop the first op ended)
     log?: (t: number, msg: string) => void;
     onTick?: () => void;
 }
@@ -134,13 +141,14 @@ export async function gather(bot: SpeedBot, o: GatherOpts): Promise<GatherStats>
                 }
             } else {
                 // plain: re-op with every drop (a drop clears the interaction), on a new target, or when idle
-                const idle = t - Math.max(lastSuccess, lastBurst) >= 8;
+                const idle = t - Math.max(lastSuccess, lastBurst) >= (o.idleTicks ?? 8);
                 if (target && (prods.length || idle || t === next)) {
                     const sends: Array<() => void> = prods.slice(0, 3).map(s => () => bot.dropItem(s.obj, s.slot));
                     st.drops += Math.min(prods.length, 3);
                     const tg = target; sends.push(() => tg.op());
                     bot.burst(sends);
-                    st.bursts++; lastBurst = t; next = -1;
+                    if (process.env.G1_DBG) console.log(`[g1] t${t} op ${target.key}${prods.length ? ` +${Math.min(prods.length, 3)} drop` : idle ? ' idle' : ''} at ${bot.tile().x},${bot.tile().z}`);
+                    st.bursts++; lastBurst = t; next = idle && t !== next && o.retapTicks ? t + o.retapTicks : -1;
                 }
             }
             await bot.tick(1);

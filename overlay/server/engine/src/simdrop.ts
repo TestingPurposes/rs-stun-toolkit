@@ -2,11 +2,13 @@
 // `ws close code=1012 reason=restarting`, then "connect timed out" spells). Off unless one of these is set:
 //   SIM_DROP=<t1,t2,...>            close EVERY client socket at these world ticks
 //   SIM_DROP=random:<N>[:<seed>]    N drops at random ticks in SIM_DROP_WINDOW=<from>-<to> (default 600-36000), at least
+//                                   (N may be a FRACTION < 1: a seeded draw per world gives 1 drop with probability N, else 0,
+//                                   so a batch averages N drops per lane)
 //                                   SIM_DROP_GAP (default 1500) apart; seed default SIM_SEED or 1. Own PRNG: world RNG untouched.
 //   SIM_DROP_AT=<x0>,<z0>,<x1>,<z1>,<level>[;...]   drop the moment a player whose name matches SIM_DROP_WHO (regex,
-//                                   default ^run.*t$ = the trainee) stands inside the box (once per box), e.g. the gnome
+//                                   default ^run.*t$ = the account) stands inside the box (once per box), e.g. the gnome
 //                                   course L2 platform
-//   SIM_DROP_ONE=random:<N>[:<seed>]  (FINAL3) N SINGLE-socket drops: each closes ONE random connected client whose
+//   SIM_DROP_ONE=random:<N>[:<seed>]  N SINGLE-socket drops: each closes ONE random connected client whose
 //                                   name matches SIM_DROP_ONE_WHO (regex, default ^run = any of our bots) abruptly
 //                                   (ws terminate -> the client sees 1006, like a network hiccup); logins stay open.
 //                                   Same window env as random mass drops; SIM_DROP_ONE_GAP (default 600) apart.
@@ -28,6 +30,9 @@ function mulberry(seed: number): () => number {
     return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+/** a whole N stays N (old behaviour, no extra draw); a fraction p < 1 -> 1 with probability p, else 0 (seeded) */
+function fracCount(n: number, rng: () => number): number { return n >= 1 ? Math.floor(n) : rng() < n ? 1 : 0; }
+
 let ticks: number[] = [];
 let boxes: Array<{ x0: number; z0: number; x1: number; z1: number; level: number; done: boolean }> = [];
 let downUntil = -1;
@@ -40,9 +45,10 @@ let oneRng: () => number = Math.random;
 function init(): void {
     inited = true;
     if (SPEC) {
-        const r = /^random:(\d+)(?::(-?\d+))?$/.exec(SPEC);
+        const r = /^random:(\d+(?:\.\d+)?)(?::(-?\d+))?$/.exec(SPEC);
         if (r) {
-            const n = Number(r[1]), rng = mulberry(Number(r[2] ?? process.env.SIM_SEED ?? 1) ^ 0xd409);
+            const rng = mulberry(Number(r[2] ?? process.env.SIM_SEED ?? 1) ^ 0xd409);
+            const n = fracCount(Number(r[1]), rng);
             const [from, to] = (process.env.SIM_DROP_WINDOW ?? '600-36000').split('-').map(Number) as [number, number];
             const gap = Number(process.env.SIM_DROP_GAP ?? 1500);
             for (let k = 0; ticks.length < n && k < 1000; k++) {
@@ -58,11 +64,12 @@ function init(): void {
         else console.error(`[simdrop] bad SIM_DROP_AT box '${part}' (x0,z0,x1,z1,level): ignored`);
     }
     if (ONE) {
-        const r = /^random:(\d+)(?::(-?\d+))?$/.exec(ONE);
+        const r = /^random:(\d+(?:\.\d+)?)(?::(-?\d+))?$/.exec(ONE);
         if (!r) console.error(`[simdrop] bad SIM_DROP_ONE=${ONE} (random:<N>[:<seed>]): ignored`);
         else {
-            const n = Number(r[1]), seed = Number(r[2] ?? process.env.SIM_SEED ?? 1);
+            const seed = Number(r[2] ?? process.env.SIM_SEED ?? 1);
             const rng = mulberry(seed ^ 0x51e6); oneRng = mulberry(seed ^ 0x0e1e);
+            const n = fracCount(Number(r[1]), mulberry(seed ^ 0x7a11));
             const [from, to] = (process.env.SIM_DROP_WINDOW ?? '600-36000').split('-').map(Number) as [number, number];
             const gap = Number(process.env.SIM_DROP_ONE_GAP ?? 600);
             for (let k = 0; oneTicks.length < n && k < 1000; k++) {

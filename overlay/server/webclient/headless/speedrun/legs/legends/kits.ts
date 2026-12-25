@@ -26,7 +26,7 @@ export const HELPER_MEETS: Array<{ seg: 'B' | 'C'; at: Tile; items: Item[]; when
 export const HELPER_STOCK: Item[] = (() => {
     const m = new Map<string, number>();
     for (const k of HELPER_MEETS) for (const i of k.items) m.set(i.name, (m.get(i.name) ?? 0) + i.n);
-    // fix 417: B's food top-up before the dungeon/Nezikchened (seg-b restock: B_NEZ_SHARKS + healing sharks) + 1 prayer potion
+    // B's food top-up before the dungeon/Nezikchened (seg-b restock: B_NEZ_SHARKS + healing sharks) + 1 prayer potion
     if (B_SAFE) { m.set('shark', (m.get('shark') ?? 0) + B_NEZ_SHARKS + 2); m.set('4doseprayerrestore', (m.get('4doseprayerrestore') ?? 0) + 1); }
     return [...m].map(([name, n]) => ({ name, n }));
 })();
@@ -47,7 +47,7 @@ export function legHelper(handoff: (items: Item[], label: string) => Promise<boo
         meet: async (at, items, label) => {
             const tryOnce = async (l: string) => { try { return await handoff(items, l); } catch (e) { console.log(`[legends] ${l}: ${(e as Error).message.slice(0, 200)}`); return false; } };
             let ok = await tryOnce(label);
-            if (!ok && reset) { console.log(`[legends] ${label}: trade failed - relogging the helper, one retry`); await reset(label); ok = await tryOnce(`${label} (retry)`); }
+            if (!ok && reset) { console.log(`[legends] ${label}: trade failed - fresh login of the helper, one retry`); await reset(label); ok = await tryOnce(`${label} (retry)`); }
             if (seg(label) === 'B' && !sent.has('C')) { sent.add('C'); dispatch?.(MEET.C, HELPER_MEETS[1]!.items, 'legends C belt (sent ahead)'); }
             return ok;
         },

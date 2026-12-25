@@ -25,7 +25,7 @@
 // OFFLINE. Nothing here connects to a server, starts an engine, or logs in. Every varp source is a
 // synthetic function and every journal map is built by hand.
 import { describe, test, expect } from 'bun:test';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import {
     QUESTS, QUEST_BY_KEY, QUEST_BY_VARP, QUEST_BY_COMPONENT, QUEST_TABLE_STATS,
@@ -619,7 +619,7 @@ describe('pinned surprises', () => {
         expect(QUEST_POINTS_VARP).toBe(101);
         // one award per quest, and the totals reconcile with the raw ^*_questpoints constants
         expect(QUEST_POINTS_AWARDS).toBe(QUESTS.length);
-        expect(TOTAL_QUEST_POINTS).toBe(145);   // rev 289 added 5 quests (274: 135)
+        expect(TOTAL_QUEST_POINTS).toBe(147);   // rev 289 added 5 quests (274: 135), base d2bdcffea Creature of Fenkenstrain (2)
         expect(QUESTS.every(q => q.questPoints > 0)).toBe(true);
         // a clear majority fire on `=`, not `>=` — that is what makes qp non-monotone in progress
         expect(QUEST_POINTS_EQUALITY_AWARDS).toBeGreaterThan(QUEST_POINTS_AWARDS / 2);
@@ -645,7 +645,8 @@ describe('pinned surprises', () => {
 // 9. REPRODUCIBILITY
 // =====================================================================================================
 describe('the generator is byte-for-byte reproducible', () => {
-    test('re-running the extractor reproduces the checked-in quest-state.ts exactly', () => {
+    // reads the game files the engine builds on its first start
+    test.skipIf(!existsSync(join(import.meta.dir, '../../../engine/data/pack/server/varp.dat')))('re-running the extractor reproduces the checked-in quest-state.ts exactly', () => {
         const generator = join(import.meta.dir, '..', 'data', 'extract-quests.mjs');
         const checkedIn = readFileSync(join(import.meta.dir, '..', 'quest-state.ts'), 'utf8');
         // --stdout prints the same bytes it would have written, so this never clobbers the real file.

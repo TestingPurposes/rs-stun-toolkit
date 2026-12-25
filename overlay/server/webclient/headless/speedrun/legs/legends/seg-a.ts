@@ -36,7 +36,7 @@
 // SURVIVAL (A and E): whole-segment safety net (eat a shark at <= 50% hp, fail at once on death), rune scimitar wielded in A,
 // jungle attackers (oomlie bird/wolf/savage) killed before every chop, mapping, swing and teleport; never swing while hit.
 //
-// SEGMENT E (stage 45 -> 75 complete), from the jungle (D leaves the trainee there with the gilded totem):
+// SEGMENT E (stage 45 -> 75 complete), from the jungle (D leaves the account there with the gilded totem):
 //   E0 fight off attackers; make room (drop non-E items) and take the hand-off (law 1, air 5, coins 40) — verified.
 //   E1 Camelot teleport (3 tries, fights first; FALLBACK if impossible: hack out at x=2819, walk to Brimhaven, customs
 //      officer's ship to Ardougne, gangplank) -> walk to the Legends' Guild gate; op the gate (stage > 0: "A guard nods", the gate walks you in).
@@ -45,11 +45,15 @@
 //      now." then four "* Skill *" picks (each +5 stage and 76500/10 xp), then the queued quest complete (questscroll, qp +4).
 //
 // Run (sim): LEG_SIM=1 SIM_LOCKSTEP=1 TELEMETRY=false LC_HOST=localhost:8912 bun headless/speedrun/legs/legends/legends.ts --from A --to A
-import { SpeedBot, objId, cheb } from '../../core.js';
-import { nav, npc, npcsOf, inDialog, log, walkOp, tele, dismiss, dropAllOf, KIT_JUNK, msgsSince, opNpcGo, navSync, turning, levelUpOpen, situation, qp } from '../q-lib.js';
+import { SpeedBot, objId, objDebugName, cheb } from '../../core.js';
+import { noDropOn, wearableName, tookOffOf } from './no-drop.js';
+import { nav, npc, npcsOf, inDialog, log, walkOp, tele, dismiss, dropAllOf, KIT_JUNK, msgsSince, opNpcGo, navSync, turning, levelUpOpen, situation, qp, msgMark, msgsSinceMark, pickupGo } from '../q-lib.js';
+import { bullFixOn, bullRoomPlan, foresterReply, bullFailWhy, type ForesterReply } from './a-bull.js';
+import { GUARD_ANSWERS, guardVerdict, guardFinal, ifTextWatcher } from './a-guard.js';
 import { densify } from '../../core.js';
 import * as locScene from '../../../loc-scene.js';
 import { PREREQ, type Seg, type SegCtx } from './common.js';
+import { extraCopySlots } from './c-room.js';
 import { isResuming, journalStage, readJournal, failHook } from '../qp/journal.js';
 
 // npc types (npc.pack)
@@ -75,7 +79,7 @@ function watcher(bot: SpeedBot) { const snap = new Map(bot.ifText), since = bot.
 async function walk(c: Ctx, x: number, z: number, what: string, o: { near?: number; maxTicks?: number } = {}): Promise<void> {
     const opts = { near: o.near ?? 0, maxTicks: o.maxTicks ?? 600 };
     let ok = await walkOp(c.bot, { x, z }, null, () => false, opts);
-    // session 11 helper W, W1 (fork qye02 'walk west section (2812,2932)' at (2882,2932): a Jungle Wolf adjacent east, every
+    // helper W, W1 ('walk west section (2812,2932)' at (2882,2932): a Jungle Wolf adjacent east, every
     // step out refused 16 t (walled W/N/S -> 'no route'); the retry's 'map middle' walk wedged the same way in 20 t). Cause
     // INFERRED: the auto-retaliate (or killAggressors) attack interaction on the wolf pins the player: walkOp sends
     // MOVE_OPCLICK, which does NOT clear an interaction (MoveClickHandler), and each wolf hit re-queues p_opnpc(2). Fix: a walk
@@ -115,10 +119,11 @@ async function gameClickToward(c: Ctx, x: number, z: number): Promise<void> {
 }
 
 /** Answer an open/coming dialog: resume plain pages, click the first option matching `answers` (one click per page). */
-async function converse(c: Ctx, answers: RegExp[], done: () => boolean, maxTicks: number, label: string, start?: () => void): Promise<boolean> {
+async function converse(c: Ctx, answers: RegExp[], done: () => boolean, maxTicks: number, label: string, start?: () => void, watch?: () => void): Promise<boolean> {
     const bot = c.bot, end = bot.tickCount + maxTicks;
     let lastSig = '', lastClick = -99, lastStart = -99;
     while (bot.tickCount < end && !bot.disposed) {
+        watch?.();
         if (done()) return true;
         if (bot.chatModalId !== -1) {
             const opts = bot.dialogOptions();
@@ -227,7 +232,7 @@ function jungleAt(x: number, z: number): locScene.SceneLoc | null {
  *  (success teleports 2 tiles on, onto the far tile even when that holds another jungle loc), a free tile is walked. */
 async function hackColumn(c: Ctx, x: number, dir: -1 | 1, untilZ: number, label: string): Promise<void> {
     const bot = c.bot;
-    // fix 418 ( acct9 Legends attempt 1 'in@2819: off column 2819 at (2817,2941)': the walk to the column top
+    // (a bot Legends attempt 1 'in@2819: off column 2819 at (2817,2941)': the walk to the column top
     // too and recovers by walking back onto the stand): off the column = re-walk onto it (the tile level with us, then one or
     // two back toward the start, then one on; tiles holding a jungle loc skipped; walkTo plans around doors/locs; a fight
     // first), up to 4 tries with a growing pause (a blocker moves on), before failing. LG_A_COLUMN_REWALK=0 reverts.
@@ -238,7 +243,7 @@ async function hackColumn(c: Ctx, x: number, dir: -1 | 1, untilZ: number, label:
             const me = bot.tile();
             const cands = [me.z, me.z - dir, me.z - 2 * dir, me.z + dir].filter(z => !jungleAt(x, z));
             const tz = cands[k % Math.max(1, cands.length)] ?? me.z;
-            log(bot, c.t0, `${label}: 418 off column ${x} at (${me.x},${me.z}) - re-walk to (${x},${tz}), try ${k + 1}`);
+            log(bot, c.t0, `${label}: off column ${x} at (${me.x},${me.z}) - re-walk to (${x},${tz}), try ${k + 1}`);
             if (underAttack(bot)) await killAggressors(c, label);
             await bot.walkTo(x, tz, { near: 0, maxTicks: 40 });
             if (bot.tile().x !== x) await bot.tick(2 + 2 * k);
@@ -248,7 +253,7 @@ async function hackColumn(c: Ctx, x: number, dir: -1 | 1, untilZ: number, label:
     if (process.env.LG_A_COLUMN_TEST === label && !(globalThis as any).__lg418) {
         (globalThis as any).__lg418 = 1;
         const me = bot.tile(); await bot.walkTo(me.x - 2, me.z, { near: 0, maxTicks: 20 });
-        log(bot, c.t0, `${label}: 418 TEST stepped off the column to (${bot.tile().x},${bot.tile().z})`);
+        log(bot, c.t0, `${label}: TEST stepped off the column to (${bot.tile().x},${bot.tile().z})`);
     }
     for (let guard = 0; guard < 16; guard++) {
         const me = bot.tile();
@@ -273,7 +278,7 @@ async function hackColumn(c: Ctx, x: number, dir: -1 | 1, untilZ: number, label:
             bot.opLoc(l.x, l.z, l.id, 1); bot.queueFlush();
             moved = await bot.until(() => cheb(bot.tile(), p0) >= 2 || w(/blocked off|need an axe|need a machete|get lost in this jungle/i), 12);
             if (w(/need an axe|need a machete|get lost in this jungle/i)) fail(c, `${label}: missing axe/machete/notes`);
-            // session 8 (allchaos fork qt45gm 'out@2819: way blocked chopping (2819,2937)': jungle_tree.rs2:149 says 'blocked
+            // ('out@2819: way blocked chopping (2819,2937)': jungle_tree.rs2:149 says 'blocked
             // off' when the landing tile is map_blocked at that moment, e.g. an npc/player standing there): transient, wait and
             // chop again (3 times) before failing. LG_BLOCKED_RETRY=0 reverts.
             if (w(/blocked off/i)) { blocked++; if (process.env.LG_BLOCKED_RETRY === '0' || blocked > 3) fail(c, `${label}: way blocked chopping (${l.x},${l.z})`); log(bot, c.t0, `${label}: blocked off at (${l.x},${l.z}) (${blocked}): waiting`); await bot.tick(4 + 2 * blocked); }
@@ -288,7 +293,7 @@ async function hackColumn(c: Ctx, x: number, dir: -1 | 1, untilZ: number, label:
 /** Map the section we stand in (opheld2 "Start Mapping" on the notes). Success = the game message "You still have some
  *  sections of the map to complete." (radimus_notes.rs2:614) or the completed map in the pack. Dialog text is NOT used (except
  *  307a's "already completed"): the pages repeat word for word per section, so a changed-text watch misses them. */
-// session 11 fix 307 (qx65m 'west: mapping failed 8 times' at 2816,2931, retry 'middle: mapping failed 8 times' -> STOPPED qp 119).
+// ('west: mapping failed 8 times' at 2816,2931, retry 'middle: mapping failed 8 times' -> STOPPED qp 119).
 // NOT supplies (CONFIRMED: every attempt line says papyrus 3, the pack holds charcoal x4). Cause CONFIRMED: (1) the sections are
 // legends_zones.dbrow x ranges (z 2882-2935): west 2757-2815, middle 2816-2879, east 2880-2974. The bot reached the west anchor
 // 2812,2932, but the jungle savage fight in mapHere pulled it to 2816,2931 (optrace 'interact op 4 npc 931@2817,2931 | me
@@ -296,10 +301,10 @@ async function hackColumn(c: Ctx, x: number, dir: -1 | 1, untilZ: number, label:
 // already completed this part of the map." + the status page and uses nothing; mapHere read that as a "mess" roll (attempts 15 t
 // apart = the 'opened, nothing used, t > 12' branch, not lost ops) and retried in place 8 times. The retry resumed in the jungle
 // and re-mapped 'middle' first: the same answer, 8 more times. ('[ack] ACK-NOACK-EQUIP target=714/12' is a false alarm: the ack
-// watcher expects a worn change for every opheld2; it fires on successful mappings too, e.g. qzd10.)
+// watcher expects a worn change for every opheld2; it fires on successful mappings too, e.g. a sim run.)
 //   307a: "already completed this part" = this section is mapped (a resume re-maps middle/east: 2 t each, nothing used).
 //   307b: before every attempt (after the fights) the bot must stand inside its section's zone, else it walks back to the anchor.
-//   LG_MAP_FIX=0 reverts both. LG_MAP_ZONE_TEST=1 (proof only): the first west attempt is made from 2816,2931 as in qx65m.
+//   LG_MAP_FIX=0 reverts both. LG_MAP_ZONE_TEST=1 (proof only): the first west attempt is made from 2816,2931 as in a sim run.
 const MAP_SECTIONS: Record<string, { x0: number; x1: number; at: { x: number; z: number } }> = {
     west: { x0: 2757, x1: 2815, at: { x: 2812, z: 2932 } }, middle: { x0: 2816, x1: 2879, at: { x: 2866, z: 2934 } }, east: { x0: 2880, x1: 2974, at: { x: 2882, z: 2932 } },
 };
@@ -360,11 +365,23 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     const MAP = objId('thkaramjamap'), COMP = objId('thkaramjamapcomp'), BULL = objId('bullroarer'), MACHETE = objId('machette');
     dropAllOf(bot, KIT_JUNK);   // tutorial junk (the rune axe from supply does the chopping)
     await bot.until(() => !bot.inv().some(sl => KIT_JUNK.map(objId).includes(sl.obj)), 6);
+    // one-spade: a spade held from before + a leg's own spade = two spades in Legends (never digs); the room plans protect
+    // 'spade' by name, so B lost its 2nd prayer potion slot and C a shark. Keep one, drop the rest (no bank visit
+    // before B's belt meeting). LG_A_ONE_SPADE=0 reverts.
+    if (process.env.LG_A_ONE_SPADE !== '0') {
+        const SPADE = objId('spade'), extra = extraCopySlots(bot.inv(), SPADE);
+        if (extra.length) {
+            for (const sl of extra) bot.dropItem(SPADE, sl);
+            bot.queueFlush();
+            await bot.until(() => bot.count(SPADE) <= 1, 6);
+            log(bot, c.t0, `legends: dropped ${extra.length} extra spade(s) (keeping 1)`);
+        }
+    }
     // a fresh account's tutorial kit fills the pack: whatever of the hand-off did not fit (sim run sa2: the sharks) is
     // handed over again now that there is room, then verified (the scimitar counts when worn)
     const SCIM = objId('rune_scimitar');
     // helper mode (route): the carry-in (HELPER_CARRY) has 4 sharks, not 5 (A ate none in the route-stats sim); no hand-off
-    // session 11 (fork qyb06: a retry after 'mapDone' went back to the guild and threw 'supply incomplete' (papyrus spent)):
+    // (a retry after 'mapDone' went back to the guild and threw 'supply incomplete' (papyrus spent)):
     // a RESUME on Karamja at the jungle (z <= 2941) holding the machete and the notes or the completed map goes on from there:
     // no guild/ship/cart, no mapping once the map is complete, no papyrus/charcoal/coins check. LG_A_JRESUME=0 reverts.
     const tj = bot.tile();
@@ -377,7 +394,7 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     if (missingA().length && ctx.resupply && !ctx.helper) { await ctx.resupply(missingA()); await bot.tick(1); }
     if (missingA().length) fail(c, `supply incomplete: ${JSON.stringify(missingA())}`);
     await wieldScimitar(c);   // fight back in the jungle (auto-retaliate + killAggressors)
-    // session 11: a retried A reads the journal first: 'I agreed to help Gujuo' (stage >= 5) = A is done. LG_JOURNAL=0 = as before.
+    // a retried A reads the journal first: 'I agreed to help Gujuo' (stage >= 5) = A is done. LG_JOURNAL=0 = as before.
     if (isResuming(bot) && process.env.LG_JOURNAL !== '0' && (await journalStage<number>(bot, 'legends', [[/I agreed to help Gujuo/i, 5]], 0, s2 => log(bot, c.t0, s2))) >= 5) {
         log(bot, c.t0, 'resume: the journal shows the rescue accepted (stage >= 5): segment A done');
         c.m.resumed = 5; c.m.exit = { pos: bot.pos(), sharks: bot.count('shark'), hp: bot.stat('hitpoints').cur, pack: bot.inv().length };
@@ -387,21 +404,73 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     if (jResume) { c.m.jResume = 1; log(bot, c.t0, `resume in the jungle at ${JSON.stringify(bot.pos())}: map ${bot.count(COMP) > 0 ? 'complete' : 'notes'}, bullroarer ${bot.count(BULL) > 0}`); }
 
     if (!jResume) {
-    // A1 guard -> inside the gate
-    if (bot.tile().z < 3350) {
+    // A1 guard -> inside the gate. (LIVE: 'guard: not let in' after 120 t, msgs [] and nothing else):
+    // a-guard.ts reads the guard's answer. Quest STARTED (journal row yellow, or "A guard nods at you") -> the guard never opens
+    // the gate (legends_guard.rs2:35-38): op the gate itself (legends_gate.rs2:40-45), as E1 does. Refused -> fail AT ONCE with
+    // the guard's words (which quests / how many qp: "Which quests do I need to complete?" makes him name them). LG_A1_READ=0 reverts.
+    const inside = () => bot.tile().z >= 3350 && bot.tile().z <= 3352 && Math.abs(bot.tile().x - 2728) <= 3;
+    if (bot.tile().z < 3350 && process.env.LG_A1_READ === '0') {
         if (!(await converse(c, [/^What is this place\?$/, /^Can I go on the quest\?$/, /^Yes, I'd like to talk to Grand Vizier Erkle\.$/],
             () => bot.tile().z >= 3350 && bot.chatModalId === -1, 120, 'guard', opNpcStart(bot, GUARDS)))) fail(c, 'guard: not let in');
+    } else if (bot.tile().z < 3350) {
+        let jst = 'NOT_OBSERVABLE'; try { jst = (bot as any).questState('legends').status; } catch { /* refused */ }
+        const mk = msgMark(bot), pages: string[] = [], poll = ifTextWatcher(bot.ifText);
+        const verdict = () => guardVerdict(msgsSinceMark(bot, mk), pages);
+        let started = jst === 'IN_PROGRESS';
+        if (!started) {
+            await converse(c, GUARD_ANSWERS, () => (inside() && bot.chatModalId === -1) || (guardFinal(verdict()) && bot.chatModalId === -1),
+                120, 'guard', opNpcStart(bot, GUARDS), () => { const t = poll(); if (t && bot.chatModalId !== -1) pages.push(t); });
+            let v = verdict();
+            // GUARD BY GATE (LIVE: x2: 'the guard op never landed' with both guards wandered INSIDE the
+            // fence at z 3350; their spawns are outside (m42_52: 2726,3349 / 2731,3348) but they wander, and an OPNPC across the
+            // closed gate never reaches them). legends_gate.rs2: op the gate at quest stage 0 with a guard within 14 -> 'A nearby
+            // guard approaches you...' -> the same legends_guard_start dialog, no reach needed. LG_A1_GATE=0 reverts.
+            if (!inside() && v.kind === 'none' && process.env.LG_A1_GATE !== '0') {
+                log(bot, c.t0, `A1: the guard op never landed (guards ${JSON.stringify(npcsOf(bot, GUARDS).map(g => [g.x, g.z]))}): talk through the guild gate`);
+                if (cheb(bot.tile(), { x: 2728, z: 3348 }) > 1) await walk(c, 2728, 3348, 'guild gate (guard)', { maxTicks: 150 });
+                await converse(c, GUARD_ANSWERS, () => (inside() && bot.chatModalId === -1) || (guardFinal(verdict()) && bot.chatModalId === -1),
+                    120, 'guard (gate)', () => { bot.opLoc(2728, 3349, GUILD_GATE_L, 1); bot.queueFlush(); }, () => { const t = poll(); if (t && bot.chatModalId !== -1) pages.push(t); });
+                v = verdict();
+            }
+            if (!inside()) {
+                if (v.kind !== 'nod') fail(c, `guard: not let in (${v.why}; journal ${jst}${pages.length ? `; guard said: "${pages.slice(-4).join(' / ').slice(0, 400)}"` : ''})`);
+                started = true;
+            }
+        }
+        if (started && !inside()) {
+            log(bot, c.t0, `A1: Legends already started (journal ${jst}): op the guild gate (the guard only nods at stage 1..74)`);
+            if (cheb(bot.tile(), { x: 2728, z: 3348 }) > 3) await walk(c, 2728, 3348, 'guild gate', { maxTicks: 150 });
+            if (!(await walkOp(bot, { x: 2728, z: 3349 }, () => bot.opLoc(2728, 3349, GUILD_GATE_L, 1), inside, { maxTicks: 40 })))
+                fail(c, `guard: not let in (quest started, journal ${jst}: the guild gate op did not walk us in; msgs ${JSON.stringify(msgsSinceMark(bot, mk).slice(-4))})`);
+        }
     }
     mark(c, 'gate');
     // A2 Radimus (study)
-    // session 11 (audit: a retried A waited at Radimus for the notes, which turn into the completed map when the mapping is
+    // (audit: a retried A waited at Radimus for the notes, which turn into the completed map when the mapping is
     // done: a dead end): with the notes or the map held, Radimus is skipped. LG_A2_SKIP=0 reverts.
     const notesHeld = () => bot.count(MAP) > 0 || (process.env.LG_A2_SKIP !== '0' && bot.count(COMP) > 0);
     if (!notesHeld() || bot.count(MACHETE) === 0) await walk(c, 2725, 3369, 'study');
-    if (!(await converse(c, [/^Yes actually, what's involved\?$/, /^Yes, it sounds great!$/], notesHeld, 120, 'radimus',
+    // LIVE: 'radimus: no notes' with the pack 28/28: radimus_erkle.rs2 accept_quest checks
+    // inv_freespace = 0 -> "Please make yourself some space" and returns BEFORE %legendsquest is set (journal stage 0), so
+    // every retry repeated it. Free one slot first with the forester's room plan (gear + quest items never dropped; a
+    // shark eaten/dropped otherwise). LG_A2_ROOM=0 reverts.
+    if (process.env.LG_A2_ROOM !== '0' && !notesHeld() && bot.free() < 1) {
+        const room = bullRoomPlan(bot.inv().map(s => objDebugName(s.obj)), bot.free(), { mapComplete: false,
+            hurt: bot.stat('hitpoints').cur <= bot.stat('hitpoints').level - 20, wearable: wearableName, tookOff: tookOffOf(bot),
+            keep: new Set(['thkaramjamap', 'thkaramjamapcomp', 'machette', 'rune_axe', 'rune_scimitar', 'coins', 'papyrus', 'charcoal']) });
+        log(bot, c.t0, `A2 radimus: pack full: ${room.drop.length ? `dropping ${room.drop.join(',')}` : room.shark ? `${room.shark === 'eat' ? 'eating' : 'dropping'} a shark` : 'nothing droppable'} for his notes`);
+        for (let k = 0; k < 4 && bot.free() < 1 && (room.drop.length || room.shark); k++) {
+            if (room.drop.length) dropAllOf(bot, room.drop);
+            else { const sk = objId('shark'); if (bot.slot(sk) >= 0) { if (room.shark === 'eat') bot.opHeld1(sk, bot.slot(sk)); else bot.dropItem(sk, bot.slot(sk)); bot.queueFlush(); } }
+            await bot.until(() => bot.free() > 0, 3);
+        }
+        if (bot.free() < 1) fail(c, `radimus: no free slot for his notes (pack ${bot.inv().map(s => objDebugName(s.obj)).join(',').slice(0, 300)})`);
+    }
+    if (!(await converse(c, [/^Yes actually, what's involved\?$/, /^Yes, it sounds great!$/, /^Terrible, I lost my map of the Kharazi Jungle\.$/, /^Yes, I'll pay for it\.$/], notesHeld, 120, 'radimus',
         opNpcStart(bot, [RADIMUS])))) fail(c, 'radimus: no notes');
     mark(c, 'notes');
     // A3 cupboard (forceapproach east: stand on its east side): open, then search the open one
+    if (bot.count(MACHETE) === 0) await (await import('../make-room.js')).makeRoom(bot, 1, 'the machete (study cupboard)');   // full-pack
     for (let k = 0; k < 6 && bot.count(MACHETE) === 0; k++) {
         dismiss(bot);
         const open = bot.liveLocs.get('0,2724,3370') === CUPBOARD_OPEN;
@@ -410,7 +479,7 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
         const stand = stands.find(t => !rad.some(r => r.x === t.x && r.z === t.z)) ?? stands[k % 2]!;
         await walkOp(bot, stand, () => bot.opLoc(2724, 3370, open ? CUPBOARD_OPEN : CUPBOARD, open ? 2 : 1),
             () => open ? bot.count(MACHETE) > 0 : bot.liveLocs.get('0,2724,3370') === CUPBOARD_OPEN, { maxTicks: 12, quickGiveUp: true });
-        // fix 179 (allchaos qt18gm 'cupboard: no machete', 6 walkOps from (2725,3369), one tile off, no progress, a chaos-open
+        // (a chaos run 'cupboard: no machete', 6 walkOps from (2725,3369), one tile off, no progress, a chaos-open
         // study door leaf next to us): raw step onto the stand tile (server collision) + the op, when walkOp made no progress.
         // LG_CUPBOARD_RAW=0 reverts.
         const done = () => open ? bot.count(MACHETE) > 0 : bot.liveLocs.get('0,2724,3370') === CUPBOARD_OPEN;
@@ -463,7 +532,7 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     await mapHere(c, 'east');
     mark(c, 'mapEast');
     // W1 proof hook (test only): LG_A_WEDGE_TEST=1 attacks the nearest jungle animal within 12 here, as auto-retaliate did in
-    // qye02 (an attack interaction on a wolf), and then walks west as usual
+    // a sim run (an attack interaction on a wolf), and then walks west as usual
     if (process.env.LG_A_WEDGE_TEST === '1') {
         const a = npcsOf(bot, ANIMALS).sort((p, q) => p.d - q.d)[0];
         log(bot, c.t0, `wedge test: nearest animal ${a ? `${a.type}@${a.x},${a.z} d${a.d}` : 'none'}`);
@@ -483,18 +552,51 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     mark(c, 'out');
     dropAllOf(bot, ['logs']);
     let tries = 0;
+    if (!bullFixOn()) {
     if (!(await converse(c, [/^Yes, go ahead make a copy!$/], () => bot.count(BULL) > 0, 160, 'forester',
         () => { tries++; useOnNpcGo(bot, FORESTERS, COMP); }))) fail(c, `forester: no bullroarer (${tries} tries)`);
+    } else {
+    // LIVE (a-bull.ts): 'forester: no bullroarer (14 tries)'. The forester re-gives one whenever the account owns none
+    // (no stage gate), but a FULL pack puts it on the floor (inv_add, no space check) and a banked one makes him refuse.
+    await bot.until(() => bot.count('logs') === 0, 4);
+    const room = bullRoomPlan(bot.inv().map(s => objDebugName(s.obj)), bot.free(), { mapComplete: bot.count(COMP) > 0,
+        hurt: bot.stat('hitpoints').cur <= bot.stat('hitpoints').level - 20, wearable: wearableName, tookOff: tookOffOf(bot),
+        keep: new Set(['thkaramjamap', 'thkaramjamapcomp', 'machette', 'rune_axe', 'rune_scimitar', 'coins']) });
+    if (room.drop.length || room.shark) log(bot, c.t0, `forester: pack full: ${room.drop.length ? `dropping ${room.drop.join(',')}` : `${room.shark === 'eat' ? 'eating' : 'dropping'} a shark`} for the bullroarer`);
+    // re-sent: a drop sent during the chop's teleport delay is ignored (seg-c lgr1)
+    for (let k = 0; k < 4 && bot.free() < 1 && (room.drop.length || room.shark); k++) {
+        if (room.drop.length) dropAllOf(bot, room.drop);
+        else { const sk = objId('shark'); if (bot.slot(sk) >= 0) { if (room.shark === 'eat') bot.opHeld1(sk, bot.slot(sk)); else bot.dropItem(sk, bot.slot(sk)); bot.queueFlush(); } }
+        await bot.until(() => bot.free() > 0, 3);
+    }
+    if (bot.free() < 1) fail(c, `forester: no free slot for the bullroarer (pack ${bot.inv().map(s => objDebugName(s.obj)).join(',').slice(0, 300)}; gear and quest items are never dropped)`);
+    let reply: ForesterReply = '', lastPick = -99;
+    const poll = ifTextWatcher(bot.ifText);
+    const floorBull = () => { const me = bot.tile(); for (const g of (bot as any).groundItems?.values?.() ?? []) if (g.obj === BULL && cheb(me, g) <= 2) return g as { x: number; z: number }; return null; };
+    const ok = await converse(c, [/^Yes, go ahead make a copy!$/], () => bot.count(BULL) > 0, 160, 'forester',
+        () => { tries++; useOnNpcGo(bot, FORESTERS, COMP); },
+        () => {
+            const t = poll(), r = t ? foresterReply(t) : '';
+            if (r) reply = r;
+            if (r === 'owned' || r === 'refused') fail(c, bullFailWhy({ tries, reply: r, mapHeld: bot.count(COMP) > 0, free: bot.free(), onFloor: !!floorBull() }));
+            // a bullroarer on the floor (an overflow of this or an earlier try): take it
+            const g = bot.chatModalId === -1 && bot.free() > 0 && bot.tickCount - lastPick >= 5 ? floorBull() : null;
+            if (g) { lastPick = bot.tickCount; log(bot, c.t0, `forester: bullroarer on the floor at (${g.x},${g.z}): taking it`); pickupGo(bot, BULL, g); }
+        });
+    if (!ok) fail(c, bullFailWhy({ tries, reply, mapHeld: bot.count(COMP) > 0, free: bot.free(), onFloor: !!floorBull() }));
+    }
     dismiss(bot);
     mark(c, 'bullroarer');
     }
     // A11 back in, swing, Gujuo
     if (!jResume || bot.tile().z >= 2937) {
     await walk(c, 2819, 2940, 'entry column', { maxTicks: 60 });
+      // north of the jungle belt
     await hackColumn(c, 2819, -1, 2936, 'in@2819');
     }
     mark(c, 'in2');
     dropAllOf(bot, ['logs']);
+      // (a resume inside the jungle)
     // Gujuo spawns on a random tile within 7 (map_findsquare) and walks over only when he has line of walk; next to the jungle
     // wall he can land in an unreachable pocket and then blocks new spawns within 14 tiles (bullroarer.rs2:669) — sim run p1b
     // lost 220 t / 17 swings that way at (2819,2934). So swing in open ground, talk to him ourselves if he is reachable but
@@ -529,6 +631,7 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     if (!accepted()) fail(c, `gujuo: rescue not accepted (${swings} swings)`);
     dismiss(bot);
     mark(c, 'stage5');
+    
     // room for B (chain ach1: B refuses unless pack + its 16-slot quest kit <= 28, i.e. A may leave <= 6 slots: B's spare scimitar takes one): drop the
     // logs/papyrus/charcoal and the tutorial air/water runes; eat leftover sharks while hurt, keep at most 2
     const SHARK = objId('shark');
@@ -554,7 +657,7 @@ async function segABody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
 }
 
 /** What E must hold to travel: the hand-in items + Camelot runes (+ coins for the no-teleport fallback). */
-// session 11 fix 264 (qyb08/qyh06 'out of papyrus/charcoal'): a failed mapping roll (~28% at our crafting) snaps the charcoal
+// ('out of papyrus/charcoal'): a failed mapping roll (~28% at our crafting) snaps the charcoal
 // 63/128 of the time (radimus_notes.rs2:78-93); 2 sticks ran out ~15% of runs, 4 < 1%. LG_CHARCOAL=<n> overrides.
 const A_SUPPLY = [{ name: 'coins', n: 60 }, { name: 'papyrus', n: 5 }, { name: 'charcoal', n: Number(process.env.LG_CHARCOAL ?? 4) }, { name: 'rune_axe', n: 1 },
     { name: 'rune_scimitar', n: 1 }, { name: 'shark', n: 5 }];
@@ -567,7 +670,7 @@ async function segEBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     bot.holdDialogs = true;
     const c: Ctx = { bot, t0: bot.tickCount, m: {}, verbose: ctx.verbose };
     const COMP = objId('thkaramjamapcomp'), GIFT = objId('thtotempolegift');
-    // session 11 (audit: a throw after the hand-in made every retry fail 'E needs the completed map...'): items gone -> the
+    // (audit: a throw after the hand-in made every retry fail 'E needs the completed map...'): items gone -> the
     // journal: 'I've handed the totem pole and map over to Radimus' = the hand-in is done (straight to the main hall);
     // QUEST COMPLETE = done. LG_E_RESUME=0 reverts.
     let handed = false;
@@ -592,7 +695,10 @@ async function segEBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     if (need.length && !ctx.helper) {
         const keep = new Set(E_KEEP.map(objId));
         const slots = need.filter(i => bot.count(i.name) === 0).length;
-        const drop = bot.inv().filter(sl => !keep.has(sl.obj)).reverse().slice(0, Math.max(0, slots + 1 - bot.free()));
+        // LIVE (no-drop.ts): never gear / route-taken-off items (LG_NO_DROP=0 reverts)
+        const nd = noDropOn(), off = tookOffOf(bot);
+        const drop = bot.inv().filter(sl => !keep.has(sl.obj) && !(nd && (wearableName(objDebugName(sl.obj)) || off.has(objDebugName(sl.obj))))).reverse().slice(0, Math.max(0, slots + 1 - bot.free()));
+        if (drop.length) log(bot, c.t0, `E0: dropping ${drop.map(sl => objDebugName(sl.obj)).join(',')} for the hand-off`);
         for (const sl of drop) bot.dropItem(sl.obj, sl.slot);
         bot.queueFlush();
         await bot.until(() => bot.free() >= slots, 6);
@@ -602,7 +708,7 @@ async function segEBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     // E1 Camelot teleport (fight first; up to 3 tries) -> the guild gate. Fallback (no runes / refused): hack out of the jungle,
     // walk to Brimhaven, the customs officer's ship to Ardougne, walk to the guild.
     let teleOk = false;
-    // fix 308b (qx60m: the retry stood at 2740,3342, 10 tiles from the gate, and still cast Camelot Teleport + walked 75 t back):
+    // (the retry stood at 2740,3342, 10 tiles from the gate, and still cast Camelot Teleport + walked 75 t back):
     // a resume already on the mainland within 40 tiles of the gate skips the teleport (E0 still runs). LG_E_NEAR=0 reverts.
     const nearGuild = process.env.LG_E_NEAR !== '0' && bot.minusedlevel === 0 && cheb(bot.tile(), { x: 2728, z: 3348 }) <= 40;
     if (nearGuild) log(bot, c.t0, `E1: resume near the guild gate at ${JSON.stringify(bot.pos())}: no teleport`);
@@ -617,14 +723,14 @@ async function segEBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkn
     if (teleOk) mark(c, 'tele');
     else { c.m.fallback = true; await eFallback(c); mark(c, 'fallback'); }
     }
-    // session 11 fix 308a (qx60m 'walk guild gate (2728,3348)' at 2738,3342; CONFIRMED by the engine optrace: 't65125-65358
-    // qx60m interact op 4 npc 143@2799,2897 -> target kept | me 2730..2740,3342..3346'): E0 killed an oomlie bird (target
+    // ('walk guild gate (2728,3348)' at 2738,3342; CONFIRMED by the engine optrace: 't65125-65358
+    // a sim run interact op 4 npc 143@2799,2897 -> target kept | me 2730..2740,3342..3346'): E0 killed an oomlie bird (target
     // cleared t65050), a jungle wolf hit us around the teleport cast and auto-retaliate made it the player's interaction (t65054,
     // already at the Camelot landing); it survived the teleport. walkOp's MOVE_OPCLICK does not clear it, so whenever the sent route
     // ran out the engine pathed toward the wolf ~450 tiles south-east, and the bot see-sawed 2730,3346 <-> 2740,3342 three tiles
     // from the gate until the 300 t walk limit. Clear it with one MOVE_GAMECLICK route toward the gate (as W1's unwedge does).
     // LG_E_CLEAR=0 reverts. No TEST switch: the auto-retaliate timing could not be forced (a player attack is cleared by the
-    // cast, qzd06 optrace; waiting up to 60 t for an animal to hit before the cast never got a hit, qzd08/11/12).
+    // cast, a sim run optrace; waiting up to 60 t for an animal to hit before the cast never got a hit, a sim run/11/12).
     if (process.env.LG_E_CLEAR !== '0') await gameClickToward(c, 2728, 3348);
     await walk(c, 2728, 3348, 'guild gate', { maxTicks: 300 });
     const inGuild = () => bot.tile().z >= 3350 && bot.tile().z <= 3352 && Math.abs(bot.tile().x - 2728) <= 2;

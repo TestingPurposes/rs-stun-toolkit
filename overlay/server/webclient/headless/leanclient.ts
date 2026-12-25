@@ -22,12 +22,26 @@ import JString from '#/datastruct/JString.js';
 import { ServerProt, ServerProtSizes } from '#/io/ServerProt.js';
 import { ClientProt } from '#/io/ClientProt.js';
 import { decodeChatMask, type ChatMaskUpdate } from './chat-codec.js';
+import { canonHost, DEMO_HOST, assertHostAllowed, isLocalHost } from './realm-host.js';
+import { fmtSyncOp, syncOpDuring, syncWatch, type SyncOp } from './async-fs.js';   // the loop-lag probe names a sync fs op that spanned a stall
 
 // LC_HOST repoints every headless client that imports this module: e.g.
 // LC_HOST=localhost:8888 for a local engine. Plain ws/http for
 // localhost unless LC_SECURE=1 forces TLS.
-const HOST = process.env.LC_HOST || 'rs-sdk-demo.fly.dev';
+// HOST MOVE: the demo is rs-sdk.maxbittker.com (realm-host.ts); an LC_HOST still naming the old Fly host
+// (rs-sdk-demo.fly.dev, which now only relays to it) is mapped forward, so old launchers connect direct too.
+const HOST = canonHost(process.env.LC_HOST || DEMO_HOST);
+// LIVE-HOST GUARD: HOST is pinned HERE, at import. Remember whether it came from the DEMO_HOST fallback, so a
+// test/sim process that imported us before setting LC_HOST is refused at connect time (realm-host.ts liveHostRefusal).
+const HOST_FROM_FALLBACK = !process.env.LC_HOST?.trim();
+/** the host this process connects to (pinned at import) */
+export function connectHost(): string { return HOST; }
+/** true when that host is loopback / private LAN / WSL (realm-host isLocalHost) */
+export function connectHostIsLocal(): boolean { return isLocalHost(HOST); }
+/** throws (before any /crc fetch or socket) when a test/sim marker is present and HOST is live or a fallback */
+export function assertConnectAllowed(): void { assertHostAllowed(HOST, HOST_FROM_FALLBACK); }
 const SECURE = process.env.LC_SECURE ? process.env.LC_SECURE === '1' : !/^(localhost|127\.)/.test(HOST);
+const HIT_LOG_N = 8;   // LeanPlayer.hitLog length
 const CLIENT_VERSION = 289;   // rev 289 port (was 274). Handshake layout is unchanged.
 // A connect that never settles holds its caller's slot forever. Under a network partition the TCP
 // handshake black-holes: no 'open', no 'error', no OS-level RST for minutes. A handful of these is
@@ -67,20 +81,99 @@ const WATCHDOG_SCAN_MS = 5_000;
 const watchedStreams = new Set<ClientStream>();
 let watchdogTimer: ReturnType<typeof setInterval> | null = null;
 
-function watchdogScan(): void {
-    const now = Date.now();
+// STALLED LOOP: a parked read must not be dropped as "read timeout 30s (half-open socket)" just because the loop stood still. `pendingReadSince` is wall-clock; while the loop is blocked
+// no 'message' event can run, so EVERY parked read ages past 30 s even though the bytes are sitting in the socket. When
+// this scan itself arrives late (gap > scan + LC_STALL_SLACK_MS) the loop was stalled: silence is then measured from
+// the END of the stall, so a live socket gets a fresh window to deliver what queued up. A socket that stays silent
+// for READ_DEADLINE_MS after the stall is still failed, and READ_HARD_DEADLINE_MS (3x) fails it whatever the loop did
+// (a loop that stalls on every scan must not hide a really dead socket forever).
+const STALL_SLACK_MS = Number(process.env.LC_STALL_SLACK_MS ?? 5_000);
+const READ_HARD_DEADLINE_MS = 3 * READ_DEADLINE_MS;
+let lastScanAt = 0;
+let stallEndAt = 0;
+/** process-wide: scans that found the loop stalled, and pending reads they spared (would have expired otherwise) */
+const readWatchdogStats = { stalls: 0, worstGapMs: 0, spared: 0, expired: 0 };
+/** PURE: does a read pending since `since` expire at `now`, given the loop's last stall ended at `stallEnd`? */
+function readExpired(now: number, since: number, stallEnd: number, deadline = READ_DEADLINE_MS, hard = READ_HARD_DEADLINE_MS): boolean {
+    if (since <= 0) return false;
+    if (now - since > hard) return true;
+    return now - Math.max(since, stallEnd) > deadline;
+}
+
+function watchdogScan(now: number = Date.now()): void {
+    const gap = lastScanAt > 0 ? now - lastScanAt : 0;
+    lastScanAt = now;
+    if (gap > WATCHDOG_SCAN_MS + STALL_SLACK_MS) {
+        stallEndAt = now; readWatchdogStats.stalls++;
+        if (gap > readWatchdogStats.worstGapMs) readWatchdogStats.worstGapMs = gap;
+    }
     for (const s of watchedStreams) {
         if (s.isDead) { watchedStreams.delete(s); continue; }   // a caller that never calls destroy()
         const since = s.pendingReadSince;
-        if (since > 0 && now - since > READ_DEADLINE_MS) s.expirePendingRead();
+        if (since <= 0 || now - since <= READ_DEADLINE_MS) continue;
+        if (readExpired(now, since, stallEndAt)) { readWatchdogStats.expired++; s.expirePendingRead(); }
+        else readWatchdogStats.spared++;
     }
+}
+
+// ---------------------------------------------------------------------------
+// LOOP LAG LINE: says when the event loop is stuck (else only a late status frame shows it).
+// ---------------------------------------------------------------------------
+const LAG_PROBE_MS = 500;
+const loopLag = { maxMs: 0, sumMs: 0, n: 0, over1s: 0, over5s: 0, worstMs: 0 };
+// STALL CAUSE: for the window's worst stall, the process page-fault delta across it (Windows:
+// PageFaultCount = soft + hard faults, via process.resourceUsage().majorPageFault) and the sync fs op that spanned it (async-fs
+// paging / a page-in from a hung disk, one with an op points at that call).
+// cpu = this process's CPU ms across the stall (user + system, all threads): ~0 = the thread was BLOCKED (a disk op or a hard
+// fault), ~ the stall = it was busy (a planner, GC), so cpu tells a blocked loop from a busy one even when pf (soft faults
+// included) is noisy.
+const lagCause = { pf: 0, fs: null as SyncOp | null, ms: 0, cpu: 0 };
+let lagPf = -1, lagPerf = 0, lagCpu = 0;
+const cpuMs = (): number => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; };
+const pageFaults = (): number => { try { return Number(process.resourceUsage().majorPageFault) || 0; } catch { return -1; } };
+let lagTimer: ReturnType<typeof setInterval> | null = null;
+let lagLast = 0;
+function startLoopLagProbe(): void {
+    if (lagTimer) return;
+    lagLast = Date.now(); lagPf = pageFaults(); lagPerf = performance.now(); lagCpu = cpuMs();
+    lagTimer = setInterval(() => {
+        const now = Date.now(), lag = Math.max(0, now - lagLast - LAG_PROBE_MS); lagLast = now;
+        const pf = pageFaults(), p = performance.now(), cpu = cpuMs();
+        if (lag >= 1_000 && lag > lagCause.ms) { lagCause.ms = lag; lagCause.pf = lagPf >= 0 && pf >= 0 ? pf - lagPf : -1; lagCause.cpu = Math.round(cpu - lagCpu); lagCause.fs = syncWatch.mode ? syncOpDuring(lagPerf, p) : null; }
+        lagPf = pf; lagPerf = p; lagCpu = cpu;
+        loopLag.n++; loopLag.sumMs += lag;
+        if (lag > loopLag.maxMs) loopLag.maxMs = lag;
+        if (lag > loopLag.worstMs) loopLag.worstMs = lag;
+        if (lag > 1_000) loopLag.over1s++;
+        if (lag > 5_000) loopLag.over5s++;
+    }, LAG_PROBE_MS);
+    (lagTimer as unknown as { unref?: () => void }).unref?.();
+}
+/** The window since the last take: max / mean lag, probes over 1 s and 5 s; worst = process lifetime. Resets the window. */
+function loopLagTake(): { maxMs: number; meanMs: number; over1s: number; over5s: number; worstMs: number; n: number } {
+    startLoopLagProbe();
+    const r = { maxMs: loopLag.maxMs, meanMs: loopLag.n ? Math.round(loopLag.sumMs / loopLag.n) : 0, over1s: loopLag.over1s, over5s: loopLag.over5s, worstMs: loopLag.worstMs, n: loopLag.n };
+    loopLag.maxMs = 0; loopLag.sumMs = 0; loopLag.n = 0; loopLag.over1s = 0; loopLag.over5s = 0;
+    return r;
+}
+/** the cause of the window's worst stall (>= 1 s) and reset: " pf=<delta> cpu=<ms> fsInFlight=<op:path:ms|none|unwatched>", '' = no stall */
+function lagCauseTake(): string {
+    if (!lagCause.ms) return '';
+    const s = ` pf=${lagCause.pf} cpu=${lagCause.cpu}ms fsInFlight=${syncWatch.mode ? fmtSyncOp(lagCause.fs) : 'unwatched'}`;
+    lagCause.ms = 0; lagCause.pf = 0; lagCause.cpu = 0; lagCause.fs = null;
+    return s;
+}
+function loopHealthLine(): string {
+    const l = loopLagTake(), m = process.memoryUsage(), mb = (b: number) => Math.round(b / 1048576);
+    return `loop lag max=${l.maxMs}ms mean=${l.meanMs}ms >1s=${l.over1s} >5s=${l.over5s} worst=${l.worstMs}ms${lagCauseTake()} | rss=${mb(m.rss)}MB heap=${mb(m.heapUsed)}/${mb(m.heapTotal)}MB ext=${mb(m.external)}MB` +
+        ` | readWatchdog stalls=${readWatchdogStats.stalls} worstGap=${readWatchdogStats.worstGapMs}ms spared=${readWatchdogStats.spared} expired=${readWatchdogStats.expired}`;
 }
 
 function watchStream(s: ClientStream): void {
     if (!READ_WATCHDOG) return;
     watchedStreams.add(s);
     if (!watchdogTimer) {
-        watchdogTimer = setInterval(watchdogScan, WATCHDOG_SCAN_MS);
+        watchdogTimer = setInterval(() => watchdogScan(), WATCHDOG_SCAN_MS);
         // Never hold a short-lived CLI probe open just because the watchdog is armed.
         (watchdogTimer as unknown as { unref?: () => void }).unref?.();
     }
@@ -200,6 +293,11 @@ class LeanPlayer {
     primaryAnimCycle = 0;
     primaryAnimDelay = 0;
     primaryAnimLoop = 0;
+    /** last ANIM mask seen (seq id, delay, loopCycle it arrived) — kept for style reads. NOT primaryAnim: that
+     *  one feeds the stripped SeqType logic. -1 = none seen. */
+    lastAnimId = -1;
+    lastAnimDelay = 0;
+    lastAnimCycle = -1;
     faceEntity = -1;
     faceSquareX = 0;
     faceSquareZ = 0;
@@ -225,6 +323,15 @@ class LeanPlayer {
     damageValues = new Int32Array(4);
     damageTypes = new Int32Array(4);
     damageCycles = new Int32Array(4);
+    /** the hitmark TYPES (bit = 1 << type: 0 block, 1 damage, 2 poison) decoded at loopCycle hitTypesCycle. Additive, headless only:
+     *  addHitmark's 4 slots last 70 loopCycles, and headless loopCycle is one per PLAYER_INFO (600 ms, the real client 20 ms), so
+      */
+    hitTypesMask = 0;
+    hitTypesCycle = -1;
+    /** the last HIT_LOG_N hitsplats as decoded (loopCycle, type, damage, hp after): additive, headless only. The 4 render slots
+     *  drop a hitsplat while they are full, and `health` only changes on a hitsplat (stale between them), so a spec's damage is
+      */
+    hitLog: Array<{ cycle: number; type: number; dmg: number; hp: number }> = [];
 
     name: string | null = null;
     ready = false;
@@ -360,6 +467,9 @@ class LeanPlayer {
         this.health = 0;
         this.totalHealth = 0;
         this.combatCycle = -1000;
+        this.hitTypesMask = 0;
+        this.hitTypesCycle = -1;
+        this.hitLog = [];
         this.spotanimId = -1;
         this.spotanimFrame = 0;
         this.spotanimCycle = 0;
@@ -534,6 +644,28 @@ class LeanClient {
     mapBuildBaseX = 0;
     mapBuildBaseZ = 0;
 
+    // Our absolute tile is mapBuildBase + localPlayer.routeX[0]. The engine re-centres the scene on the zone it has US
+    // in (BuildArea.rebuildNormal) in the SAME cycle as the PLAYER_INFO that follows it (World.processInfo runs
+    // rebuildNormal right before computePlayer), so after that PLAYER_INFO our tile MUST lie in the centre zone. That
+    // is an exact, server-supplied check of our own position on every rebuild: a miss means our tile is fiction.
+    /** REBUILD_NORMALs seen on this object */
+    rebuildCount = 0;
+    /** tickCount at the last REBUILD_NORMAL (-1 = none) */
+    lastRebuildTick = -1;
+    /** a REBUILD arrived and the PLAYER_INFO after it has not been audited yet */
+    private selfPosAuditPending = false;
+    /** audits that FAILED (our tile outside the centre zone the server just built around us) */
+    selfPosDesyncs = 0;
+    /** the last failed audit (null = none) */
+    lastSelfPosDesync: { tick: number; x: number; z: number; zoneX: number; zoneZ: number } | null = null;
+    /** the server's last local-player update: -1 none (idle), 0 extended only, 1 walk, 2 run, 3 teleport */
+    selfLastOp = -1;
+    /** tickCount of the last local MOVEMENT (walk/run/teleport) the server sent us (-1 = never) */
+    selfMoveTick = -1;
+    /** tickCount and wall time of the last PLAYER_INFO decoded (-1 / 0 = none yet) */
+    lastPlayerInfoTick = -1;
+    lastPlayerInfoMs = 0;
+
     // player tracking
     localPlayer: LeanPlayer;
     players: (LeanPlayer | null)[] = new Array(MAX_PLAYER_COUNT).fill(null);
@@ -620,6 +752,7 @@ class LeanClient {
     }
 
     static async fetchChecksums(): Promise<number[]> {
+        assertConnectAllowed();   // LIVE-HOST GUARD: before the /crc GET, and OUTSIDE the try (its catch would swallow it)
         if (LeanClient.crcCache) return LeanClient.crcCache;
         if (LeanClient.crcInFlight) return LeanClient.crcInFlight;
 
@@ -681,6 +814,7 @@ class LeanClient {
 
     private async loginWith(user: string, pass: string, out: Packet, inp: Packet, loginout: Packet): Promise<boolean> {
         this.loginUser = user;
+        assertConnectAllowed();   // LIVE-HOST GUARD: nothing (no /crc, no socket) reaches a live host from a test/sim process
 
         const jagChecksum = await LeanClient.fetchChecksums();
 
@@ -836,6 +970,11 @@ class LeanClient {
         for (;;) {
             // read + ISAAC-decrypt opcode (one ISAAC value per packet)
             const rawOpcode = await this.readByte();
+            // EOF: ClientStream.read() RETURNS -1 once the server closed the socket and the buffer is empty (it does not throw).
+            // Decoded as data, -1 became a random opcode + a size of -1 and the handler ran on the previous packet's bytes: in the sim
+            // that threw 'eek! Too many npcs' / 'Out of bounds access' (NPC_INFO, psize=-1) - and a garbage opcode could also
+            // land on a state-changing case (e.g. LOGOUT resolves run() as a kick). A closed socket is a reject, like the WebSocket one.
+            if (rawOpcode < 0) throw new Error('socket closed (EOF)');
             const opcode = (rawOpcode - this.inIsaac.nextInt) & 0xff;
 
             let psize = ServerProtSizes[opcode];
@@ -845,7 +984,9 @@ class LeanClient {
                 const hi = await this.readByte();
                 const lo = await this.readByte();
                 psize = (hi << 8) | lo;
+                if (hi < 0 || lo < 0) psize = -1;
             }
+            if (psize < 0) throw new Error(`socket closed (EOF) in the size of opcode ${opcode}`);
 
             if (psize > 0) {
                 await this.readBody(psize);
@@ -888,6 +1029,7 @@ class LeanClient {
                         }
                     }
                 }
+                this.noteRebuild();
                 if (!this.quiet) console.log(`[lc] REBUILD_NORMAL centreZone=(${zoneX},${zoneZ}) base=(${this.mapBuildBaseX},${this.mapBuildBaseZ})`);
                 continue;
             }
@@ -904,6 +1046,7 @@ class LeanClient {
 
                 const pos = this.getPlayerPosition();
                 this.tickCount++;
+                this.afterPlayerInfo();
                 if (!this.quiet) {
                     if (pos) {
                         console.log(`[lc] tick ${this.tickCount}: worldX=${pos.worldX} worldZ=${pos.worldZ}  (tile ${pos.tileX},${pos.tileZ} | base ${this.mapBuildBaseX},${this.mapBuildBaseZ})`);
@@ -936,6 +1079,45 @@ class LeanClient {
             tileX,
             tileZ
         };
+    }
+
+    /** Call on every REBUILD_NORMAL, AFTER mapBuildCentreZone/mapBuildBase are set (every decode loop that tracks the
+     *  local player does). */
+    protected noteRebuild(): void {
+        this.rebuildCount++;
+        this.lastRebuildTick = this.tickCount;
+        this.selfPosAuditPending = true;
+    }
+
+    /** Call after each PLAYER_INFO is decoded and tickCount advanced. Returns false when the audit after a REBUILD
+     *  failed; the failure is logged on stderr (never quiet-suppressed) and kept in lastSelfPosDesync. */
+    protected afterPlayerInfo(): boolean {
+        this.lastPlayerInfoTick = this.tickCount;
+        this.lastPlayerInfoMs = Date.now();
+        if (this.selfLastOp >= 1) this.selfMoveTick = this.tickCount;
+        if (!this.selfPosAuditPending) return true;
+        this.selfPosAuditPending = false;
+        const x = this.mapBuildBaseX + this.localPlayer.routeX[0]!, z = this.mapBuildBaseZ + this.localPlayer.routeZ[0]!;
+        if (x >> 3 === this.mapBuildCentreZoneX && z >> 3 === this.mapBuildCentreZoneZ) return true;
+        this.selfPosDesyncs++;
+        this.lastSelfPosDesync = { tick: this.tickCount, x, z, zoneX: this.mapBuildCentreZoneX, zoneZ: this.mapBuildCentreZoneZ };
+        console.error(`[lc] ${this.loginUser}: ⛔ SELF-POS DESYNC after REBUILD: our tile (${x},${z}) is outside the centre zone ` +
+            `the server just built around us (${this.mapBuildCentreZoneX * 8}..${this.mapBuildCentreZoneX * 8 + 7}, ` +
+            `${this.mapBuildCentreZoneZ * 8}..${this.mapBuildCentreZoneZ * 8 + 7}); ${this.selfPosDiag()}`);
+        return false;
+    }
+
+    /** One line that tells a stale client tile from a server that is not moving us (the travel-wedge diagnostics). */
+    selfPosDiag(): string {
+        const rx = this.localPlayer.routeX[0]!, rz = this.localPlayer.routeZ[0]!;
+        const ago = this.lastPlayerInfoMs > 0 ? `${Date.now() - this.lastPlayerInfoMs} ms ago` : 'none yet';
+        const op = ['idle', 'ext', 'walk', 'run', 'tele'][this.selfLastOp + 1] ?? `op${this.selfLastOp}`;
+        const d = this.lastSelfPosDesync;
+        return `selfpos base=(${this.mapBuildBaseX},${this.mapBuildBaseZ}) centreZone=(${this.mapBuildCentreZoneX},${this.mapBuildCentreZoneZ}) ` +
+            `route0=(${rx},${rz}) abs=(${this.mapBuildBaseX + rx},${this.mapBuildBaseZ + rz}) lastPI=t${this.lastPlayerInfoTick} (${ago}) ` +
+            `selfOp=${op} lastSelfMove=${this.selfMoveTick < 0 ? 'never' : `${this.tickCount - this.selfMoveTick}t ago`} ` +
+            `rebuilds=${this.rebuildCount}${this.lastRebuildTick >= 0 ? ` (last t${this.lastRebuildTick})` : ''} desyncs=${this.selfPosDesyncs}` +
+            (d ? ` (last t${d.tick}: (${d.x},${d.z}) vs zone (${d.zoneX},${d.zoneZ}))` : '');
     }
 
     dumpHex(data: Uint8Array, size: number): void {
@@ -984,8 +1166,10 @@ class LeanClient {
         buf.gBitStart();
 
         const info: number = buf.gBit(1);
+        this.selfLastOp = -1;
         if (info !== 0) {
             const op: number = buf.gBit(2);
+            this.selfLastOp = op;
 
             if (op === 0) {
                 this.entityUpdateIds[this.entityUpdateCount++] = LOCAL_PLAYER_INDEX;
@@ -1186,9 +1370,13 @@ class LeanClient {
         }
 
         if ((mask & PlayerUpdate.ANIM) !== 0) {
-            // seqId (g2) + delay (g1); SeqType priority logic stripped (headless).
-            buf.g2();
-            buf.g1();
+            // seqId (g2) + delay (g1); SeqType priority logic stripped (headless). Retained (not applied) so a brain can
+            // read an attacker's swing / bow / cast animation; same 3 bytes consumed, alignment unchanged.
+            let seq = buf.g2();
+            if (seq === 65535) seq = -1;
+            player.lastAnimId = seq;
+            player.lastAnimDelay = buf.g1();
+            player.lastAnimCycle = this.loopCycle;
         }
 
         if ((mask & PlayerUpdate.FACEENTITY) !== 0) {
@@ -1213,9 +1401,13 @@ class LeanClient {
             const damageType = buf.g1();
 
             player.addHitmark(this.loopCycle, damageType, damage);
+            if (player.hitTypesCycle !== this.loopCycle) { player.hitTypesCycle = this.loopCycle; player.hitTypesMask = 0; }
+            player.hitTypesMask |= 1 << (damageType & 7);
             player.combatCycle = this.loopCycle + 400;
             player.health = buf.g1();
             player.totalHealth = buf.g1();
+            player.hitLog.push({ cycle: this.loopCycle, type: damageType, dmg: damage, hp: player.health });
+            if (player.hitLog.length > HIT_LOG_N) player.hitLog.shift();
         }
 
         if ((mask & PlayerUpdate.FACESQUARE) !== 0) {
@@ -1277,9 +1469,13 @@ class LeanClient {
             const damageType = buf.g1();
 
             player.addHitmark(this.loopCycle, damageType, damage);
+            if (player.hitTypesCycle !== this.loopCycle) { player.hitTypesCycle = this.loopCycle; player.hitTypesMask = 0; }
+            player.hitTypesMask |= 1 << (damageType & 7);
             player.combatCycle = this.loopCycle + 400;
             player.health = buf.g1();
             player.totalHealth = buf.g1();
+            player.hitLog.push({ cycle: this.loopCycle, type: damageType, dmg: damage, hp: player.health });
+            if (player.hitLog.length > HIT_LOG_N) player.hitLog.shift();
         }
     }
 }
@@ -1312,3 +1508,4 @@ try {
 
 export { LeanClient, LeanPlayer };
 export { keepaliveStats, keepaliveScan, registerKeepalive, unregisterKeepalive, liveClients, KEEPALIVE_IDLE_MS, NO_TIMEOUT };
+export { readExpired, watchdogScan, watchStream, readWatchdogStats, loopLagTake, lagCauseTake, pageFaults, loopHealthLine, startLoopLagProbe, READ_DEADLINE_MS, READ_HARD_DEADLINE_MS };

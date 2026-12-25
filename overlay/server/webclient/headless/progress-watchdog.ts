@@ -56,6 +56,11 @@ export interface WatchdogProbe {
     items?: number;
     /** the brain's own phase label. Selects the patience. Changing it does NOT reset the clock. */
     phase?: string;
+    /** ⛔ A DELIBERATE WAIT DECLARED THIS TICK (a bot that waits on
+    *  purpose must not read "STALLED"). true = the brain judged its gate THIS tick and chose to wait: counts as progress (clock held, latch
+     *  cleared). Only pass it from FRESH evidence (the hold was re-asserted within a few ticks), never from a sticky flag:
+     *  a frozen brain stops re-asserting and the clock runs again; pacing without a gate hold is still a stall. */
+    wait?: boolean;
 }
 
 /**
@@ -95,6 +100,9 @@ export const DEFAULT_PATIENCE: Readonly<Record<string, number>> = {
     adjWait: 300,
     chasing: 300,
     stalling: 300,
+    // idle at the GE with open offers waiting for fills; fill changes count as progress
+    geWait: 6000,
+    magic: 900,   // phase 3: gnome bots waited through 2 regrows (707 t) before a log; 900 t still catches a frozen bot
     other: 300,
 };
 
@@ -163,6 +171,17 @@ export class ProgressWatchdog {
     episodes = 0;
     /** ticks observed. `observations === 0` on a live bot means nothing is calling this. */
     observations = 0;
+    /** recently visited tiles (fused x*16384+z) since the last xp/gp/items change — see the pos note in observe(). */
+    static readonly POS_RING = 8;
+    private readonly ring = new Int32Array(ProgressWatchdog.POS_RING);
+    private ringLen = 0;
+    private ringAt = 0;
+    private ringHas(k: number): boolean { for (let i = 0; i < this.ringLen; i++) if (this.ring[i] === k) return true; return false; }
+    private ringPush(k: number): void {
+        if (this.ringHas(k)) return;
+        this.ring[this.ringAt] = k; this.ringAt = (this.ringAt + 1) % ProgressWatchdog.POS_RING;
+        if (this.ringLen < ProgressWatchdog.POS_RING) this.ringLen++;
+    }
 
     constructor(opts: WatchdogOptions = {}) {
         this.name = opts.name ?? '';
@@ -197,6 +216,7 @@ export class ProgressWatchdog {
      *  session's, and diffing across the gap invents a change that never happened. */
     reset(tick: number): void {
         this.lastXp = -1; this.lastGp = -1; this.lastX = -1; this.lastZ = -1; this.lastItems = -1;
+        this.ringLen = 0; this.ringAt = 0;
         this.lastMoveTick = tick;
         this.stall = null;
         this.suspendUntil = -1;
@@ -219,13 +239,22 @@ export class ProgressWatchdog {
         if (p.gp !== undefined) { if (this.lastGp >= 0 && p.gp !== this.lastGp) moved = true; this.lastGp = p.gp; }
         if (p.items !== undefined) { if (this.lastItems >= 0 && p.items !== this.lastItems) moved = true; this.lastItems = p.items; }
         if (p.x !== undefined && p.z !== undefined) {
-            if (this.lastX >= 0 && (p.x !== this.lastX || p.z !== this.lastZ)) moved = true;
+            // ⛔ A TILE CHANGE IS PROGRESS ONLY ONTO A TILE NOT SEEN SINCE THE LAST xp/gp/items SIGNAL
+            // (a bot can toggle (1,3207,3213) <-> (1,3207,3214) at a closed door for ever). Pacing
+            // between a few tiles is the same frozen bot as one standing still; a real walk keeps landing on new tiles. The
+            // ring holds the last POS_RING distinct tiles (fixed Int32Array: no allocation) and any other signal clears it.
+            if (moved) { this.ringLen = 0; this.ringAt = 0; }
+            if (this.lastX >= 0 && (p.x !== this.lastX || p.z !== this.lastZ)) {
+                const k = p.x * 16384 + p.z;
+                if (!this.ringHas(k)) moved = true;
+                this.ringPush(this.lastX * 16384 + this.lastZ); this.ringPush(k);
+            }
             this.lastX = p.x; this.lastZ = p.z;
         }
 
         if (this.lastMoveTick < 0) { this.lastMoveTick = tick; return null; }   // first probe: baseline only
 
-        if (moved) {
+        if (moved || p.wait === true) {   // a declared deliberate wait holds the clock (it never clears the pos ring: not a real signal)
             this.lastMoveTick = tick;
             this.stall = null;
             return null;

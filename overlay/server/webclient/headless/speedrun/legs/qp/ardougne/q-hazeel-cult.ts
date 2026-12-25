@@ -63,7 +63,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     } finally { dw.stop(); bot.holdDialogs = false; }
 }
 
-/** session 10 resume: the quest JOURNAL (quest_hazeelcult/scripts/hazeelcult_journal.rs2, good side) -> %hazeelcultquest,
+/** resume: the quest JOURNAL (quest_hazeelcult/scripts/hazeelcult_journal.rs2, good side) -> %hazeelcultquest,
  *  first match wins (latest first) */
 const HZ_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 9], [/find some\s+evidence\s+linking\s+Butler Jones/i, 7], [/return\s+Ceril's armour\s+and tell him/i, 6],
@@ -73,7 +73,7 @@ const HZ_STAGES: Array<[RegExp, number]> = [
 async function body(c: Ctx, dead: () => boolean): Promise<void> {
     const bot = c.bot;
     const need = (ok: boolean, label: string) => { if (dead()) fail(c, `${label} (DIED)`); if (!ok) fail(c, label); failHook(`hazeel:${label}`); };
-    // session 10: on a retry, resume at the stage the journal shows (HZ_RESUME=0 = always from the top)
+    // on a retry, resume at the stage the journal shows (HZ_RESUME=0 = always from the top)
     let st = 0;
     if (isResuming(bot) && process.env.HZ_RESUME !== '0') {
         dismiss(bot);
@@ -138,7 +138,7 @@ async function body(c: Ctx, dead: () => boolean): Promise<void> {
     if (!R || under(bot)) need(await opLocUntil(c, CAVE_STAIRS, 1, () => !under(bot), { label: 'cave-up' }), 'cave-up');
     }
     if (st <= 7 && bot.minusedlevel === 0) {
-    // route session 5 (allchaos qsbm/qsem 'mansion-up' 356-387 t; reproduced by route/probe-hazdoor.ts: with the entrance
+    // route (a chaos run qsbm/qsem 'mansion-up' 356-387 t; reproduced by route/probe-hazdoor.ts: with the entrance
     // double door 1533 open its leaves stand on (2568/2569,3271) and the stairs op from the doorway is discarded; from
     // (2568,3270), one tile inside, it climbs at once): walk in first
     // (only when a leaf is open on the doorway: the pre-walk costs ~85 t in a normal world, 132 vs 47 t cave-up -> mansion-up)

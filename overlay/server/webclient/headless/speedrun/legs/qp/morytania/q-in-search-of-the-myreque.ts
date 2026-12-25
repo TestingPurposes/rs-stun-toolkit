@@ -39,7 +39,7 @@ export const REQUIREMENTS: Reqs = {
     end: { x: 3494, z: 3466, level: 0 },     // Canifis, south of the tavern (the basement ladder), stage 100 -> complete
 };
 export const WEAPONS: Item[] = [{ name: 'steel_longsword', n: 1 }, { name: 'steel_sword', n: 2 }, { name: 'steel_dagger', n: 1 }, { name: 'steel_mace', n: 1 }, { name: 'steel_warhammer', n: 1 }];
-export const SUPPLY: Item[] = [...WEAPONS, { name: 'woodplank', n: 6 }, { name: 'nails', n: 30 }, { name: 'hammer', n: 1 }, { name: 'coins', n: 10 }, { name: 'shark', n: 6 }];
+export const SUPPLY: Item[] = [...WEAPONS, { name: 'woodplank', n: 6 }, { name: 'nails', n: 30 }, { name: 'hammer', n: 1 }, { name: 'coins', n: Number(process.env.MYR_COINS ?? 50) }, { name: 'shark', n: 6 }];   // myreque-coins: the boat takes 10 per trip
 /** untradeable, carried over from Nature Spirit */
 export const KEEP: Item[] = [{ name: 'druid_pouch', n: 5 }, { name: 'silver_sickle_blessed', n: 1 }];
 export const WEAR = ['rune_scimitar'];
@@ -59,7 +59,7 @@ const under = (b: SpeedBot) => b.tile().z > 9700;
 
 export interface MyrOpts { log?: boolean; sim?: boolean; from?: string; resumed?: boolean }
 
-/** routequest_journal.rs2 texts -> the phase to resume at, latest stage first (session 10) */
+/** routequest_journal.rs2 texts -> the phase to resume at, latest stage first */
 const MYR_STAGES: Array<[RegExp, string]> = [
     [/QUEST COMPLETE/i, 'done'], [/climbed out of the basement/i, 'stranger'], [/find a way up to the surface/i, 'ladder'],
     [/secret wall/i, 'wall'], [/killed the hell hound/i, 'exit'], [/kill the hell hound/i, 'hound'], [/less\s+busy/i, 'cutscene'],
@@ -84,7 +84,7 @@ export async function run(bot: SpeedBot, o: MyrOpts = {}): Promise<RunResult> {
     const t0 = bot.tickCount, qp0 = qp(bot), v = o.log !== false;
     const at = (k: string) => { stamp(bot, t0, k, v); failHook(k); };
     let done = false;
-    // session 10: on a retry / resume, the phase from the quest JOURNAL over the persisted phase mark. MYR_RESUME=0 reverts.
+    // on a retry / resume, the phase from the quest JOURNAL over the persisted phase mark. MYR_RESUME=0 reverts.
     if (isResuming(bot) && process.env.MYR_RESUME !== '0') {
         if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
         let jf = await journalStage<string | undefined>(bot, 'routequest', MYR_STAGES, o.from, s => console.log(`[myreque] ${s}`));
@@ -128,11 +128,13 @@ async function body(bot: SpeedBot, o: MyrOpts, at: (k: string) => void): Promise
             at(`pouch ${bot.count('druid_pouch')}`);
         }
         if (bot.count('druid_pouch') < 5) fail(bot, `druid pouch ${bot.count('druid_pouch')}/5 charges after the swamp`);
-        await talkAt(bot, CYREG, CYREG_AT, [R, R, R, R, R, R, R, M5[1]!, R, R, R, R, M5[1]!, R, R, M5[2]!, R, R, M5[2]!, R, R, R, R, R, R, R, R, R, M2[0]!, R, R], {
+        // a reconnect in the middle of the talk closes it: talk again (Cyreg goes on where he was); planks gone = the boat is repaired
+        const planks0 = bot.count('woodplank'), repaired = () => seenText(bot, /unusual tree/) || bot.count('woodplank') < planks0;
+        for (let k = 0; k < 3 && !repaired(); k++) await talkAt(bot, CYREG, CYREG_AT, k ? [] : [R, R, R, R, R, R, R, M5[1]!, R, R, R, R, M5[1]!, R, R, M5[2]!, R, R, M5[2]!, R, R, R, R, R, R, R, R, R, M2[0]!, R, R], {
             done: () => seenText(bot, /unusual tree/), walkTicks: 600, maxTicks: 60, label: 'cyreg',
             answers: [/die without weapons/, /^Resourceful enough/, /deaths are on your head/, /^What kind of a man are you/, /^Give wooden planks/],
         });
-        if (!seenText(bot, /unusual tree/)) fail(bot, 'Cyreg: stage 20 not reached');
+        if (!repaired()) fail(bot, 'Cyreg: stage 20 not reached');
         at('stage20');
         dismiss(bot);
     }
@@ -169,20 +171,20 @@ async function body(bot: SpeedBot, o: MyrOpts, at: (k: string) => void): Promise
         at('bridge');
     }
     if (P('curpile')) {
-        // session 11 fix 406b (qx500m 'Curpile: stage 55 not reached' x2, 408 t + 87 t -> route STOPPED at qp 138): a Hollows
+        // ('Curpile: stage 55 not reached' x2, 408 t + 87 t -> route STOPPED at qp 138): a Hollows
         // ghast attacked (ghast.rs2:1-37: if_close; the druid pouch makes it visible: pouch 10 -> 8, ghast_vis 1053 aggressive
-        // for 500 t) and every npc melee hit closes the chat (npc_combat_melee.rs2:36): Curpile's dialog (eng-qx500 t69607,
+        // for 500 t) and every npc melee hit closes the chat (npc_combat_melee.rs2:36): Curpile's dialog (eng-a sim run t69607,
         // retry t69679) was cut, nothing re-opened it, the loop idled 60 t; hp 99->95->91, the logout after the STOP was refused
         // 30+ times (combat_preventlogout). Kill a visible ghast near us first, and re-open Curpile when the dialog is gone (his
         // questions start over, routequest_hollow.rs2:356). MYR_CURPILE_GHAST=0 reverts.
-        // TEST (sim): MYR_TEST406=1 uses the pouch on an invisible ghast in view before the first talk (makes it visible + hostile).
+        // TEST (sim): MYR_TEST_GHAST=1 uses the pouch on an invisible ghast in view before the first talk (makes it visible + hostile).
         const f406 = process.env.MYR_CURPILE_GHAST !== '0', GHAST_VIS = 1053, GHAST_INVIS = 1052;
-        if (process.env.MYR_TEST406 === '1') { const v = await useOnNpcUntil(bot, 'druid_pouch', GHAST_INVIS, () => npcsOf(bot, GHAST_VIS).length > 0, 40); console.log(`[myreque] 406 TEST: pouch on a ghast -> visible ${v}`); }
+        if (process.env.MYR_TEST_GHAST === '1') { const v = await useOnNpcUntil(bot, 'druid_pouch', GHAST_INVIS, () => npcsOf(bot, GHAST_VIS).length > 0, 40); console.log(`[myreque] TEST: pouch on a ghast -> visible ${v}`); }
         for (let a = 0; a < (f406 ? 4 : 1) && !seenText(bot, /unlock it for you/); a++) {
             if (f406 && npcsOf(bot, GHAST_VIS).some(n => cheb(n, bot.tile()) <= 10)) {
                 dismiss(bot);
                 const k = await kill(bot, GHAST_VIS, { maxTicks: 80, label: 'curpile ghast', pick: n => cheb(n, bot.tile()) <= 10 });
-                console.log(`[myreque] 406b: visible ghast at Curpile, killed ${k} (try ${a + 1})`);
+                console.log(`[myreque] visible ghast at Curpile, killed ${k} (try ${a + 1})`);
             }
             // the opening (2 pages + choice + 7 pages), then three random questions answered by their header text
             await talkAt(bot, CURPILE, CURPILE_AT, [R, M5[0]!, R, R, R, R, R, R, R, R], { done: () => bot.dialogOptions().length > 0 && !!questionText(bot), answers: [/^I've come to help the Myreque/], maxTicks: 20, label: 'curpile' });
@@ -197,8 +199,8 @@ async function body(bot: SpeedBot, o: MyrOpts, at: (k: string) => void): Promise
                     if (ans && sig !== lastSig) { if (bot.clickDialogByText(ans[1]) > 0) lastSig = sig; }
                     else if (!ans && sig !== lastSig) console.log(`[myreque] unknown question header '${q}'`);
                 } else if (inDialog(bot)) bot.resumeDialogPage();
-                // 406b: the chat is gone (cut by a hit) for 3 t: kill the ghast and re-open
-                if (f406 && !opts.length && !inDialog(bot)) { if (++gone >= 3) { console.log(`[myreque] 406b: Curpile chat cut at +${bot.tickCount - t1} t, re-opening`); break; } } else gone = 0;
+                // the chat is gone (cut by a hit) for 3 t: kill the ghast and re-open
+                if (f406 && !opts.length && !inDialog(bot)) { if (++gone >= 3) { console.log(`[myreque] Curpile chat cut at +${bot.tickCount - t1} t, re-opening`); break; } } else gone = 0;
                 bot.queueFlush();
                 await bot.tick(1);
             }
@@ -240,6 +242,18 @@ async function body(bot: SpeedBot, o: MyrOpts, at: (k: string) => void): Promise
     } else if (P('cutscene')) {
         // Veliaf takes the weapons (70) -> cutscene (~50 t of p_delays) -> the Skeleton Hellhound attacks (80)
         await talkAt(bot, VELIAF, { x: 3506, z: 9837 }, [R, R], { done: () => !has(bot, 'steel_warhammer'), maxTicks: 20, label: 'veliaf70', level: 3 });
+        for (let r = 1; r <= 2 && has(bot, 'steel_warhammer') && process.env.MYR_INTROS_AGAIN !== '0'; r++) {   // myreque-intros
+            console.log(`[myreque] Veliaf did not take the weapons: all five introductions again (${r})`);
+            const shut = async () => { for (let k = 0; k < 6; k++) { if (inDialog(bot)) dismiss(bot); await bot.tick(1); if (k >= 2 && !inDialog(bot)) return; } };
+            for (const m of MEMBERS) {
+                await shut();
+                const n = npcsOf(bot, m)[0]; if (!n) continue;
+                const go = () => { const q = npcsOf(bot, m)[0]; if (!q) return false; (bot as any).opNpc(q.idx, 1); bot.queueFlush(); return true; };
+                await walkOp(bot, { x: n.x, z: n.z }, go, () => inDialog(bot), { near: 1, maxTicks: 40, level: 3 });
+            }
+            await shut();
+            await talkAt(bot, VELIAF, { x: 3506, z: 9837 }, [R, R], { done: () => !has(bot, 'steel_warhammer'), maxTicks: 20, label: 'veliaf70', level: 3 });
+        }
         if (has(bot, 'steel_warhammer')) fail(bot, 'Veliaf did not take the weapons (introduced to all 5?)');
         at('stage70');
         if (!(await bot.until(() => npcsOf(bot, HOUND).length > 0, 150))) fail(bot, 'no hellhound after the cutscene');
@@ -273,7 +287,7 @@ async function body(bot: SpeedBot, o: MyrOpts, at: (k: string) => void): Promise
     }
     if (P('exit')) {
         // Veliaf: 4 pages, "How do I get out of here?" (3 pages -> 90), "Ok, thanks."
-        await talkAt(bot, VELIAF, { x: 3506, z: 9837 }, [R, R, R, R, M5[2]!, R, R, R, M5[4]!, R], {
+        for (let k = 0; k < 3 && !seenText(bot, /Hair of the Dog/); k++) await talkAt(bot, VELIAF, { x: 3506, z: 9837 }, k ? [] : [R, R, R, R, M5[2]!, R, R, R, M5[4]!, R], {
             done: () => seenText(bot, /Hair of the Dog/) && !inDialog(bot), answers: [/^How do I get out of here/, /^Ok, thanks/], maxTicks: 30, label: 'veliaf90', level: 3,
         });
         if (!seenText(bot, /Hair of the Dog/)) fail(bot, 'Veliaf: stage 90 not reached');

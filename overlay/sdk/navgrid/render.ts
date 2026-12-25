@@ -49,7 +49,7 @@ function openJag(raw: Uint8Array): Map<number, Uint8Array> {
 }
 
 const jagBytes = new Uint8Array(
-    await (await fetch('https://rs-sdk-demo.fly.dev/worldmap.jag')).arrayBuffer()
+    await (await fetch('https://rs-sdk.maxbittker.com/worldmap.jag')).arrayBuffer()
 );
 const jag = openJag(jagBytes);
 

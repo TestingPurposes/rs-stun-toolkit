@@ -1,6 +1,5 @@
 // SCRIPTED-DOOR EXTRACTOR — derives which "openable" locs can ACTUALLY be opened. A loc with op
 // "Open" but NO oploc handler (direct [oplocN,<debugname>] or via its config category, e.g.
-// [oploc1,_door_closed]) is a DECOY: OPLOC does nothing live, ever (loc 1530 inaccastledoubledoorropen
 // — the Lumbridge castle's dead leaves — is the proven case). The engine-side collision export unmasks
 // ALL open-op wall locs, so offline routes legally cross edges that never open live: the RM bot walked
 // the castle's whole perimeter fighting these edges one by one.

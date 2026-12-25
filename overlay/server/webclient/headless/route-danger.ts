@@ -1,7 +1,7 @@
 // route-danger.ts — the ONE shared White Wolf Mountain danger list for navgrid.planRoute({ danger }).
 //
 // WHY: level-3 accounts crossing White Wolf Mountain (the only land link between
-// Catherby/Seers/Ardougne and Taverley/Falador) kept dying to the aggressive wolves (acct14 twice near
+// Catherby/Seers/Ardougne and Taverley/Falador) kept dying to the aggressive wolves (near
 // (2842,3500) on a Catherby -> Varrock West walk). Every planner carried a hand copy of ONE blob,
 // { x: 2860, z: 3480, radius: 30, cost: 400 } ("Ardougne wolves / death spot"), which prices the whole
 // mountain the same and says nothing about where the npcs really stand. This replaces that blob with one
@@ -21,7 +21,7 @@
 //   - the north rim (z 3522-3530, x 2817-2855): inside the wander-20 wolf PACK's reach (Wolf x6 + Big Wolf),
 //     plus one level-38 white wolf pair / ice giant edge near (2822,3524);
 //   - the east descent (x 2872-2874, z 3433-3451): a 1-3 tile corridor with two level-25 white wolf
-//     sentries ON it (2870,3438) and (2872,3445) — where acct3 died at (2876,3434).
+//     sentries ON it (2870,3438) and (2872,3445).
 // So these are COSTS, not hard blocks: a hard block would leave no crossing at all. With these zones the
 // planner takes the outer edge (the min-exposure route, 52 exposed tiles vs 58 with the old blob,
 // +10 tiles of walking); it cannot make the crossing safe for a level-3. Real safety for low levels =
@@ -87,7 +87,7 @@ export const WWM_DANGER: DangerZone[] = WWM_SPAWNS.map(s => spawnZone(s));
 // Every planner that falls back to the raw rsmod findLongPath when navgrid.planRoute returns null (the <=40-tile
 // short-leg fallback in the quest planners, and the unconditional fallbacks in
 // quest-runner, ...) walks a path that ignores `danger` entirely. On White Wolf Mountain navgrid often returns
-// null on the tight ledges, so the raw path walked a level-3 (acct14, died twice at (2842,3500)) straight
+// null on the tight ledges, so the raw path walked a level-3 straight
 // through the wolf pack. These pure helpers let every such fallback FAIL CLOSED: a raw path that enters an aggro
 // circle is refused (the planner then tries a danger-aware detour or returns [] = "no route", which the walkers
 // treat as stand + re-plan + unwedge ladder). Only WWM_DANGER is checked: those are the lethal aggressive
@@ -109,7 +109,7 @@ export function inDanger(x: number, z: number, zones: readonly DangerZone[] = WW
  * circle). A tile "hits" a zone when it is inside the circle AND strictly closer to its centre than the start
  * is. For a start outside every circle that is simply "enters a circle"; for a bot that is ALREADY
  * inside one (the only crossing passes some circles, so a mid-crossing re-plan starts inside), it allows walking
- * out or along at the same depth, and refuses cutting deeper toward the spawn (the acct14 shape: from the rim of
+ * out or along at the same depth, and refuses cutting deeper toward the spawn (from the rim of
  * the r24 pack circle straight through its centre). Standing still inside a circle is never the safer answer.
  */
 export function pathHitsDanger(wps: readonly XZ[], sx: number, sz: number, zones: readonly DangerZone[] = WWM_DANGER): boolean {

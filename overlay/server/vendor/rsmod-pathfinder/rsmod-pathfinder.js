@@ -553,7 +553,7 @@ module.exports.__wasm = wasm;
 
 wasm.__wbindgen_start();
 
-// ---- our private repo WASM TRAP GUARD --------------------------------
+// ---- toolkit: wasm trap guard --------------------------------
 // A wasm trap never unwinds the shadow stack: __stack_pointer stays ~240 B lower after every trap, so a run of
 // traps (live: a failed memory.grow, "Unreachable code") exhausts the 1 MB stack after ~4,370 of them and from then
 // on EVERY call is "Out of bounds memory access", forever, even once memory is free again. The only cure is a

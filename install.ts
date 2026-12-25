@@ -1,19 +1,22 @@
 #!/usr/bin/env bun
-// install.ts: put rs-sdk-stun-toolkit into an rs-sdk checkout.
+// install.ts: put rs-sdk-stun-toolkit into an rs-sdk checkout, or take it out again.
 //
 //   bun install.ts <path/to/rs-sdk> [--dry-run] [--no-bun-install] [--force]
+//   bun install.ts <path/to/rs-sdk> --remove [--dry-run] [--force]
 //
-// - Checks the checkout's commit against the base the toolkit was built for (2012ab67f) and warns when it differs.
+// - Checks the checkout's commit against the base the toolkit was built for (MANIFEST.json) and warns when it differs.
 // - Copies every file of overlay/ to the same path in the checkout (new files).
 // - Upstream files the toolkit changes ("patched" in MANIFEST.json) are replaced whole ONLY when the checkout's copy is
 //   still the pristine base version. Otherwise it tries `git apply patches/<file>.diff`; if that fails it stops with a
 //   clear error for that file and leaves it untouched (--force replaces it anyway, after a backup).
 // - Idempotent: files that already match are skipped. Any file it overwrites that is not pristine upstream is first
 //   copied to <checkout>/.stun-toolkit/backup-<time>/. A record of the install goes to <checkout>/.stun-toolkit/installed.json.
+// - --remove deletes the files it added, puts the upstream files back, and removes .stun-toolkit/. A file you edited after the
+//   install is left alone and named (--force removes it too). node_modules, the game cache and logs stay: git ignores them.
 // - Runs `bun install` in the checkout root, server/webclient and server/engine (skip with --no-bun-install).
 import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rmSync, rmdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 
 const HERE = import.meta.dir;
@@ -21,7 +24,7 @@ const args = process.argv.slice(2);
 const flag = (f: string) => args.includes(f);
 const target = args.find(a => !a.startsWith('--'));
 const DRY = flag('--dry-run'), FORCE = flag('--force'), NO_BUN = flag('--no-bun-install');
-if (!target) { console.error('usage: bun install.ts <path/to/rs-sdk> [--dry-run] [--no-bun-install] [--force]'); process.exit(2); }
+if (!target) { console.error('usage: bun install.ts <path/to/rs-sdk> [--dry-run] [--no-bun-install] [--force]\n       bun install.ts <path/to/rs-sdk> --remove [--dry-run] [--force]'); process.exit(2); }
 const T = resolve(target);
 if (!existsSync(join(T, 'sdk')) || !existsSync(join(T, 'server', 'webclient')) || !existsSync(join(T, 'server', 'engine'))) {
     console.error(`${T} does not look like an rs-sdk checkout (no sdk/, server/webclient/ or server/engine/)`); process.exit(2);
@@ -34,6 +37,49 @@ const BASE = M.upstream.base;
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const gitBlobId = (b: Buffer) => createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 const git = (a: string[]) => spawnSync('git', ['-C', T, ...a], { encoding: 'utf8' });
+const STATE = join(T, '.stun-toolkit'), EXCLUDE = join(T, '.git', 'info', 'exclude'), EXCLUDE_LINE = '\n.stun-toolkit/\n', LOGS_LINE = '/logs/\n', CRC_LINE = '/crc.bin\n';
+if (flag('--remove')) process.exit(remove());
+
+/** undo an install: only files that are still exactly what the installer wrote are touched (unless --force) */
+function remove(): number {
+    const recFile = join(STATE, 'installed.json');
+    if (!existsSync(recFile)) { console.error(`${T}: no .stun-toolkit/installed.json, so the toolkit is not installed here`); return 2; }
+    const rec = JSON.parse(readFileSync(recFile, 'utf8')) as { files: Record<string, string>; originals?: Record<string, string> };
+    const kept: string[] = [], failed: string[] = []; let deleted = 0, restored = 0;
+    for (const [rel, sha] of Object.entries(rec.files)) {
+        const dst = join(T, rel), orig = rec.originals?.[rel] ? join(STATE, rec.originals[rel]!, rel) : '';
+        const cur = existsSync(dst) ? readFileSync(dst) : null;
+        if (cur && sha256(cur) !== sha && !FORCE) { kept.push(rel); continue; }
+        if (orig && existsSync(orig)) { if (!DRY) { mkdirSync(dirname(dst), { recursive: true }); copyFileSync(orig, dst); } restored++; continue; }
+        if (git(['cat-file', '-e', `HEAD:${rel}`]).status === 0) {   // an upstream file: the version of the current commit
+            if (!DRY && git(['checkout', 'HEAD', '--', rel]).status !== 0) { failed.push(rel); continue; }
+            restored++; continue;
+        }
+        const diff = join(HERE, 'patches', rel + '.diff');
+        if (existsSync(diff)) {   // an upstream file in a copy without git history: take our change out again
+            if (!DRY && spawnSync('git', ['apply', '--reverse', '--whitespace=nowarn', diff], { cwd: T }).status !== 0) { failed.push(rel); continue; }
+            restored++; continue;
+        }
+        if (!cur) continue;
+        if (!DRY) {
+            rmSync(dst);
+            for (let d = dirname(dst); d.length > T.length; d = dirname(d)) { try { rmdirSync(d); } catch { break; } }   // only empty folders go
+        }
+        deleted++;
+    }
+    console.log(`${M.name}: ${deleted} files deleted, ${restored} files put back${DRY ? '  (dry run: nothing written)' : ''}`);
+    for (const f of kept) console.log(`! kept, edited after the install: ${f}`);
+    for (const f of failed) console.error(`ERROR could not put back ${f}`);
+    if (kept.length) console.log('  Delete or restore those by hand, or run again with --force.');
+    if (!DRY && !kept.length && !failed.length) {
+        rmSync(STATE, { recursive: true, force: true });
+        rmSync(join(T, 'crc.bin'), { force: true });   // the client's cache of the last server's file checksums
+        const logs = existsSync(join(T, 'logs'));   // your run logs stay, and stay out of git status
+        if (existsSync(EXCLUDE)) writeFileSync(EXCLUDE, readFileSync(EXCLUDE, 'utf8').replace(EXCLUDE_LINE, logs ? '\n' : '').replace(CRC_LINE, '').replace(LOGS_LINE, logs ? LOGS_LINE : ''));
+        console.log(`Removed. Left in place, ignored by git: node_modules, the built game files${logs ? ', and logs/ with the logs of your runs (delete it if you do not need them)' : ''}.`);
+    }
+    return failed.length || kept.length ? 1 : 0;
+}
 
 // ---------------------------------------------------------------- 1. base commit check
 const head = git(['rev-parse', 'HEAD']);
@@ -70,15 +116,19 @@ if (existsSync(probe) && readFileSync(probe).includes('\r\n')) {
 
 // ---------------------------------------------------------------- 2. files
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const BACKUP = join(T, '.stun-toolkit', `backup-${stamp}`);
+const BACKUP = join(STATE, `backup-${stamp}`);
 // what an earlier install wrote (path -> sha256), so an upgrade can replace our own older files safely
-const RECORD = join(T, '.stun-toolkit', 'installed.json');
-const prev: Record<string, string> = existsSync(RECORD) ? (JSON.parse(readFileSync(RECORD, 'utf8')).files ?? {}) : {};
+const RECORD = join(STATE, 'installed.json');
+const old = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {};
+const prev: Record<string, string> = old.files ?? {};
+// files of yours (not upstream's, not ours) that an install replaced: path -> backup folder, so --remove can put them back
+const originals: Record<string, string> = old.originals ?? {};
 const counts = { added: 0, replaced: 0, patched: 0, merged: 0, unchanged: 0, failed: 0, backedUp: 0 };
 const lines: string[] = [];
 const errors: string[] = [];
-function backup(rel: string) {
+function backup(rel: string, yours = true) {
     if (DRY) return;
+    if (yours) originals[rel] ??= `backup-${stamp}`;
     mkdirSync(dirname(join(BACKUP, rel)), { recursive: true });
     copyFileSync(join(T, rel), join(BACKUP, rel));
     counts.backedUp++;
@@ -93,7 +143,7 @@ for (const f of M.files) {
     const cur = existsSync(dst) ? readFileSync(dst) : null;
     if (cur && sha256(cur) === f.sha256) { counts.unchanged++; continue; }
     // a file an earlier toolkit install wrote (and nobody edited since): an upgrade, replace it
-    if (cur && prev[f.path] === sha256(cur)) { backup(f.path); put(f.path); counts.replaced++; lines.push(`updated (earlier toolkit version, backup kept) ${f.path}`); continue; }
+    if (cur && prev[f.path] === sha256(cur)) { backup(f.path, false); put(f.path); counts.replaced++; lines.push(`updated (earlier toolkit version, backup kept) ${f.path}`); continue; }
     if (f.kind === 'new') {
         if (cur) { backup(f.path); put(f.path); counts.replaced++; lines.push(`replaced (backup kept)  ${f.path}`); }
         else { put(f.path); counts.added++; }
@@ -120,14 +170,13 @@ for (const l of lines) console.log('  ' + l);
 console.log(`files: ${counts.added} added, ${counts.patched + counts.merged} upstream files patched (${counts.patched} whole-file, ${counts.merged} git apply), ${counts.replaced} replaced, ${counts.unchanged} already up to date, ${counts.failed} failed${counts.backedUp ? `; ${counts.backedUp} backup(s) in ${BACKUP}` : ''}${DRY ? '  (dry run: nothing written)' : ''}`);
 for (const e of errors) console.error('ERROR ' + e);
 if (!DRY) {
-    mkdirSync(join(T, '.stun-toolkit'), { recursive: true });
+    mkdirSync(STATE, { recursive: true });
     const failed = new Set(errors.map(e => e.split(':')[0]));
     const files: Record<string, string> = { ...prev };
     for (const f of M.files) if (!failed.has(f.path) && existsSync(join(T, f.path))) files[f.path] = sha256(readFileSync(join(T, f.path)));
-    writeFileSync(RECORD, JSON.stringify({ name: M.name, base: BASE, checkout: HEAD || null, at: new Date().toISOString(), counts, failed: [...failed], files }, null, 1) + '\n');
-    // keep the record and backups out of `git status`
-    const ex = join(T, '.git', 'info', 'exclude');
-    if (existsSync(dirname(ex)) && !(existsSync(ex) && readFileSync(ex, 'utf8').includes('.stun-toolkit/'))) appendFileSync(ex, '\n.stun-toolkit/\n');
+    writeFileSync(RECORD, JSON.stringify({ name: M.name, base: BASE, checkout: HEAD || null, at: new Date().toISOString(), counts, failed: [...failed], originals, files }, null, 1) + '\n');
+    // keep the record, the backups and the run logs out of `git status`
+    if (existsSync(dirname(EXCLUDE)) && !(existsSync(EXCLUDE) && readFileSync(EXCLUDE, 'utf8').includes('.stun-toolkit/'))) appendFileSync(EXCLUDE, EXCLUDE_LINE + CRC_LINE + LOGS_LINE);
 }
 
 // ---------------------------------------------------------------- 3. bun install
@@ -145,16 +194,15 @@ const q = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
 console.log(`
 ${errors.length ? 'Install finished WITH ERRORS (see above).' : 'Installed.'} Next steps (see README.md and GUIDE.md):
 
-  # terminal 1: a local lockstep engine (the first start builds the game cache; wait for "World ready")
-  cd ${q(T)} && bun tools/lockstep/sim-engine.ts
+  terminal 1, the local game server (the first start builds the game files; wait for "World ready"):
+    cd ${q(T)}
+    bun tools/lockstep/sim-engine.ts
 
-  # terminal 2: tests (offline; a few read the engine's cache), then a quest against the engine
-  cd ${q(join(T, 'server', 'webclient'))}
-  bun headless/sim/run-tests.ts                      # brain-sim + navgrid test suite
-  bun headless/sim/run-tests.ts --filter=nav         # navgrid tests only (also --filter=door, portal, levels)
-  bun ../../tools/lockstep/run-sim.ts headless/speedrun/legs/qp/f2p-a/run-restless-ghost.ts
+  terminal 2, a quest, then the tests:
+    cd ${q(join(T, 'server', 'webclient'))}
+    bun ../../tools/lockstep/run-sim.ts headless/speedrun/legs/qp/rebuild/run-rune-mysteries.ts
+    bun headless/sim/run-tests.ts
 
-  # lockstep batches with seeds and every chaos switch on: see GUIDE.md "Lockstep sim"
-  bun ${q(join(T, 'tools', 'lockstep', 'quest-batch.ts'))} --help
+  Batches with seeds and chaos switches: docs/SIM.md. Take the toolkit out again: bun install.ts <checkout> --remove
 `);
 process.exit(errors.length ? 1 : 0);

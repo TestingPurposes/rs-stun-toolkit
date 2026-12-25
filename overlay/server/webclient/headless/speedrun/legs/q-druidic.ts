@@ -11,8 +11,8 @@
 //   2134, raw_bear_meat 2136, raw_chicken 2138 (1 each). Recommended: prayer >= 43 (Protect from Melee is switched
 //   on for the dungeon when available: two suits of armour attack while the door is worked).
 // EXIT STATE: next to Kaqemeex (~2924,3486), herblore reward xp (2500 tenths = 6,250 displayed), quest scroll open.
-// SUPPLY (helper -> trainee): raw_beef 2132, raw_rat_meat 2134, raw_bear_meat 2136, raw_chicken 2138 (x1 each),
-//   lawrune 563 x1 (+3 air, 1 water if the trainee has none).
+// SUPPLY (in the pack at the start): raw_beef 2132, raw_rat_meat 2134, raw_bear_meat 2136, raw_chicken 2138 (x1 each),
+//   lawrune 563 x1 (+3 air, 1 water if the account has none).
 //
 // Run from server/webclient:  LC_HOST=localhost:8888 bun headless/speedrun/legs/q-druidic.ts [suffix]
 import { SpeedBot, runLeg, localSetup, objId, cheb } from '../core.js';
@@ -44,7 +44,7 @@ export async function druidicLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): 
     const stairs0 = locAt(1738, 2898, 3428, 0), stairs1 = locAt(1740, 2898, 3428, 1), ladder = locAt(1759, 2884, 3397, 0);
     const door = locAt(2144, 2889, 9830, 0), cauldron = locAt(2142, 2893, 9831, 0), upLadder = locAt(1755, 2884, 9797, 0);
     const herb0 = bot.stat('herblore').xp;
-    // session 11 (so the route may retry it): on a retry, the stage the JOURNAL shows (druid_journal.rs2, latest first):
+    // (so the route may retry it): on a retry, the stage the JOURNAL shows (druid_journal.rs2, latest first):
     // done / claim (Kaqemeex's reward) / cauldron (Sanfew spoken) / sanfew (started) / start. The steps before it are skipped,
     // the teleport only when far from Taverley. DRUIDIC_RESUME=0 = from the top as before.
     const resume = isResuming(bot) && process.env.DRUIDIC_RESUME !== '0';
@@ -64,7 +64,7 @@ export async function druidicLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): 
     if (!(await tele(bot, 'falador_teleport')).ok) throw new Error('falador teleport failed');
     at('tele');
     } else log(bot, t0, `resume at '${st}' from ${JSON.stringify(bot.pos())}: no teleport`);
-    // route runner (fix 116, partner pre-run qrm5p: the teleport's magic level-up page made the Kaqemeex walk 'arrive' at once
+    // route runner (partner pre-run a sim run: the teleport's magic level-up page made the Kaqemeex walk 'arrive' at once
     // (done = inDialog), so the quest never started and Sanfew failed): continue any open page first
     for (let k = 0; k < 6 && bot.chatModalId !== -1; k++) { bot.resumeDialogPage(); bot.queueFlush(); await bot.tick(1); }
     if (doS('start')) {
@@ -73,16 +73,32 @@ export async function druidicLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): 
     await talk(bot, KAQEMEEX, [R, R, M3[1]!, R, R, R, R, M3[0]!, R], {
         noOp: true, done: () => false, answers: [/^I'm in search of a quest\.$/, /^Ok, I will try and help\.$/], maxTicks: 2, adaptive: false, label: 'kaqemeex1',
     });
+    // druid_agree_to_help sends the questlist colour (send_quest_progress) -> IN_PROGRESS. Still NOT_STARTED after 4 t = the
+    // quest never started (Sanfew would then offer only "I've heard you druids might be able to teach me herblore."):
+    // adaptive re-talk by text, up to 2 rounds. An unobservable colour is not judged. DRUIDIC_START_CHECK=0 reverts.
+    if (process.env.DRUIDIC_START_CHECK !== '0') {
+        const qs = () => { try { return bot.questState('druid').status; } catch { return 'NOT_OBSERVABLE'; } };
+        const started = () => qs() !== 'NOT_STARTED';
+        if (!started()) await bot.until(started, 4);
+        for (let k = 0; k < 2 && !started(); k++) {
+            console.log(`[druidic] kaqemeex1: quest not started (colour ${qs()}, dialog ${inDialog(bot)}): adaptive re-talk #${k + 1}`);
+            dismiss(bot); await bot.tick(1);
+            if (!(await walkOp(bot, KAQ_AT, opN(KAQEMEEX), () => inDialog(bot), { near: 1, maxTicks: 60 }))) continue;
+            await talk(bot, KAQEMEEX, [], { noOp: true, done: started, answers: [/^I'm in search of a quest\.?$/, /^Ok, I will try and help\.$/], maxTicks: 40, label: `kaqemeex1 re-talk ${k + 1}` });
+            if (!started()) await bot.until(started, 4);
+        }
+        if (!started()) throw new Error(`Kaqemeex did not start the quest (colour ${qs()})`);
+    }
     }
     if (doS('sanfew')) {
     // 2. Sanfew (L1): chatnpc | multi2 "I've been sent..." | chatplayer | chatnpc | chatnpc -> spoken_sanfew
-    // route runner (fix 108, chaos qrk3m 'stairs up': Sanfew's house door in a random state): core walkTo first (opens closed
+    // route runner (chaos a sim run 'stairs up': Sanfew's house door in a random state): core walkTo first (opens closed
     // doors, closes an opened leaf that walls the route)
-    // route session 5 (allchaos qscp 'stairs up 2': doors flip while we work): up to 4 tries, each closing an open leaf
+    // route (a chaos run qscp 'stairs up 2': doors flip while we work): up to 4 tries, each closing an open leaf
     // next to us and re-walking with closeDoors first
     for (let k = 0; k < 4 && bot.minusedlevel !== 1; k++) {
         if (k > 0) { try { if (await bot.closeBlockingDoor()) await bot.tick(2); } catch { /* none */ } }
-        // route session 5 (allchaos qslm: Sanfew's front door 1530 CLOSED on (2902,3428); core walkTo stops ON the door tile
+        // route (a chaos run qslm: Sanfew's front door 1530 CLOSED on (2902,3428); core walkTo stops ON the door tile
         // reporting ok and never opens it (route/probe-leaf.ts); opened from its own tile it works, then the stairs op climbs
         // in 2 t): open it from (2902,3428) first
         if (bot.liveLocs.get('0,2902,3428') === 1530 && bot.minusedlevel === 0) {
@@ -96,7 +112,19 @@ export async function druidicLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): 
     at('L1');
     dismiss(bot);
     // + 'What was I meant to be doing again?' (sanfew.rs2:70, a talk at spoken_sanfew without the meats)
-    const r2b = await talk(bot, SANFEW, [R, M2[0]!, R, R, R], { done: () => bot.dialogOptions().some(x => /Where can I find this cauldron/.test(x.text)), answers: [/^I've been sent to help purify/, ...(process.env.DRUIDIC_RESUME !== '0' ? [/^What was I meant to be doing again\?$/] : [])], maxTicks: 15, label: 'sanfew1' });
+    const s1done = () => bot.dialogOptions().some(x => /Where can I find this cauldron/.test(x.text));
+    const s1ans = [/^I've been sent to help purify/, ...(process.env.DRUIDIC_RESUME !== '0' ? [/^What was I meant to be doing again\?$/] : [])];
+    let r2b = await talk(bot, SANFEW, [R, M2[0]!, R, R, R], { done: s1done, answers: s1ans, maxTicks: 15, label: 'sanfew1' });
+    // (empty plan: every page answered by text, 40 t each) with the state logged; Sanfew offering only the herblore-teach
+    // line = the quest is NOT started (Kaqemeex): say so. DRUIDIC_SANFEW_RETRY=0 reverts.
+    for (let k = 0; k < 2 && !r2b.ok && process.env.DRUIDIC_SANFEW_RETRY !== '0'; k++) {
+        const opts = bot.dialogOptions().map(x => x.text);
+        console.log(`[druidic] sanfew1: no cauldron question after ${r2b.ticks} t (L${bot.minusedlevel} ${JSON.stringify(bot.tile())}, sanfew ${npc(bot, SANFEW) ? 'seen' : 'NOT seen'}, dialog ${inDialog(bot)} [${opts.join(' | ')}], colour ${(() => { try { return bot.questState('druid').status; } catch { return '?'; } })()}): re-talk #${k + 1}`);
+        if (opts.some(t => /teach me herblore/.test(t))) throw new Error('Sanfew 1: the quest is not started (Sanfew offers the herblore-teach line): Kaqemeex first');
+        dismiss(bot); await bot.tick(1);
+        if (bot.minusedlevel !== 1) break;
+        r2b = await talk(bot, SANFEW, [], { done: s1done, answers: s1ans, maxTicks: 40, label: `sanfew1 re-talk ${k + 1}` });
+    }
     if (!r2b.ok) throw new Error('Sanfew 1 did not reach spoken_sanfew');
     at('sanfew1');
     }
@@ -142,11 +170,11 @@ export async function druidicLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): 
     }
     if (doS('cauldron')) {
     // 7. Sanfew: chatnpc | chatplayer | chatnpc | chatnpc -> meats deleted, given_ingredients
-    // route session 5 (allchaos qscp 'stairs up 2': doors flip while we work): up to 4 tries, each closing an open leaf
+    // route (a chaos run qscp 'stairs up 2': doors flip while we work): up to 4 tries, each closing an open leaf
     // next to us and re-walking with closeDoors first
     for (let k = 0; k < 4 && bot.minusedlevel !== 1; k++) {
         if (k > 0) { try { if (await bot.closeBlockingDoor()) await bot.tick(2); } catch { /* none */ } }
-        // route session 5 (allchaos qslm: Sanfew's front door 1530 CLOSED on (2902,3428); core walkTo stops ON the door tile
+        // route (a chaos run qslm: Sanfew's front door 1530 CLOSED on (2902,3428); core walkTo stops ON the door tile
         // reporting ok and never opens it (route/probe-leaf.ts); opened from its own tile it works, then the stairs op climbs
         // in 2 t): open it from (2902,3428) first
         if (bot.liveLocs.get('0,2902,3428') === 1530 && bot.minusedlevel === 0) {
@@ -171,7 +199,7 @@ export async function druidicLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): 
     if (process.env.DRUIDIC_CLAIM_TEST === '1' && !(globalThis as any).__druClaimTest) { (globalThis as any).__druClaimTest = 1; console.log('[druidic] TEST: Kaqemeex page closed (the cut)'); bot.closeModal(); bot.queueFlush(); await bot.tick(2); }
     const r8 = await talk(bot, KAQEMEEX, [R, R], { noOp: true, done: () => bot.stat('herblore').xp > herb0, maxTicks: 10, label: 'kaqemeex2' });
     m.ok = r8.ok;
-    // 269 (qx06m: an engine-restart drop (ws 1012, all bots, 38 t) on the way down from Sanfew; 'kaqemeex2' talked 10 t,
+    // 269 (an engine-restart drop (ws 1012, all bots, 38 t) on the way down from Sanfew; 'kaqemeex2' talked 10 t,
     // logged 'done' with no herblore xp and the route judged qp 34->34 (empty message); the retry's journal said 'claim'
     // and banked + walked back for a 66 t finish): wait up to 6 t for the reward (herblore xp / the qp varp), then
     // re-open Kaqemeex and talk again (20 t) up to 3 rounds; still nothing -> throw with the state, so the retry is a

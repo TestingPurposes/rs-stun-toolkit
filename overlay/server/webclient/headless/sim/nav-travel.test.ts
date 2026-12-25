@@ -88,11 +88,12 @@ describe('travel network: each edge picked when it is the way, skipped without i
         const out = uses(C(0, 3253, 9592), C(0, 3260, 3171), BASE, 'zanaris-ladder-out');
         expect(out[0]!.portal!.action).toEqual({ kind: 'oploc', choose: ["^Yes, I'm ready to leave"] });
     });
-    test('Shilo carts: Hajedy needs Shilo Village + 10 gp; Vigroy only the fare', () => {
+    test('Shilo carts: both need Shilo Village + the fare (Vigroy checks the quest too: vigroy.rs2)', () => {
         uses(C(0, 2770, 3220), C(0, 2840, 2960), Q('zombiequeen'), 'cart-brimhaven-shilo');
         expect(planMultiLevel(C(0, 2770, 3220), C(0, 2840, 2960), V3(Q()))).toBeNull();
-        uses(C(0, 2840, 2960), C(0, 2770, 3220), BASE, 'cart-shilo-brimhaven');
-        skips(C(0, 2840, 2960), C(0, 2770, 3220), { ...BASE, coins: 5 }, 'cart-shilo-brimhaven');
+        uses(C(0, 2840, 2960), C(0, 2770, 3220), Q('zombiequeen'), 'cart-shilo-brimhaven');
+        skips(C(0, 2840, 2960), C(0, 2770, 3220), Q(), 'cart-shilo-brimhaven');
+        skips(C(0, 2840, 2960), C(0, 2770, 3220), { ...Q('zombiequeen'), coins: 5 }, 'cart-shilo-brimhaven');
     });
     test('Captain Shanks (Cairn Isle ship): Port Sarim with Shilo Village + 45 gp', () => {
         uses(C(0, 2775, 3220), C(0, 3047, 3236), Q('zombiequeen'), 'ship-cairn-sarim');

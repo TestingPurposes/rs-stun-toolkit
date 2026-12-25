@@ -53,7 +53,7 @@ type Res = { ok: boolean; ticks: number; msg: string };
 const onKaramja = (bot: SpeedBot) => bot.tile().x < 2970 && bot.tile().z < 3190 && bot.tile().z > 3000;
 const runes = (bot: SpeedBot, need: Record<string, number>) => Object.entries(need).every(([k, n]) => bot.count(k) >= n);
 
-// session 11 fix 279a (PT_RUM_RETRY): qx27p 'zambo: could not buy karamja_rum (coins 400)'. Not price/stock/dialog: an
+// (PT_RUM_RETRY): a sim run 'zambo: could not buy karamja_rum (coins 400)'. Not price/stock/dialog: an
 // engine-restart drop (ws 1012) hit at (2923,3147) on the way to Zambo; after the re-login the Trade op and every SHOP-BUY
 // were DISCARDED (ACK-NOACK: the client still thought the shop was open, the server had no shop) and buyFrom gave up after
 // 30 t. Fix: up to 4 rounds; between rounds close the (stale) shop locally + on the server and re-open it; a round that saw
@@ -61,19 +61,19 @@ const runes = (bot: SpeedBot, need: Record<string, number>) => Object.entries(ne
 // TEST: PT_RUM_TEST=1 fakes a stale shop (local mainModalId = shop) before round 1.
 async function buyRum(bot: SpeedBot): Promise<void> {
     if (process.env.PT_RUM_RETRY === '0') { await buyFrom(bot, N.zambo, T.zambo, [{ name: 'karamja_rum', n: 1 }], 'zambo'); return; }
-    if (process.env.PT_RUM_TEST === '1' && bot.count('karamja_rum') === 0) { bot.mainModalId = SHOP.MAIN; console.log(`[pirate] 279 TEST: stale shop modal ${bot.mainModalId}`); }
+    if (process.env.PT_RUM_TEST === '1' && bot.count('karamja_rum') === 0) { bot.mainModalId = SHOP.MAIN; console.log(`[pirate] TEST: stale shop modal ${bot.mainModalId}`); }
     for (let k = 1; bot.count('karamja_rum') === 0; k++) {
         try { await buyFrom(bot, N.zambo, T.zambo, [{ name: 'karamja_rum', n: 1 }], 'zambo'); }
         catch (e) {
             if (k >= 4) throw e;
             const sawShop = bot.shopIsOpen();
-            console.log(`[pirate] 279 rum round ${k} failed (${(e as Error).message.slice(0, 60)}), coins ${bot.count('coins')}, shop ${sawShop}: re-open`);
+            console.log(`[pirate] rum round ${k} failed (${(e as Error).message.slice(0, 60)}), coins ${bot.count('coins')}, shop ${sawShop}: re-open`);
             bot.closeModal(); bot.mainModalId = -1; bot.chatModalId = -1; await bot.tick(2);
             if (k >= 2) await bot.tick(20);   // restock wait
         }
     }
 }
-// session 11 fix 279b (PT_KARAMJA_BOAT): the qx27p retries threw 'glory: no charged amulet of glory' at Port Sarim: the kit's
+// (PT_KARAMJA_BOAT): the sim run retries threw 'glory: no charged amulet of glory' at Port Sarim: the kit's
 // single glory_1 went on the Karamja hop, the retry's route travel rubbed the next one (glory-draynor to Frank) and the
 // partner owns no other. With no charged glory, take the Port Sarim ship (Captain Tobias / seamen 376-378, 30 gp,
 // sailors.rs2 -> deck (2956,3143 L1)) and its plank 2082 (2956,3144 L1) off. PT_KARAMJA_BOAT=0 reverts (glory only).
@@ -81,13 +81,13 @@ async function buyRum(bot: SpeedBot): Promise<void> {
 async function toKaramja(bot: SpeedBot): Promise<void> {
     if (process.env.PT_KARAMJA_BOAT === '0' || (process.env.PT_BOAT_TEST !== '1' && (GLORIES.some(n => bot.count(n) > 0) || NO_GLORY()))) { await glory(bot, 'karamja'); return; }
     if (bot.count('coins') < 30) fail(bot, 'karamja boat: need 30 coins (no charged glory)');
-    console.log(`[pirate] 279 no charged glory: Port Sarim ship to Karamja from ${JSON.stringify(bot.tile())}`);
+    console.log(`[pirate] no charged glory: Port Sarim ship to Karamja from ${JSON.stringify(bot.tile())}`);
     const sailed = () => bot.tile().x < 2970 && bot.tile().z < 3190;
     await converse(bot, [376, 377, 378], { x: 3028, z: 3218 }, [R, R, M2[0]!, R, R], () => sailed() || bot.mainModalId !== -1, [/^Yes please\.$/], 'sarim ship', { maxTicks: 60 });
     if (!(await bot.until(sailed, 20))) fail(bot, 'karamja boat: no sail');
     if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { bot.closeModal(); await bot.tick(1); }
     if (bot.minusedlevel === 1) await climb(bot, { id: 2082, x: 2956, z: 3144, level: 1 }, { x: 2956, z: 3143 }, 'karamja plank');
-    console.log(`[pirate] 279 landed on Karamja at ${JSON.stringify(bot.pos())}`);
+    console.log(`[pirate] landed on Karamja at ${JSON.stringify(bot.pos())}`);
 }
 
 export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res> {
@@ -102,7 +102,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
     try {
         const later = () => has('karamja_rum') || has('chest_key') || has('piratemessage');
         const st = { shipped: false, wydin: false };
-        // session 10: on a retry / resume, the quest JOURNAL (hunt_journal.rs2) says whether Frank's talk, Wydin's job and the
+        // on a retry / resume, the quest JOURNAL (hunt_journal.rs2) says whether Frank's talk, Wydin's job and the
         // crate shipping are done (none of them leaves an item). All false on a fresh attempt. PT_RESUME=0 reverts.
         const R0 = { frank: false, ship: false };
         if (isResuming(bot) && process.env.PT_RESUME !== '0') {
@@ -139,7 +139,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
             await toKaramja(bot); log.split('tele Karamja');
             await buyRum(bot);
             log.split('rum');
-            // session 11 fix 290 (PT_LUTHAS_RECHECK): qx40p 'crate: rum 1 bananas 10' (160 t, no message): an engine-restart drop
+            // (PT_LUTHAS_RECHECK): a sim run 'crate: rum 1 bananas 10' (160 t, no message): an engine-restart drop
             // (ws 1012, 38 t) hit right after Zambo, luthas1 'finished' in 8 t across the outage, so the employment bit
             // (%hunt_store_employed, luthas.rs2:33-37) was never set and every crate OPLOCU was refused (banana_crate.rs2:25-28
             // 'Why would I want to do that?'). Fix: luthas1 must show his job line (employment) or 'Have you completed your task
@@ -149,7 +149,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
             const ptRecheck = process.env.PT_LUTHAS_RECHECK !== '0';
             const luthasExpect = /fill it up with bananas|Have you completed your task yet/i;
             const luthas1 = () => chat(bot, N.luthas, T.luthas, [R, M2[0]!, R, R, R], [/^Could you offer me employment on your plantation\?$/, ...(ptRecheck ? [/crate isn't full yet/] : [])], 'luthas1', ptRecheck ? { expect: luthasExpect } : {});
-            if (process.env.PT_LUTHAS_TEST === '1') console.log('[pirate] 290 TEST: luthas1 skipped (lost employment)');
+            if (process.env.PT_LUTHAS_TEST === '1') console.log('[pirate] TEST: luthas1 skipped (lost employment)');
             else await luthas1();
             log.split('luthas1');
             // rum first (needs %hunt = 1), then the 10 bananas: one OPLOCU per tick, each a mesbox
@@ -158,17 +158,17 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
             let packed0 = bot.count('karamja_rum') + bot.count('banana'), progT = bot.tickCount, reTalks = 0;
             while (has('karamja_rum') || has('banana')) {
                 if (bot.tickCount - t1 > (process.env.PT_CRATE_DOORS === '0' ? 80 : 160)) fail(bot, `crate: rum ${bot.count('karamja_rum')} bananas ${bot.count('banana')}`);
-                // fix 290: no item packed for 20 t -> the employment is missing: talk to Luthas again
+                // no item packed for 20 t -> the employment is missing: talk to Luthas again
                 const packedNow = bot.count('karamja_rum') + bot.count('banana');
                 if (packedNow !== packed0) { packed0 = packedNow; progT = bot.tickCount; }
                 if (ptRecheck && reTalks < 2 && bot.tickCount - progT >= 20 && bot.chatModalId === -1) {
                     reTalks++;
-                    console.log(`[pirate] 290 crate: nothing packed for ${bot.tickCount - progT} t (rum ${bot.count('karamja_rum')} bananas ${bot.count('banana')}): Luthas again (${reTalks})`);
-                    await luthas1().catch(e => console.log(`[pirate] 290 luthas re-talk: ${(e as Error).message.slice(0, 80)}`));
+                    console.log(`[pirate] crate: nothing packed for ${bot.tickCount - progT} t (rum ${bot.count('karamja_rum')} bananas ${bot.count('banana')}): Luthas again (${reTalks})`);
+                    await luthas1().catch(e => console.log(`[pirate] luthas re-talk: ${(e as Error).message.slice(0, 80)}`));
                     progT = bot.tickCount; last = -100;
                     continue;
                 }
-                // session 9 (allchaos qu14p 'crate: rum 1 bananas 10' after 80 t at (2942,3151)): every 25 t without progress open a
+                // (a chaos run 'crate: rum 1 bananas 10' after 80 t at (2942,3151)): every 25 t without progress open a
                 // shut door around us / the crate and step next to it (PT_CRATE_DOORS=0 reverts)
                 if (process.env.PT_CRATE_DOORS !== '0' && bot.tickCount - t1 >= 25 && (bot.tickCount - t1) % 25 === 0 && bot.chatModalId === -1) {
                     const lv = bot.minusedlevel;

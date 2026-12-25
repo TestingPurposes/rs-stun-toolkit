@@ -19,7 +19,7 @@ import { nav, npc, npcsOf, opNpcGo, drive, inDialog, log, trace, tele, locAt, op
 import { isResuming, journalStage, failHook } from './qp/journal.js';
 
 export const TREEGNOME_SUPPLY = [{ name: 'logs', n: 6 }];
-/** session 11 fix 408b: accounts (lowercase) whose 6 logs Montai has taken this process (a route retry then needs none) */
+/** accounts (lowercase) whose 6 logs Montai has taken this process (a route retry then needs none) */
 export const TGV_LOGS_GIVEN = new Set<string>();
 /** live prerequisites (quest-sharing.md): what an account needs before treeGnomeLeg; the launcher prints and checks them */
 export const TREEGNOME_REQUIREMENTS = {
@@ -77,7 +77,7 @@ export async function treeGnomeLeg(bot: SpeedBot, o: { verbose?: boolean; maxTic
         if (!ok) fail(`loose railing (${label})`);
         at(`railing-${label}`);
     };
-    // 286 (qx32m 'elkoy-in dialog' at (2501,3190) after the warlord; a plain fork qyt03 did not reproduce; cause INFERRED: no
+    // 286 ('elkoy-in dialog' at (2501,3190) after the warlord; a plain a sim run did not reproduce; cause INFERRED: no
     // drop near it (the 1012 was ~500 t earlier and later talks worked), no stuck report at the spot (the bot kept moving =
     // chasing Elkoy), Elkoy's shape is the plain 'Yes please.' one: Elkoy wandered behind the maze hedge next to the entrance,
     // where an OPNPC route is the maze itself, and 80 t ran out): round 2 = walk onto his stand + wait up to 10 t for him to
@@ -108,17 +108,17 @@ export async function treeGnomeLeg(bot: SpeedBot, o: { verbose?: boolean; maxTic
                 return;
             } catch (e) {
                 const el = npc(bot, ELKOY);
-                log(bot, t0, `286: elkoy-in round ${k + 1} failed (${String((e as Error).message).slice(0, 80)}); bot ${JSON.stringify(bot.tile())} Elkoy ${el ? `${el.x},${el.z} d${el.d}` : 'not seen'} chat ${bot.chatModalId}`);
+                log(bot, t0, `elkoy-in round ${k + 1} failed (${String((e as Error).message).slice(0, 80)}); bot ${JSON.stringify(bot.tile())} Elkoy ${el ? `${el.x},${el.z} d${el.d}` : 'not seen'} chat ${bot.chatModalId}`);
                 if (bot.tile().x === RAIL_N.x && bot.tile().z === RAIL_N.z) return;   // in already
                 if (cheb(bot.tile(), { x: 2515, z: 3159 }) <= 2) { await squeezeIn('elkoy-again'); return; }   // jumped in, the railing failed
             }
         }
         if (bot.chatModalId !== -1) { dismiss(bot); await bot.tick(1); }
-        log(bot, t0, '286: elkoy-in round 3: through the maze');
+        log(bot, t0, 'elkoy-in round 3: through the maze');
         await elkoyInMaze('elkoy');
     };
 
-    // session 11 (so the route may retry TGV): on a retry, the stage the quest JOURNAL shows (tree_journal.rs2, open-task text,
+    // (so the route may retry TGV): on a retry, the stage the quest JOURNAL shows (tree_journal.rs2, open-task text,
     // latest first): 0 not started .. 8 warlord dead. Every later step is re-entrant (the chest re-gives a lost orb up to stage
     // 6, the warlord re-drops lost orbs at 7/8), so a stage whose item is no longer held falls back one step. TGV_RESUME=0 =
     // from the top as before.
@@ -149,7 +149,7 @@ export async function treeGnomeLeg(bot: SpeedBot, o: { verbose?: boolean; maxTic
     // late replies (live, sim XA1/XA2): montai-1's done can fire in the gap between two pages, BEFORE the gather-wood choice;
     // answer it here too (the runday q-treegnome-safe fix) or montai-logs loops until it fails
     if (S <= 2) {
-    // session 11 fix 348 (qx136m: a single drop at t10944 killed montai-1's talk before the gather-wood choice; its done fired at
+    // (a single drop at t10944 killed montai-1's talk before the gather-wood choice; its done fired at
     // the re-attach; montai-logs then got the stage-1 talk, answered the choice (commander_montai.rs2:14-17) and that talk ENDS
     // without taking the logs (only the next one does, :23-33): 80 t idle, 'montai-logs dialog', leg retry ~300 t): first any
     // finished Montai talk, then one more while the 6 logs are still held. TG_LOGS2=0 reverts. TEST TG_LOGS_TEST=1 skips montai-1.
@@ -159,7 +159,7 @@ export async function treeGnomeLeg(bot: SpeedBot, o: { verbose?: boolean; maxTic
     } else
     await talkTo(MONTAI, MONTAI_AT, [/^Ok, I'll gather some wood\.$/], () => bot.count(LOGS) < 6 && !inDialog(bot), 'montai-logs');
     if (bot.count(LOGS) >= 6) fail('montai took no logs');
-    TGV_LOGS_GIVEN.add(String((bot as any).loginUser ?? '').toLowerCase());   // session 11 fix 408b (route.ts need())
+    TGV_LOGS_GIVEN.add(String((bot as any).loginUser ?? '').toLowerCase());   // (route.ts need())
     }
     if (S <= 3) await talkTo(MONTAI, MONTAI_AT, [/^I'll try my best\.$/], () => !inDialog(bot), 'montai-3');
     // 3. ballista: height 4, x 3, y 5 (fixed in quest_tree.rs2)

@@ -26,7 +26,7 @@ import { M2, M3, M4, M5, R, locAt, opLocGo, useOnLocGo, inDialog, nav, talk, npc
 import { openNpc, converse, chat, go, guard, fail, mkLog, completeCheck, answerUntil, glory, syncLeaves, packStr, setRetaliate, killFor, type Item } from './fb-lib.js';
 import { isResuming, journalStage, failHook } from '../journal.js';
 
-/** prince_journal.rs2 -> %princequest step (0 none .. 6 saved, 7 complete), latest first (session 10) */
+/** prince_journal.rs2 -> %princequest step (0 none .. 6 saved, 7 complete), latest first */
 const PA_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 7], [/return to Hassan to claim my reward/i, 6], [/I can now free Prince Ali/i, 5],
     [/deal with Lady Keli/i, 4], [/deal with the Guard/i, 3], [/Talk to Leela near Draynor Village/i, 2],
@@ -55,14 +55,11 @@ export const SUPPLY: Item[] = [
     { name: 'ashes', n: 1 }, { name: 'beer', n: 3 }, { name: 'rope', n: 1 },
     { name: 'lobster', n: 4 },   // food for the jail guards (eaten at 50% hp)
 ];
-/** session 11 fix 294b: 3 spare beers in the BANK only (route-legs bankStage): Joe needs all 3 in ONE conversation
+/** 3 spare beers in the BANK only (route-legs bankStage): Joe needs all 3 in ONE conversation
  *  (joe_guard.rs2 joe_beer: one beer, then `inv_total(beer) < 2` ends it), so a talk cut after the 1st beer can never make
  *  him drunk again from the pack; the retry's bank visit restocks these. PA_BEER_SPARE=0 = none. */
 export const BEER_SPARE: Item[] = process.env.PA_BEER_SPARE === '0' ? [] : [{ name: 'beer', n: 3 }];
-/** fix 420 (a live route-hard-full run: the prince leg stopped gate-stuck AFTER 'prince saved'; the relaunch's
- *  prep stopped on 'bank ardougne-n lacks softclay, ball_of_wool x3, yellowdye, pink_skirt, redberries, bucket_water, ashes'
- *  - all used up by attempt 1; the old static resumeOptional missed pink_skirt and was blind to the stage). The kit items
- *  only DONE steps consume, by the journal (%princequest) + the held/banked intermediates. An intermediate whose step is done
+/** The kit items a RESUMED quest does not need again: those only DONE steps consume, by the journal (%princequest) + the held/banked intermediates. An intermediate whose step is done
  *  but whose product is lost keeps its inputs REQUIRED: the module remakes it (wig/paste at st 3-5 = PA_REENTRY, Ned/Aggie
  *  need only spoken_osman; a lost key = Leela, 15 gp from the kit's 30). Journal unreadable (-1): only the held products count.
  *  existing.ts prep: a resumed prince lacking only these runs lenient; the others are sourced. */
@@ -101,13 +98,19 @@ const inJail = (t: { x: number; z: number }) => t.x >= 3121 && t.x <= 3130 && t.
  *  60 t, draynor.npc:152-190), then talk. */
 /** The guards spawn OUTSIDE the jail (3121,3249 / 3127,3248 / 3120,3238 / 3109,3237); Keli, Joe and the cell are inside, behind
  *  door 1536 (3128,3246, N edge; open leaf 1537 on 3128,3247). Step inside and shut it: npcs do not open doors. */
-async function shutJailDoor(bot: SpeedBot, log: ReturnType<typeof mkLog>): Promise<void> {
+export async function shutJailDoor(bot: SpeedBot, log: ReturnType<typeof mkLog>): Promise<void> {
     const inside = () => inJail(bot.tile());
     // get in: walk to the door, open it if shut (door tracker), step through (npcs on the inner tiles block a fixed target)
     const door = locAt(1536, 3128, 3246, 0);
     for (let k = 0, t1 = bot.tickCount; !inside(); k++) {
         if (bot.tickCount - t1 > 80) fail(bot, 'could not enter the jail');
-        if (Math.max(Math.abs(bot.tile().x - 3128), Math.abs(bot.tile().z - 3247)) > 2) { await go(bot, { x: 3128, z: 3248 }, 1, 'to the jail door', 300).catch(() => undefined); continue; }
+        // PA_SPIN_GUARD ('[stuck prince] 30 t at 3125,3250', then a busy loop, no
+        // socket): the branch below continued without a tick when go() rejected at once (a disposed bot: walkOp/walkTo return
+        // without a tick), so tickCount froze, the 80 t cap never fired and the loop spun on microtasks, starving the event
+        // loop (socket, reconnect guard, stuckWatch). Now: a tick whenever an iteration spent none, a tries cap, fail on dispose.
+        // PA_SPIN_GUARD=0 reverts.
+        if (SPIN_GUARD() && (bot.disposed || k >= 60)) fail(bot, `could not enter the jail (${k} tries, ${bot.tickCount - t1} t${bot.disposed ? ', session ended' : ''})`);
+        if (Math.max(Math.abs(bot.tile().x - 3128), Math.abs(bot.tile().z - 3247)) > 2) { const tg = bot.tickCount; await go(bot, { x: 3128, z: 3248 }, 1, 'to the jail door', 300).catch(() => undefined); if (SPIN_GUARD() && bot.tickCount === tg) await bot.tick(1); continue; }
         if (bot.chatModalId !== -1) bot.closeModal();
         if (bot.doorTracker?.isOpen(0, 3128, 3246) === false) { opLocGo(bot, door, 1, { x: 3128, z: 3247 }); await bot.tick(3); continue; }
         const step = [{ x: 3128, z: 3245 }, { x: 3127, z: 3245 }, { x: 3129, z: 3245 }][k % 3]!;
@@ -151,12 +154,12 @@ async function killGuard(bot: SpeedBot, idx: number, maxTicks = 90): Promise<boo
 async function jailTalk(bot: SpeedBot, label: string, attempt: () => Promise<void>, done: () => boolean, target?: number): Promise<void> {
     for (let k = 0; !done(); k++) {
         if (k >= 8) fail(bot, `${label}: still cut short after ${k} attempts`);
-        // session 11 fix 314b PA_JOE_SIDE (CONFIRMED qx76p, engine optrace t32035-32049: from the door tile 3128,3246 inside the
+        // PA_JOE_SIDE (CONFIRMED a sim run, engine optrace t32035-32049: from the door tile 3128,3246 inside the
         // SHUT jail door the bot attacked guard 917@3128,3247 outside it for 14 t ('target kept', never reached: the door is a
-        // wall), stood still, the route's fix 154 then toggled the door on our tile OPEN; t32052 Joe was OUTSIDE the box at
+        // wall), stood still, the route's an earlier fix then toggled the door on our tile OPEN; t32052 Joe was OUTSIDE the box at
         // 3125,3248 next to guard 917@3126,3249 -> the talk opened t32054, one beer, the guard's swing if_closed it (t32060)):
         // the guards that matter are the ones on the TALK TARGET's side (Joe wanders out of the box: outside in 5 of 16 talks,
-        // qx68-76 optrace), within 5 of him or 3 of us; a guard across the shut jail door can neither be reached nor swing.
+        // a sim run optrace), within 5 of him or 3 of us; a guard across the shut jail door can neither be reached nor swing.
         // Several are killed in turn (bounded). Used for Joe and for Keli's keyprint talk. PA_JOE_SIDE=0 reverts (our side only, one kill).
         const SIDE = target !== undefined && process.env.PA_JOE_SIDE !== '0';
         const tq = SIDE ? npcsOf(bot, [target!]).sort((a, b) => a.d - b.d)[0] : undefined;
@@ -166,21 +169,21 @@ async function jailTalk(bot: SpeedBot, label: string, attempt: () => Promise<voi
             const near = () => npcsOf(bot, JAILGUARD).filter(q => (inJail(q) === tIn && Math.max(Math.abs(q.x - tq.x), Math.abs(q.z - tq.z)) <= 5)
                 || (q.d <= 3 && !(isShut() && inJail(q) !== inJail(bot.tile())))).sort((a, b) => a.d - b.d);
             // across a shut door from the target: open it first (the kills and the talk walk through it)
-            if (shut && inJail(bot.tile()) !== tIn) { console.log(`[prince] 314 ${label}: target ${tq.x},${tq.z} is ${tIn ? 'inside' : 'outside'}, we are not: opening the jail door`); opLocGo(bot, locAt(1536, 3128, 3246, 0), 1, { x: 3128, z: inJail(bot.tile()) ? 3246 : 3247 }); await bot.tick(3); }
+            if (shut && inJail(bot.tile()) !== tIn) { console.log(`[prince] ${label}: target ${tq.x},${tq.z} is ${tIn ? 'inside' : 'outside'}, we are not: opening the jail door`); opLocGo(bot, locAt(1536, 3128, 3246, 0), 1, { x: 3128, z: inJail(bot.tile()) ? 3246 : 3247 }); await bot.tick(3); }
             const tk = bot.tickCount;
             for (let n = 0; near().length && n < 3 && bot.tickCount - tk < 150; n++) {
                 const q = near()[0]!;
                 const ok = await killGuard(bot, q.idx);
-                console.log(`[prince] 314 ${label}: guard ${q.x},${q.z} (target ${tq.x},${tq.z} ${tIn ? 'in' : 'out'}) ${ok ? 'killed' : 'not reached'} ${bot.tickCount - tk} t`);
+                console.log(`[prince] ${label}: guard ${q.x},${q.z} (target ${tq.x},${tq.z} ${tIn ? 'in' : 'out'}) ${ok ? 'killed' : 'not reached'} ${bot.tickCount - tk} t`);
                 if (!ok) break;
             }
         } else {
-            const close = () => npcsOf(bot, JAILGUARD).filter(q => (q.d <= 3 && inJail(q) === inJail(bot.tile())) || (process.env.PA_DOOR_GUARD !== '0' && q.d <= 1));   // session 9 (qu16p: a guard ON the jail door tile 3128,3247 (outside the box) swung every ~4 t: 8 attempts cut short, hp unchanged = 0-hits)
+            const close = () => npcsOf(bot, JAILGUARD).filter(q => (q.d <= 3 && inJail(q) === inJail(bot.tile())) || (process.env.PA_DOOR_GUARD !== '0' && q.d <= 1));   // (a guard ON the jail door tile 3128,3247 (outside the box) swung every ~4 t: 8 attempts cut short, hp unchanged = 0-hits)
             if (close().length) {
                 await killGuard(bot, close()[0]!.idx);
             }
         }
-        // session 9 (allchaos qt37p + qu03p: 8 x 'dialog did not finish' right after 'guard inside killed', the retry passed
+        // (a chaos run: 8 x 'dialog did not finish' right after 'guard inside killed', the retry passed
         // first time): the kill's level-up pages (attack 88 ...) open first, take the planned burst and block the OPNPC.
         // Page every blocking page through before each attempt (PA_LEVELUP_CLEAR=0 reverts).
         if (process.env.PA_LEVELUP_CLEAR !== '0') {
@@ -191,7 +194,7 @@ async function jailTalk(bot: SpeedBot, label: string, attempt: () => Promise<voi
         }
         const hp0 = bot.stat('hitpoints').cur, a0 = bot.tickCount;
         await attempt().catch(e => console.log(`[prince] ${label}: ${(e as Error).message.slice(0, 120)} | chat ${bot.chatModalId} blocking ${bot.blockingPageOpen()} | ${bot.tickCount - a0} t hp ${hp0}->${bot.stat('hitpoints').cur} npcs ${npcsOf(bot, [...Array(4000).keys()]).filter(q => q.d <= 4).map(q => `${q.type}@${q.x},${q.z}`).join(' ')} msgs ${JSON.stringify((bot as any).getChat?.({ limit: 3 })?.map((c: any) => c.text) ?? [])}`));
-        // session 9 (allchaos qu10p: 8 attempts in 39 t right after 'guard inside killed', chat -1, no blocking page; the retry
+        // (a chaos run: 8 attempts in 39 t right after 'guard inside killed', chat -1, no blocking page; the retry
         // passed first time): from the 3rd miss wait out the combat state 8 t before the next attempt (PA_KELI_WAIT=0 reverts)
         if (!done() && k >= 2 && process.env.PA_KELI_WAIT !== '0') { if (bot.chatModalId !== -1) bot.closeModal(); bot.queueFlush(); await bot.tick(8); }
     }
@@ -208,6 +211,8 @@ type Res = { ok: boolean; ticks: number; msg: string };
 const CLEAR = process.env.PRINCE_CLEAR === '1';
 /** Shut the jail door behind us (default on; PRINCE_SHUT=0 for the A/B). */
 const SHUT = process.env.PRINCE_SHUT !== '0';
+/** PA_SPIN_GUARD : every jail loop iteration spends a tick, so its tick cap can fire. =0 reverts. */
+export const SPIN_GUARD = (): boolean => process.env.PA_SPIN_GUARD !== '0';
 
 export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res> {
     await nav();
@@ -219,7 +224,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
     // the jail guards attack on sight: auto-retaliate off for the run, so their hits never redirect us (restored at the end)
     setRetaliate(bot, false);
     const sp = (k: string) => { log.split(k); failHook(k); };
-    // session 10: on a retry / resume, the stage from the quest JOURNAL: Hassan / Osman / Keli's keyprint / Joe / the rope are
+    // on a retry / resume, the stage from the quest JOURNAL: Hassan / Osman / Keli's keyprint / Joe / the rope are
     // skipped once done, and a keyprint already turned into a key (an earlier attempt's osman2) is collected from Leela.
     // -1 on a fresh attempt. PA_RESUME=0 reverts.
     let st = -1;
@@ -247,7 +252,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
         // the paste remakes them here (Ned/Aggie need only spoken_osman, ned.rs2/aggie.rs2); the keyprint part stays st < 3
         const RE = process.env.PA_REENTRY === '1';
         const remake = RE && st >= 3 && st < 6 && ((!has('plainwig') && !has('blondwig')) || !has('skinpaste'));
-        if (remake) console.log(`[prince] F3 resume at stage ${st}: remaking ${!has('skinpaste') ? 'paste ' : ''}${!has('plainwig') && !has('blondwig') ? 'wig' : ''}`);
+        if (remake) console.log(`[prince] resume at stage ${st}: remaking ${!has('skinpaste') ? 'paste ' : ''}${!has('plainwig') && !has('blondwig') ? 'wig' : ''}`);
         if ((st < 3 && ((!has('keyprint') && !has('princeskey') && !stage.osmanDone && !keyMade()) || (!has('plainwig') && !has('blondwig')) || !has('skinpaste'))) || remake) {
             await glory(bot, 'draynor'); sp('tele D1');
             if (!has('blondwig') && !has('plainwig')) {
@@ -272,7 +277,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                 if (CLEAR) { await go(bot, { x: 3124, z: 3248 }, 3, 'to jail', 200); await clearGuards(bot, log); }
                 if (SHUT) await shutJailDoor(bot, log);
                 const kp = [/^I have heard rumours that you kill people\.$/, /^What is your latest plan then\?$/, /^Can you be sure they will not try to get him out\?$/, /^Could I see the key please\?$/, /^Could I touch the key for a moment\?$/];
-                await jailTalk(bot, 'keli1', () => converse(bot, N.keli, T.keli, [R, R, M4[2]!, R, R, M4[1]!, R, R, R, M4[2]!, R, R, R, M3[0]!, R, R, R, M2[0]!, R, R, R, R, R], () => has('keyprint') && !inDialog(bot), kp, 'keli1', { maxTicks: 60, tries: 1 }), () => has('keyprint'), N.keli);   // 314b: Keli's side (qzh03p: the same door stall + fix 154 let a guard in, keli1 84 t)
+                await jailTalk(bot, 'keli1', () => converse(bot, N.keli, T.keli, [R, R, M4[2]!, R, R, M4[1]!, R, R, R, M4[2]!, R, R, R, M3[0]!, R, R, R, M2[0]!, R, R, R, R, R], () => has('keyprint') && !inDialog(bot), kp, 'keli1', { maxTicks: 60, tries: 1 }), () => has('keyprint'), N.keli);   // Keli's side (the same door stall + an earlier fix let a guard in, keli1 84 t)
                 sp('keli1');
             }
         }
@@ -293,7 +298,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
             }
             if (!disguise() || !has('princeskey')) fail(bot, `missing disguise/key: ${packStr(bot)}`);
             if (CLEAR && bot.count('beer') >= 3) { await go(bot, { x: 3124, z: 3248 }, 3, 'to jail', 200); await clearGuards(bot, log); }
-            // session 11 fix 314a PA_JOE_OUT (see 314b in jailTalk; CONFIRMED qx76p: Joe stood OUTSIDE the jail box (3125,3248)
+            // PA_JOE_OUT (see 314b in jailTalk; CONFIRMED a sim run: Joe stood OUTSIDE the jail box (3125,3248)
             // while we shut ourselves in): when Joe is in view outside the box at the jail door, talk to him there first
             // (the guards near him killed by 314b), and shut the door only after, for Keli and the cell. PA_JOE_OUT=0 reverts.
             // TEST: PA_JOE_OUT_TEST=1 takes this path wherever Joe stands.
@@ -302,16 +307,16 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                 if (Math.max(Math.abs(bot.tile().x - 3128), Math.abs(bot.tile().z - 3248)) > 3) await go(bot, { x: 3128, z: 3248 }, 2, 'to the jail door', 300).catch(() => undefined);
                 const j = npcsOf(bot, [N.joe]).sort((a, b) => a.d - b.d)[0];
                 joeFirst = !!j && (!inJail(j) || process.env.PA_JOE_OUT_TEST === '1');
-                console.log(`[prince] 314a: Joe ${j ? `${j.x},${j.z} ${inJail(j) ? 'inside' : 'OUTSIDE'} the jail` : 'not in view'} -> ${joeFirst ? 'talk to him first, shut the door after' : 'shut the door first'}`);
+                console.log(`[prince] Joe ${j ? `${j.x},${j.z} ${inJail(j) ? 'inside' : 'OUTSIDE'} the jail` : 'not in view'} -> ${joeFirst ? 'talk to him first, shut the door after' : 'shut the door first'}`);
             }
             if (SHUT && !joeFirst) await shutJailDoor(bot, log);
-            // session 11 fix 294a (CONFIRMED qx45p: 'joe: dialog did not finish' x2 with jail guards 917 next to us (hp 74 -> 67),
+            // (CONFIRMED a sim run: 'joe: dialog did not finish' x2 with jail guards 917 next to us (hp 74 -> 67),
             // the beers went 3 -> 1 -> 0 and the step counted 'no beer left' as done; the retry's journal still said 'deal with
             // the Guard' (stage 3, not guard_drunk) with 0 beers, so the rope on Keli was refused (quest_prince.rs2 opnpcu
             // lady_keli: < guard_drunk -> 'You cannot tie Keli up ...') for 120 t, twice): Joe is done only when he is DRUNK
             // (the 'The guard is drunk' mesbox / his slurred line, else the journal); no more talks once fewer than 3 beers are
             // left (each would waste one); without 3 beers and not drunk -> fail at once (the retry's bank visit restocks the
-            // 294b spare). PA_JOE_DRUNK=0 reverts. TEST: PA_JOE_TEST=1 drops one beer before Joe on the 1st attempt (= qx45p's state after a cut talk: < 3 beers, not
+            // 294b spare). PA_JOE_DRUNK=0 reverts. TEST: PA_JOE_TEST=1 drops one beer before Joe on the 1st attempt (= a sim run's state after a cut talk: < 3 beers, not
             // drunk; closing the talk after beer 1 does not work, the planned page burst is already queued); on the
             // retry a sim cheat stands in for the bank spare (a fork's bank predates bankStage).
             const JD = process.env.PA_JOE_DRUNK !== '0';
@@ -324,12 +329,12 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                 const blk = CHEATS.blocked; CHEATS.blocked = '';   // TEST only: --cheatless blocks localSetup for the runners
                 try { await localSetup(bot, { items: [{ name: 'beer', n: 3 - bot.count('beer') }] }); } finally { CHEATS.blocked = blk; }
                 await bot.tick(1);
-                console.log(`[prince] 294 TEST: bank spare beers stood in by cheat; pack ${packStr(bot)}`);
+                console.log(`[prince] TEST: bank spare beers stood in by cheat; pack ${packStr(bot)}`);
             }
             if (process.env.PA_JOE_TEST === '1' && !PA_JOE_CUT.has(acct) && bot.count('beer') >= 3) {
                 PA_JOE_CUT.add(acct);
                 for (let k = 0; k < 5 && bot.count('beer') >= 3; k++) { bot.dropItem(objId('beer'), bot.slot('beer')); bot.queueFlush(); await bot.tick(2); }
-                console.log(`[prince] 294 TEST: dropped a beer before Joe (beers ${bot.count('beer')})`);
+                console.log(`[prince] TEST: dropped a beer before Joe (beers ${bot.count('beer')})`);
             }
             if (JD && st < 4 && bot.count('beer') < 3) fail(bot, `joe: ${bot.count('beer')} beer(s) and the guard is not drunk (journal stage ${st}): Joe needs 3 in one talk; the retry's bank visit takes the spare`);
             if (bot.count('beer') >= 3 && st < 4) {
@@ -344,21 +349,22 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                 }
                 sp('joe');
             }
-            if (SHUT && joeFirst) await shutJailDoor(bot, log);   // 314a: Joe was talked to outside; now in + shut for Keli
+            if (SHUT && joeFirst) await shutJailDoor(bot, log);   // Joe was talked to outside; now in + shut for Keli
             // F3 (PA_REENTRY): a resume at tied_keli (st 5) finds Keli respawned (npc_del is temporary): the cell gate refuses while
             // she is within 10 tiles (quest_prince.rs2 oplocu alidoor), and the rope on her works again at any stage < saved
             const retie = RE && st === 5 && !!npc(bot, N.keli);
-            if (retie) console.log(`[prince] F3 resume at stage 5: Keli is back (${JSON.stringify(npc(bot, N.keli))}): tie her again (rope ${bot.count('rope')})`);
+            if (retie) console.log(`[prince] resume at stage 5: Keli is back (${JSON.stringify(npc(bot, N.keli))}): tie her again (rope ${bot.count('rope')})`);
             if (has('rope') && (st < 5 || retie)) {
                 // rope on Keli (opnpcu): mesbox, Keli is removed
                 const t1 = bot.tickCount; let last = -100;
                 while (has('rope')) {
-                    // fix 186 (allchaos qt23fp 'tie Keli' twice at (3127,3243)): 120 t, a door-aware walk next to Keli every 20 t
+                    // (a chaos run 'tie Keli' twice at (3127,3243)): 120 t, a door-aware walk next to Keli every 20 t
                     // without progress, and say where Keli is when it fails. PA_KELI_WALK=0 reverts (60 t, no walk).
                     const kw = process.env.PA_KELI_WALK !== '0';
+                    if (SPIN_GUARD() && bot.disposed) fail(bot, 'tie Keli: session ended');
                     if (bot.tickCount - t1 > (kw ? 120 : 60)) { const kk = npc(bot, N.keli); fail(bot, `tie Keli (keli ${kk ? `${kk.x},${kk.z} d${kk.d}` : 'not visible'})`); }
                     if (kw && bot.tickCount - t1 > 0 && (bot.tickCount - t1) % 20 === 0) { const kk = npc(bot, N.keli); if (kk && kk.d > 1) await bot.walkTo(kk.x, kk.z, { near: 1, maxTicks: 30, log: false }); }
-                    // qt27p: 'tie Keli (keli 3130,3241 d1)' from (3130,3242) twice: one tile away but through a shut door (chaos):
+                    // a sim run: 'tie Keli (keli 3130,3241 d1)' from (3130,3242) twice: one tile away but through a shut door (chaos):
                     // open a shut door on our tile, Keli's or between, every 10 t (PA_KELI_WALK=0 reverts with 186)
                     if (kw && (bot.tickCount - t1) % 10 === 5) {
                         const kk = npc(bot, N.keli), me = bot.tile();
@@ -370,9 +376,9 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                     if (bot.chatModalId !== -1) { bot.resumeDialogPage(); bot.queueFlush(); }
                     else if (bot.tickCount - last >= 5) {
                         const k = npc(bot, N.keli);
-                        if (!k) { await go(bot, T.keli, 2, 'to Keli', 100); continue; }
+                        if (!k) { const tg = bot.tickCount; await go(bot, T.keli, 2, 'to Keli', 100); if (SPIN_GUARD() && bot.tickCount === tg) await bot.tick(1); continue; }   // PA_SPIN_GUARD: Keli not in view (tied by another player on live: npc_del) and we are already within 2 of her spot -> go() returns at once
                         if (k.d > 1) { await openNpc(bot, N.keli, T.keli, 'keli-approach', { done: () => { const q = npc(bot, N.keli); return !!q && q.d <= 1; } }).catch(() => undefined); }
-                        // session 8 (allchaos qt46m 'tie Keli (keli 3128,3244 d1)' x2 from (3128,3245)/(3131,3248): the raw OPNPCU from
+                        // (a chaos run 'tie Keli (keli 3128,3244 d1)' x2 from (3128,3245)/(3131,3248): the raw OPNPCU from
                         // a 'd1' tile kept being discarded): after 30 t send it through q-lib approachNpc (cardinal adjacency, doors,
                         // standing on the npc) like an OPNPC. PA_KELI_APPROACH=0 reverts.
                         const k2 = npc(bot, N.keli);
@@ -406,7 +412,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                 // F3 (PA_REENTRY; sim exfb3: the pair rescued him 30 t earlier): ticks with no prince in view do not count, up to 400 t
                 let away = 0;
                 while (!ok()) {
-                    if (RE && !npc(bot, N.prince) && away < 400) { if (away++ % 50 === 0) console.log(`[prince] F3 cell: no prince in view (${away} t): waiting for his respawn`); }
+                    if (RE && !npc(bot, N.prince) && away < 400) { if (away++ % 50 === 0) console.log(`[prince] cell: no prince in view (${away} t): waiting for his respawn`); }
                     if (bot.tickCount - t1 - away > 80) fail(bot, `prince: no rescue${RE ? ` (waited ${away} t for him)` : ''}`);
                     if (bot.chatModalId !== -1) { for (let i = 0; i < 5; i++) bot.resumeDialogPage(); bot.queueFlush(); }
                     else if (bot.tickCount - last >= 4) {

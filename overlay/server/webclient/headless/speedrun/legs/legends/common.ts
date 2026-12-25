@@ -66,7 +66,7 @@ export interface Seg {
     toStage: number;
     /** sim-only state that stands in for "everything before this segment" (prior segments' result) */
     pre: SimState;
-    /** items the trainee must hold at segment start that the segment does not get in-game (demo: helper trade) */
+    /** items the account must hold at segment start that the segment does not get in-game (demo: helper trade) */
     supply: Array<{ name: string; n: number }>;
     run(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>>;
 }
@@ -81,7 +81,7 @@ export async function simSetup(bot: SpeedBot, s: SimState): Promise<void> {
 /** helper mode: the main carries this in from its bank before the quest. A's kit (sharks 5 -> 4: A ate none in the route-stats
  *  sim lgb1), B's fight kit (1 prayer potion; the 4 sharks are A's, kept), E's Camelot runes (law 1 + air 5; A/B/C keep them). */
 export const HELPER_CARRY = [
-    { name: 'coins', n: 60 }, { name: 'papyrus', n: 5 }, { name: 'charcoal', n: Number(process.env.LG_CHARCOAL ?? 4) }, { name: 'rune_axe', n: 1 }, { name: 'rune_scimitar', n: 1 },   // fix 264 (seg-a.ts): charcoal 2 -> 4
+    { name: 'coins', n: 60 }, { name: 'papyrus', n: 5 }, { name: 'charcoal', n: Number(process.env.LG_CHARCOAL ?? 4) }, { name: 'rune_axe', n: 1 }, { name: 'rune_scimitar', n: 1 },   // (seg-a.ts): charcoal 2 -> 4
     { name: 'shark', n: 4 }, { name: '4doseprayerrestore', n: 1 }, { name: 'lawrune', n: 1 }, { name: 'airrune', n: 5 },
     ...((process.env.LG_CARRY_EXTRA ?? '').split(',').map(s => s.trim()).filter(Boolean).map(name => ({ name, n: 1 }))),
 ];
@@ -92,7 +92,7 @@ export function supplyText(items: Array<{ name: string; n: number }>): string {
 
 /** SIM ONLY: the account state that stands in for every prerequisite of Legends' Quest (quest points, the prerequisite
  *  quests' completion varps, skill levels). Filled in by segment A's builder from radimus_erkle.rs2 / legends_guard.rs2;
- *  every segment's `pre` starts from it. On the demo the trainee must REALLY have all of this. */
+ *  every segment's `pre` starts from it. On the demo the account must REALLY have all of this. */
 //   varps: qp (Legends' guard needs >= 107: legends_guard.rs2:53, ^legends_required_questpoints) + the five prerequisite quests
 //   the guard checks (legends_guard.rs2:50-52; completion values from general/configs/quest.constant): Family Crest
 //   (crestquest 11), Heroes' Quest (heroquest 15), Shilo Village (zombiequeen 15 — also opens the Brimhaven->Shilo cart and

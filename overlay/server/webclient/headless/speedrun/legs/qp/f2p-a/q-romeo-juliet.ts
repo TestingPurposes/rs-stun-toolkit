@@ -26,7 +26,7 @@ import { converse, mkLog, qp, closeChat, textSince, snapText, walk, walkSafe, ea
 import { inDialog, walkOp } from '../../q-lib.js';
 import { juliHouseUp, juliHouseDown, juliDoor } from './fa2-lib.js';
 import { isResuming, journalStage, failHook } from '../journal.js';
-/** session 10 resume: the quest JOURNAL (quest_romeojuliet/scripts/romeojuliet_journal.rs2) -> %rjquest, first match wins */
+/** resume: the quest JOURNAL (quest_romeojuliet/scripts/romeojuliet_journal.rs2) -> %rjquest, first match wins */
 const RJ_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 7], [/find\s+Romeo\s+and tell him what's happened/i, 6],
     [/take this\s+cadava potion|take these\s+cadava berries|find some\s+cadava berries/i, 5], [/find the\s+Apothecary/i, 4],
@@ -63,7 +63,7 @@ async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: num
     const L = (s: string) => { L0(s); failHook(`romeo:${s}`); };
     const fin = (ok: boolean, msg: string): RunResult => ({ ok, ticks: bot.tickCount - t0, msg });
     const has = (n: string) => bot.count(objId(n)) > 0;
-    // session 10: on a retry, the journal stage gates each talk (RJ_RESUME=0 = the item checks only, as before)
+    // on a retry, the journal stage gates each talk (RJ_RESUME=0 = the item checks only, as before)
     let rj = -1;
     if (isResuming(bot) && process.env.RJ_RESUME !== '0') {
         closeChat(bot);
@@ -111,18 +111,18 @@ async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: num
     if (at(3)) {
         const snap = snapText(bot);
         const said = () => textSince(bot, snap, /You will need a Cadava potion/);
-        // session 11 fix 278 (RJ_CHURCH_IN): qx30p 'Father Lawrence' (hp 17 = its hp since train-fm, NOT an attack: no hit
+        // (RJ_CHURCH_IN): a sim run 'Father Lawrence' (hp 17 = its hp since train-fm, NOT an attack: no hit
         // in the step). The church doorways (Large doors 1517/1520 at x3249 + x3252, z3479-3480) were OPEN on the chaos seed;
         // an open leaf walls off the next tile, so the stand walk parked at (3250,3480) 30+ t, every OPNPC from there was
         // pathed into the leaf (Lawrence d5 counted as 'near 8': no further walk), the 2 retries walked ONTO his tile (d0) and
         // the 4 tries ran out (the main lost 85 t the same way: 4 ops). Fix: walkSafe into the nave first (closes open leaves
         // between bounded attempts), near 3, 6 tries. RJ_CHURCH_IN=0 reverts.
-        // session 11 fix 284 (RJ_CHURCH_WALK; corrects 278, which made it worse: qx32p 477 t, qx35p 364 + 354 t, all
+        // (RJ_CHURCH_WALK; corrects 278, which made it worse: a sim run 477 t, a sim run 364 + 354 t, all
         // 'Father Lawrence'). CONFIRMED from the logs: (a) core walkTo calls a walk within ~6 tiles 'ARRIVED' after 0 ticks
-        // (LeanBot traveller), so 278's walkSafe never moved the bot from (3250,3479) into the nave (qx32p: 5 attempts, 0 t
+        // (LeanBot traveller), so 278's walkSafe never moved the bot from (3250,3479) into the nave (5 attempts, 0 t
         // each, between the x3249 and x3252 doorways); (b) converse with near 3 + stand: Father Lawrence wanders (seen at
         // 3252-3255,3474-3477, d4-d6 from the stand), the stand walk is the same no-op walkTo, so converse spun 300 t with NO
-        // op at all (qx35p, standing ON the stand 3254,3480, Lawrence d6, twice). Fix: walk in with q-lib walkOp (own
+        // op at all (standing ON the stand 3254,3480, Lawrence d6, twice). Fix: walk in with q-lib walkOp (own
         // route, opens closed doors, walls refused steps; open leaves near us closed between 3 rounds) and talk with the
         // pre-278 reach (near 12: no stand spin while he is in view); 3 bounded rounds of (walk in 40 t, converse 3 tries).
         // RJ_CHURCH_WALK=0 = 278 as it was; RJ_CHURCH_IN=0 = before 278.
@@ -131,13 +131,13 @@ async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: num
         let ok = false;
         if (fix284) {
             for (let r = 0; r < 3 && !said(); r++) {
-                // one bounded walk per round (qys06m: walkOp also sat 3 x 60 t at (3250,3480); converse's door-aware op path
+                // one bounded walk per round (walkOp also sat 3 x 60 t at (3250,3480); converse's door-aware op path
                 // then got him at op #3 in 35 t), so the walk gets 40 t, the talk the rest
                 for (let k = 0; k < 1 && !inNave(); k++) {
                     const w = await walkOp(bot, LAWRENCE_AT, null, () => cheb(bot.tile(), LAWRENCE_AT) <= 1, { near: 1, maxTicks: 40 });
-                    if (!w && !inNave()) { const c = await closeOpenDoorsNear(bot, 4); L(`284 church walk ${k + 1}: at ${JSON.stringify(bot.tile())}, closed ${c} open leaf(s)`); }
+                    if (!w && !inNave()) { const c = await closeOpenDoorsNear(bot, 4); L(`church walk ${k + 1}: at ${JSON.stringify(bot.tile())}, closed ${c} open leaf(s)`); }
                 }
-                L(`284 church: round ${r + 1} in ${inNave()} at ${JSON.stringify(bot.tile())}`);
+                L(`church: round ${r + 1} in ${inNave()} at ${JSON.stringify(bot.tile())}`);
                 ok = await converse(bot, LAWRENCE, { plan: [R, R, R, R, R, R, R], stand: LAWRENCE_AT, near: 12, label: stage, log: L, maxTicks: 150,
                     tries: 3, done: () => said() && !inDialog(bot) });
                 if (ok) break;
@@ -146,7 +146,7 @@ async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: num
         } else {
             if (in278 && !said() && (bot.tile().x < 3253 || cheb(bot.tile(), LAWRENCE_AT) > 6)) {
                 const w = await walkSafe(bot, LAWRENCE_AT, 1, 150);
-                L(`278 church: in ${w} at ${JSON.stringify(bot.tile())}`);
+                L(`church: in ${w} at ${JSON.stringify(bot.tile())}`);
             }
             ok = await converse(bot, LAWRENCE, { plan: [R, R, R, R, R, R, R], stand: LAWRENCE_AT, near: in278 ? 3 : 8, label: stage, log: L, maxTicks: 300,
                 tries: in278 ? 6 : undefined, done: () => said() && !inDialog(bot) });
@@ -160,11 +160,11 @@ async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: num
     if (at(5) && !(rj > 0 && has(POTION))) {
         let ok = await converse(bot, APOTHECARY, { plan: [R, R, R, R, R, R, R], stand: APOTH_AT, near: 8, label: stage, log: L, maxTicks: 300,
             tries: 5, done: () => has(POTION) });
-        // session 11 fix 395c (qx342p/qx28m 'Apothecary: no potion': npc in the corner 3194,3406 (wall N, bookcase E, table S, only W
+        // ('Apothecary: no potion': npc in the corner 3194,3406 (wall N, bookcase E, table S, only W
         // open), op #2 from the diagonal and #3-#5 from ON his tile never opened a dialog; the route retry, from the shop door,
-        // talked in 4 t): one more round from the door tile. RJ_APOTH395=0 reverts.
-        if (!ok && process.env.RJ_APOTH395 !== '0') {
-            closeChat(bot); L('395c: second round from the door');
+        // talked in 4 t): one more round from the door tile. RJ_APOTH_AGAIN=0 reverts.
+        if (!ok && process.env.RJ_APOTH_AGAIN !== '0') {
+            closeChat(bot); L('second round from the door');
             await bot.walkTo(3195, 3403, { near: 0, maxTicks: 30, log: false, closeDoors: true });
             ok = await converse(bot, APOTHECARY, { plan: [R, R, R, R, R, R, R], label: stage, log: L, maxTicks: 60, tries: 2, done: () => has(POTION) });
         }

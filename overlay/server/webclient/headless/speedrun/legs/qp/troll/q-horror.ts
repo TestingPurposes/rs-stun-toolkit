@@ -57,13 +57,13 @@ export const SUPPLY: Item[] = [
 
 const GATE = { id: 2116, x: 2545, z: 3569 };
 // basalt jumping spots (loc id, coord, the coord you land on): basalt_rocks.rs2:1-10 (final_dest)
-type Spot = { id: number; x: number; z: number; land: Tile };
-const SPOTS_N: Spot[] = [
+export type Spot = { id: number; x: number; z: number; land: Tile };
+export const SPOTS_N: Spot[] = [
     { id: 4550, x: 2522, z: 3595, land: { x: 2522, z: 3598 } }, { id: 4552, x: 2522, z: 3600, land: { x: 2522, z: 3603 } },
     { id: 4554, x: 2518, z: 3611, land: { x: 2515, z: 3611 } }, { id: 4556, x: 2514, z: 3613, land: { x: 2514, z: 3616 } },
     { id: 4558, x: 2514, z: 3617, land: { x: 2514, z: 3620 } },
 ];
-const SPOTS_S: Spot[] = [
+export const SPOTS_S: Spot[] = [
     { id: 4559, x: 2514, z: 3619, land: { x: 2514, z: 3616 } }, { id: 4557, x: 2514, z: 3615, land: { x: 2514, z: 3612 } },
     { id: 4555, x: 2516, z: 3611, land: { x: 2518, z: 3610 } }, { id: 4553, x: 2522, z: 3602, land: { x: 2522, z: 3599 } },
     { id: 4551, x: 2522, z: 3597, land: { x: 2522, z: 3594 } },
@@ -84,7 +84,7 @@ const inCaveJossik = (b: SpeedBot) => { const t = b.tile(); return t.z > 4500 &&
 const inCaveL1 = (b: SpeedBot) => { const t = b.tile(); return t.z > 4500 && t.x > 2500 && b.minusedlevel === 1; };
 /** north of the basalt rocks (Larrissa, the lighthouse door, the bridge to Rellekka) */
 const lighthouseSide = (b: SpeedBot) => { const t = b.tile(); return t.z >= 3595 && t.z < 4000 && t.x >= 2490 && t.x <= 2620; };
-/** session 10 resume: the quest JOURNAL (quest_horror/scripts/horror_journal.rs2) + where we stand -> the stages still to run.
+/** resume: the quest JOURNAL (quest_horror/scripts/horror_journal.rs2) + where we stand -> the stages still to run.
  *  undefined = from the top (not started / unreadable). */
 async function journalPlan(bot: SpeedBot): Promise<Stage[] | 'done' | undefined> {
     const j = await readJournal(bot, 'horror');
@@ -123,7 +123,7 @@ export async function run(bot: SpeedBot, o: HorrorOpts = {}): Promise<{ ok: bool
     try {
         const from = STAGES.indexOf((o.from ?? 'gate') as typeof STAGES[number]);
         if (from < 0) c.fail(`unknown stage ${o.from}`);
-        // session 10: on a retry (route runner: plain std(), no `from`), the stages the journal + position leave (HORROR_RESUME=0 reverts)
+        // on a retry (route runner: plain std(), no `from`), the stages the journal + position leave (HORROR_RESUME=0 reverts)
         let plan: Stage[] = STAGES.slice(from);
         if (!o.from && isResuming(bot) && process.env.HORROR_RESUME !== '0') {
             if (inDialog(bot)) { dismiss(bot); await bot.tick(1); }
@@ -146,7 +146,7 @@ export async function run(bot: SpeedBot, o: HorrorOpts = {}): Promise<{ ok: bool
     }
 }
 
-const STEP: Record<typeof STAGES[number], (c: Ctx, o: HorrorOpts) => Promise<void>> = {
+export const STEP: Record<typeof STAGES[number], (c: Ctx, o: HorrorOpts) => Promise<void>> = {
     gate: async c => {
         const bot = c.bot, inside = () => bot.tile().x <= 2545 && bot.tile().z > 3540;
         const gate = locAt(GATE.id, GATE.x, GATE.z, 0);
@@ -245,7 +245,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx, o: HorrorOpts) => Promise<voi
             const n0 = bot.count(it);
             // (resume: a slot filled by the failed attempt answers "There is no space to put ..." (quest_horror.rs2:347-424))
             const since = bot.tickCount, full = () => sawMsg(bot, /There is no space to put/, since);
-            if (n0 === 0) c.fail(`no ${it} for the strange wall`);
+            if (n0 === 0) { if (!isResuming(bot)) c.fail(`no ${it} for the strange wall`); console.log(`[horror] no ${it} held: taken as placed before the restart (else the far right door stays shut)`); continue; }   // max-qp-tail
             for (let k = 0; k < 3 && bot.count(it) === n0 && !full(); k++) {
                 useOnLocGo(bot, it, door, { x: 2514, z: 4626 });
                 if (await bot.until(() => inDialog(bot) || full(), 4)) { if (!full()) sendToks(bot, [R, M2[0]!]); }   // chatplayer | p_choice2_header Yes
@@ -263,7 +263,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx, o: HorrorOpts) => Promise<voi
 
 /** Basalt rocks: op each jumping spot until we stand on its landing tile; a slip sweeps us back, so redo from the first
  *  spot we are not yet past. */
-async function basalt(c: Ctx, spots: Spot[], dir: string): Promise<void> {
+export async function basalt(c: Ctx, spots: Spot[], dir: string): Promise<void> {
     const bot = c.bot;
     const north = dir !== 'S';
     const past = (s: Spot) => north ? bot.tile().z >= s.land.z : bot.tile().z <= s.land.z;
@@ -313,7 +313,7 @@ async function fight(c: Ctx, o: HorrorOpts): Promise<void> {
     let lastAtk = -99;
     let end1 = bot.tickCount + 300;
     let jrMagic = (o.jr ?? 'magic') === 'magic';
-    // session 11 fix 402 (qx423m STOP x2: the jr outlived all 23 Fire Waves the 164 fire runes buy (~1/420), then every cast was
+    // (a sim run STOP x2: the jr outlived all 23 Fire Waves the 164 fire runes buy (~1/420), then every cast was
     // REFUSED until end1, and the in-place retry did the same): once a wave can't be paid for, melee the jr (rune_scimitar worn)
     // with a fresh 240 t window. HQ_HORROR_JR_FB=0 reverts; TEST: HQ_HORROR_TEST_JRCASTS=N acts as if out of runes after N casts.
     const fb402 = process.env.HQ_HORROR_JR_FB !== '0';
@@ -322,22 +322,32 @@ async function fight(c: Ctx, o: HorrorOpts): Promise<void> {
     const canWave = () => (tier === 'wave'
         ? bot.count('firerune') >= 7 && bot.count('airrune') >= 5 && bot.count('bloodrune') >= 1
         : bot.count('firerune') >= 5 && bot.count('airrune') >= 4 && bot.count('deathrune') >= 1) && !(test402 >= 0 && jrCasts >= test402);
-    let jrXp = -1;
+    let jrXp = -1, lone = 0, talks = 0;
     while (!motherUp() && bot.tickCount < end1) {
         if (dead(bot)) c.fail('died (jr)');
+        // horror-talk: nobody there and no page open for 12 ticks = the page after the jr's death was lost: Jossik again
+        lone = jrSeen() || motherUp() || inDialog(bot) ? 0 : lone + 1;
+        if (lone >= 12 && talks < 4 && process.env.HQ_HORROR_TALK !== '0') {
+            talks++; lone = 0;
+            c.log(`jr: nobody here for 12 t, talking to Jossik again (${talks})`);
+            try { await talkTo(c, JOSSIK, { x: 2517, z: 4632 }, [R, R, R, R, R, R, R, R, R], [], () => jrSeen() || motherUp(), 'jossik again'); }
+            catch (e) { if (dead(bot)) throw e; c.log(`jr: Jossik again: ${(e as Error).message}`); }
+            end1 = Math.max(end1, bot.tickCount + 300);
+            continue;
+        }
         eatIfLow(bot);
         if (bot.stat('prayer').cur > 0) pray(bot, 'protectfrommissiles', true);   // its ranged attack (horror_dagannoth.rs2:258-268)
         if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); }
-        if (fb402 && jrMagic && !canWave()) {   // session 11 fix 402 (out of wave runes -> melee)
+        if (fb402 && jrMagic && !canWave()) {   // (out of wave runes -> melee)
             jrMagic = false; end1 = Math.max(end1, bot.tickCount + 240);
-            c.log(`jr: no runes for a wave after ${jrCasts} casts (fire ${bot.count('firerune')}, blood ${bot.count('bloodrune')}) -> melee (fix 402)`);
+            c.log(`jr: no runes for a wave after ${jrCasts} casts (fire ${bot.count('firerune')}, blood ${bot.count('bloodrune')}) -> melee`);
         }
         const j = npcsOf(bot, [1347])[0];
         // magic: re-cast the tick after each cast lands (magic xp), else every 6 ticks (q-magearena.ts pattern: re-sending
         // OPNPCT every 2 ticks never let a cast through, sim)
         const mxp = bot.stat('magic').xp;
         if (j && (jrMagic ? (mxp !== jrXp || bot.tickCount - lastAtk >= 6) : bot.tickCount - lastAtk >= 4)) {
-            if (jrMagic) { bot.opNpcT(j.idx, spell('fire')); jrCasts++; } else bot.opNpc(j.idx, 2);   // session 11 fix 402 (count casts)
+            if (jrMagic) { bot.opNpcT(j.idx, spell('fire')); jrCasts++; } else bot.opNpc(j.idx, 2);   // (count casts)
             if (process.env.QTRACE === '1') c.log(`jr: send (xp ${mxp !== jrXp ? 'changed' : 'same'}) jr ${j.x},${j.z} d${j.d} hp ${(bot.npcs[j.idx] as any)?.hpCur}/${(bot.npcs[j.idx] as any)?.hpMax} me ${JSON.stringify(bot.tile())}`);
             bot.queueFlush(); lastAtk = bot.tickCount; jrXp = mxp;
         }
@@ -346,7 +356,8 @@ async function fight(c: Ctx, o: HorrorOpts): Promise<void> {
     if (!motherUp()) c.fail('the mother never appeared (jr not killed?)');
     c.mark('mother-spawned');
     // 3. the mother: Protect from Missiles (she then melees, max ~9), the matching style per form
-    const end2 = bot.tickCount + 900;
+    let end2 = bot.tickCount + 900, away = 0, again = 0;
+    let stoodAt = '', stoodFrom = bot.tickCount, rounds = 0;   // horror-mother
     let lastForm = '', lastSend = -99, sendXp = -1, xp0 = bot.stat('magic').xp + bot.stat('attack').xp + bot.stat('strength').xp + bot.stat('defence').xp, casts = 0;
     const done = () => bot.count('horror_casket') > 0 || bot.tile().z > 9000;
     while (!done() && bot.tickCount < end2) {
@@ -356,9 +367,29 @@ async function fight(c: Ctx, o: HorrorOpts): Promise<void> {
         if (bot.stat('prayer').cur > 0) pray(bot, 'protectfrommissiles', true);
         if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); }
         const m = npcsOf(bot, MOTHER_IDS)[0];
+        // she can vanish in the middle of the fight without the quest completing: Jossik's next talk brings her back (horror_defeated_dagjr)
+        away = m || inDialog(bot) ? 0 : away + 1;
+        if (away >= 12 && again < 3) {
+            again++; away = 0;
+            c.log(`mother: gone for 12 t and the quest is not done, talking to Jossik again (${again})`);
+            try { await talkTo(c, JOSSIK, { x: 2517, z: 4632 }, [R, R, R, R, R, R, R, R, R], [], () => motherUp() || done(), 'jossik (mother)'); }
+            catch (e) { if (dead(bot)) throw e; c.log(`mother: Jossik again: ${(e as Error).message}`); }
+            end2 = Math.max(end2, bot.tickCount + 600); lastForm = '';
+            continue;
+        }
         const form = m ? MOTHER[m.type]! : '';
         const xp = bot.stat('magic').xp + bot.stat('attack').xp + bot.stat('strength').xp + bot.stat('defence').xp;
         if (xp !== xp0) { casts++; xp0 = xp; }
+        const at = bot.tile(), pos = `${at.x},${at.z}`;
+        if (pos !== stoodAt) { stoodAt = pos; stoodFrom = bot.tickCount; }
+        const far = m ? Math.max(m.x - at.x, at.x - m.x - 2, m.z - at.z, at.z - m.z - 2) : 0;   // she is 3x3
+        if (process.env.HQ_HORROR_MOTHER !== '0' && m && far > 10 && bot.tickCount - stoodFrom >= 8 && rounds < 10) {   // the straight line ends behind the rock
+            rounds++;
+            c.log(`mother: stuck at ${pos}, she is at ${m.x},${m.z} (${far} squares): walking round the rock (${rounds})`);
+            await go(c, { x: 2515, z: 4641 }, 'round the rock to the mother', { near: 1, maxTicks: 20 });
+            lastForm = ''; stoodFrom = bot.tickCount;
+            continue;
+        }
         const mxp = bot.stat('magic').xp;
         if (m && form !== 'spawn' && form !== 'ranged' && (form !== lastForm || (form === 'melee' ? bot.tickCount - lastSend >= 4 : mxp !== sendXp || bot.tickCount - lastSend >= 6))) {
             sendXp = mxp;

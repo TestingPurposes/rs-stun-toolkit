@@ -54,7 +54,7 @@ export const OBJBOX_MODAL = 306, OBJBOX_TEXT = 308;
 export const OBJBOX_FIRST_LINE: ReadonlyMap<number, number> = new Map([[306, 308], [310, 313], [315, 318], [321, 324]]);
 export const UNLOCK_TEXT = /^(?:@\w{3}@)?(?:You can now|You are now|Members can now)\b/;
 
-export const LOG_DIR = resolve(import.meta.dir, '../../../../logs/acct21');
+export const LOG_DIR = resolve(import.meta.dir, '../../../../logs/speedrun');
 const PACK_DIR = resolve(import.meta.dir, '../../../content/pack');
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -85,7 +85,8 @@ function loadPack(file: string): { byName: Map<string, number>; byId: Map<number
 }
 let OBJ: ReturnType<typeof loadPack> | null = null;
 let IFACE: ReturnType<typeof loadPack> | null = null;
-const objPack = () => (OBJ ??= loadPack('obj.pack'));
+import { lateObjs } from './late-objs.js';
+const objPack = () => (OBJ ??= lateObjs(loadPack('obj.pack')));
 const ifacePack = () => (IFACE ??= loadPack('interface.pack'));
 
 /** obj id from a number, a debugname (`rune_axe`, `cert_willow_logs`, `naturerune`) or a display name. */
@@ -121,9 +122,9 @@ export function componentId(name: string): number {
     return id;
 }
 
-/** fix 295a TEST (SR_CREATE_DROP_TEST): accounts whose create() already had its socket closed once */
+/** TEST (SR_CREATE_DROP_TEST): accounts whose create() already had its socket closed once */
 const createDropTested = new Map<string, number>();
-const logoutDropTested = new Set<string>();   // session 11 fix 376a TEST: once per account
+const logoutDropTested = new Set<string>();   // TEST: once per account
 
 // ---------------------------------------------------------------------------------------------------
 // pathfinding: ONE init per process (~8s: rsmod collision + navgrid + loc-scene)
@@ -143,7 +144,7 @@ let NAV: {
 export const NAVGRID_STATS = { navgrid: 0, rsmod: 0 };
 
 // ---------------------------------------------------------------------------------------------------
-// session 11 fix 309x STALL LOGGER (SR_STALL_LOG=0 turns it off; SR_STALL_MS=250 the threshold). Every bot (main, partner,
+// STALL LOGGER (SR_STALL_LOG=0 turns it off; SR_STALL_MS=250 the threshold). Every bot (main, partner,
 // helpers) shares ONE event loop: a long synchronous call in one bot (a path search, a travel plan) makes
 // every bot miss lockstep ticks (engine '[sim] tick N: K/500 ticks ran on the 200 ms deadline without an ack'). Each timed
 // call slower than the threshold logs one '[stall] 309x <bot> <label> <ms> ms <args> @ <call sites>' line; a 100 ms
@@ -202,11 +203,11 @@ function stallWatch(): void {
     process.on('exit', () => stallTop('exit'));
 }
 
-// session 11 fix 309a (SR_NAV_ARRIVE_SKIP=0 reverts; SR_STALL_FIX=0 reverts every 309 fix): navFindPath tried arrive 0, 2,
+// (SR_NAV_ARRIVE_SKIP=0 reverts; SR_STALL_FIX=0 reverts all of these fixes): navFindPath tried arrive 0, 2,
 // 4 one after another, each up to 600k expansions, so an unreachable query (mainland -> Stronghold, an island) cost three
-// full searches (~4 s, fix 80). A bigger arrive orders the far cells the same way (navgrid LAST_SEARCH), so when the failed
+// full searches (~4 s). A bigger arrive orders the far cells the same way (navgrid LAST_SEARCH), so when the failed
 // arrive-0 search never reached a cell within 4 tiles of the destination, arrive 2/4 cannot succeed: skip them.
-// fix 309b (SR_NAV_NEG=0 reverts): when the navgrid finds no route, the answer (rsmod's fallback path, usually ending short)
+// (SR_NAV_NEG=0 reverts): when the navgrid finds no route, the answer (rsmod's fallback path, usually ending short)
 // is remembered for the same (source tile, destination tile) query; and a source inside a region a failed search EXHAUSTED
 // (a closed region: every cell reachable from its source was searched; the mainland is one, ~470k cells, 0.45 s) skips the
 // navgrid searches and goes straight to the rsmod fallback, as the old code ended up doing. Regions are bitsets (max 6;
@@ -222,20 +223,98 @@ const NAV_SHORT = STALL_FIX && process.env.SR_NAV_SHORT !== '0';
 export const NAV_EFFORT = { queries: 0, searches: 0, skipped: 0, negHits: 0, regionHits: 0, ms: 0 };
 const NAV_NEG_MS = Number(process.env.SR_NAV_NEG_MS ?? 20_000);
 let navNegGen = 0;
-/** the planner map may have opened up (a door leaf left, a zone reset): forget remembered failures (fix 309b) */
+/** the planner map may have opened up (a door leaf left, a zone reset): forget remembered failures */
 export function navNegClear(): void { navNegGen++; }
 
-export async function initNav(): Promise<NonNullable<typeof NAV>> {
+// LAZY NAV. A process that only waits does not need the navigation data; with the stack loaded it holds ~400 MB RSS for nothing.
+// SpeedBot.create(user, { nav: 'lazy' }) loads only the MODULES (no data) + loc-scene (names), wires planner stubs, and the
+// FIRST use (a walk plan, a multi-level plan, a direct pathfinding call, travel/openBank/walkTo/stepTo, stepOpen, opLocReach)
+// builds the whole stack once (single-flight), wires every lazy bot and replays its leaf walls (a door leaf seen before the
+type NavMods = {
+    pf: typeof import('../../../../sdk/pathfinding');
+    applyBlockedEdges: (typeof import('../blocked-edges.js'))['applyBlockedEdges'];
+    navgrid: typeof import('../../../../sdk/navgrid/index.js');
+    planMultiLevel: (typeof import('../../../../sdk/navgrid/levels.js'))['planMultiLevel'];
+    locForceApproach: (typeof import('../../../../sdk/navgrid/locmeta'))['locForceApproach'];
+};
+let NAV_MODS: NavMods | null = null;
+let navModsP: Promise<NavMods> | null = null;
+function loadNavMods(): Promise<NavMods> {
+    return navModsP ??= (async () => {
+        const pf = await import('../../../../sdk/pathfinding');
+        const { applyBlockedEdges } = await import('../blocked-edges.js');
+        const navgrid = await import('../../../../sdk/navgrid/index.js');
+        const { planMultiLevel } = await import('../../../../sdk/navgrid/levels.js');
+        const { locForceApproach } = await import('../../../../sdk/navgrid/locmeta');
+        return (NAV_MODS = { pf, applyBlockedEdges, navgrid, planMultiLevel, locForceApproach });
+    })();
+}
+/** lazy-nav state: armed = a lazy bot exists and the stack is not built yet; fired = the reason the stack was built for */
+export const LAZY_NAV = { armed: false, fired: '', ms: 0, bots: new Set<SpeedBot>() };
+export function navReady(): boolean { return NAV !== null; }
+export async function initNav(reason = 'initNav'): Promise<NonNullable<typeof NAV>> {
+    if (NAV) return NAV;
+    const m = await loadNavMods();
+    return buildNav(m, reason);   // synchronous: a second concurrent caller resumes after NAV is set (single-flight)
+}
+/** Synchronous first use (a planner slot, a direct pathfinding call): the modules are already loaded by armLazyNav. */
+export function initNavSync(reason: string): NonNullable<typeof NAV> {
+    if (NAV) return NAV;
+    if (!NAV_MODS) throw new Error(`lazy-nav: ${reason} needs the navigation stack before its modules were loaded`);
+    return buildNav(NAV_MODS, reason);
+}
+/** NAV now, building it if a lazy bot armed it (sync sites that used to see NAV set since create) */
+function navNow(reason: string): typeof NAV { return NAV ?? (LAZY_NAV.armed ? initNavSync(reason) : null); }
+/** Load the modules + loc-scene and hook the first use. Idempotent; a no-op once the stack is built. */
+export async function armLazyNav(): Promise<void> {
+    if (NAV || LAZY_NAV.armed) return;
+    const m = await loadNavMods();
+    if (NAV) return;
+    locScene.init();   // names only (~30 MB): objId / nearestLoc / sealedFrom never throw 'not initialised'
+    LAZY_NAV.armed = true;
+    m.pf.setLazyInitHook?.(() => { initNavSync('pathfinding self-init'); });
+    console.log(`[speedrun] lazy-nav: armed (pathfinder + navgrid load on first use)`);
+}
+/** planner stubs live made before the stack exists: the first call builds it (the stubs are replaced on init) */
+export function attachLazyNav(b: SpeedBot, user: string): void {
+    const fl = ((l: number, sx: number, sz: number, dx: number, dz: number) => initNavSync(`walk plan (${user})`).navFindPath(l, sx, sz, dx, dz)) as any;
+    const ml = ((from: any, to: any, o?: any) => initNavSync(`multi-level plan (${user})`).planMultiLevel(from, to, o)) as any;
+    fl.__lazyNav = ml.__lazyNav = true;
+    b.findLongPathFn = fl; b.multiLevelPlanFn = ml;
+    (b as any).__lazyNav = true;
+    LAZY_NAV.bots.add(b);
+}
+function lazyNavDone(nav: NonNullable<typeof NAV>, reason: string, ms: number): void {
+    if (!LAZY_NAV.armed) return;
+    LAZY_NAV.armed = false; LAZY_NAV.fired = reason; LAZY_NAV.ms = ms;
+    let wired = 0, leaves = 0;
+    for (const b of LAZY_NAV.bots) {
+        if ((b as any).disposed) continue;
+        if ((b.findLongPathFn as any)?.__lazyNav) b.findLongPathFn = nav.navFindPath;
+        if ((b.multiLevelPlanFn as any)?.__lazyNav) b.multiLevelPlanFn = (from, to, o) => nav.planMultiLevel(from, to, o);
+        wired++;
+        // DOOR STATE: leaf walls fed before the rsmod map existed were recorded unwalled (edgeFlagged = true on an unallocated
+        // zone): release them and replay the bot's live zone-stream locs (liveLocInfo = exactly what leafAdded was fed)
+        if (b.leafWalls) {
+            leafRelease(b);
+            for (const [k, e] of b.liveLocInfo) {
+                const [l, x, z] = k.split(',').map(Number);
+                leafAdded(b, l!, x!, z!, e.id, e.shape < 0 ? undefined : e.shape, e.angle < 0 ? undefined : e.angle); leaves++;
+            }
+        }
+    }
+    LAZY_NAV.bots.clear();
+    navNegClear();
+    console.log(`[speedrun] lazy-nav: init at ${reason} (${ms} ms; ${wired} bot(s) wired, ${leaves} live loc(s) replayed)`);
+}
+function buildNav(m: NavMods, reason: string): NonNullable<typeof NAV> {
     if (NAV) return NAV;
     const t0 = Date.now();
-    const pf = await import('../../../../sdk/pathfinding');
+    const { pf, applyBlockedEdges, navgrid, planMultiLevel, locForceApproach } = m;
+    pf.setLazyInitHook?.(null);   // a pathfinding self-init inside this build must not re-enter it
     pf.initPathfinding();
-    const { applyBlockedEdges } = await import('../blocked-edges.js');
     applyBlockedEdges(pf.blockDoor);
-    const navgrid = await import('../../../../sdk/navgrid/index.js');
     navgrid.init();
-    const { planMultiLevel } = await import('../../../../sdk/navgrid/levels.js');
-    const { locForceApproach } = await import('../../../../sdk/navgrid/locmeta');
     locScene.init();
     const NEG = new Map<string, { at: number; pts: Tile[] }>();
     const REGIONS: Array<{ bits: Uint8Array; level: number; at: number }> = [];
@@ -248,7 +327,7 @@ export async function initNav(): Promise<NonNullable<typeof NAV>> {
         const nk = `${level},${sx},${sz}>${dx},${dz}`;
         const neg = NAV_NEG && Math.max(Math.abs(dx - sx), Math.abs(dz - sz)) > 48;
         let skipNav = false;
-        // fix 309d (SR_NAV_ENTER=0 reverts): nothing can step onto dest (a booth, a ladder, a counter): arrive 0 would search
+        // (SR_NAV_ENTER=0 reverts): nothing can step onto dest (a booth, a ladder, a counter): arrive 0 would search
         // the whole region (~0.4 s on the mainland) and fail, then arrive 2 finds the route. Start at arrive 2.
         let arrives = NAV_ENTER && !navgrid.enterable(level, dx, dz) ? [2, 4] : [0, 2, 4];
         let srcRegion: Uint8Array | null = null;
@@ -267,8 +346,8 @@ export async function initNav(): Promise<NonNullable<typeof NAV>> {
         }
         const t0 = performance.now();
         try {
-            // fix 309e (SR_NAV_SHORT=0 reverts): a SHORT query (<= 16 tiles; q-lib walkOp's re-plan around npcs) whose exact
-            // tile is cut off searched the whole mainland at arrive 0 (~0.4 s, 9 x in a row at Varrock, qze03m) before arrive 2
+            // (SR_NAV_SHORT=0 reverts): a SHORT query (<= 16 tiles; q-lib walkOp's re-plan around npcs) whose exact
+            // tile is cut off searched the whole mainland at arrive 0 (~0.4 s, 9 x in a row at Varrock, a sim run) before arrive 2
             // found the 2-tile route. Short queries first try every arrive with a 20k-expansion budget; the full searches run
             // only when none of those found a route (an arrive whose budgeted search exhausted its region is not repeated).
             if (!skipNav && NAV_SHORT && Math.max(Math.abs(dx - sx), Math.abs(dz - sz)) <= 16) {
@@ -322,6 +401,7 @@ export async function initNav(): Promise<NonNullable<typeof NAV>> {
         planMultiLevel: stallTimed('planMultiLevel', planMultiLevel, a => JSON.stringify(a.slice(0, 2))), locForceApproach, navFindPath,
     };
     console.log(`[speedrun] pathfinding + navgrid + loc-scene ready in ${Date.now() - t0}ms`);
+    lazyNavDone(NAV, reason, Date.now() - t0);
     return NAV;
 }
 
@@ -408,17 +488,35 @@ export function passwordOf(user: string): string {
     if (!dir) return 'x';
     try { return readFileSync(`${dir}/${user}/bot.env`, 'utf8').match(/^PASSWORD=(.+)$/m)?.[1]?.trim() || 'x'; } catch { return 'x'; }
 }
+let dropGuard = false;
+/** The first bot of the process turns on reconnecting for all of them (drops.ts): after a closed socket or a server restart the
+ *  same bot logs in again, instead of a script that waits forever. true = armed just now. ROUTE_RECONNECT=0 = off. */
+export async function armDropGuard(): Promise<boolean> {
+    if (dropGuard) return false;
+    dropGuard = true;
+    (await import('./legs/qp/route/drops.js')).installDropGuard();
+    return true;
+}
+
+/** a held clue scroll is never dropped */
+const isClue = (obj: number) => /^trail_clue_/.test(objDebugName(obj));
 export class SpeedBot extends LeanBot {
     override sendCheat(cmd: string): void {
         if (CHEATS.blocked) throw new Error(`${CHEATS.blocked}: staff cheat refused (::${cmd}) for ${this.loginUser}`);
         super.sendCheat(cmd);
     }
+    /** reconnects of this session (counted by the drop guard in legs/qp/route/drops.ts) */
+    dropEpoch = 0;
     /** Glories (charged or used up) are scarce: only the Heroes' Guild fountain charges them. Never drop one; quests'
      *  "drop what we don't use" lists missed the uncharged amulet. SR_GLORY_GUARD=0 reverts. */
     gloryGuard = process.env.SR_GLORY_GUARD !== '0';
     override dropItem(obj: number, slot: number): void {
         if (this.gloryGuard && /^amulet_of_glory(_[1-4])?$/.test(objDebugName(obj))) {
             console.log(`[glory-guard] ${this.loginUser}: refused to drop ${objDebugName(obj)} (slot ${slot})`);
+            return;
+        }
+        if (isClue(obj)) {
+            console.log(`[clue-guard] ${this.loginUser}: refused to drop ${objDebugName(obj)} (slot ${slot})`);
             return;
         }
         super.dropItem(obj, slot);
@@ -493,7 +591,7 @@ export class SpeedBot extends LeanBot {
         const textCom = OBJBOX_FIRST_LINE.get(id);
         if (textCom === undefined || !this.continueUnlockPages) return false;
         // the page's OWN text component (objbox1:com_1 = 308) only: a stale 'can now' left in another component made the route
-        // runner page a quest objbox (Tourist Trap dart roll, qre1m) — route.ts tick hook, same rule
+        // runner page a quest objbox (Tourist Trap dart roll, a sim run) — route.ts tick hook, same rule
         return UNLOCK_TEXT.test(this.ifText.get(textCom) ?? '');
     }
     /** Is this static loc still the loc on its tile (not a stump / depleted rock / open door leaf)? */
@@ -521,21 +619,27 @@ export class SpeedBot extends LeanBot {
      * character-design accept and the tutorial skip, then turn run on. `nav:false` skips the ~8s
      * pathfinder init for scripts that never walk.
      */
-    static async create(user: string, opts: { uid?: number; quiet?: boolean; nav?: boolean; timeoutMs?: number } = {}): Promise<SpeedBot> {
-        const nav = opts.nav === false ? null : await initNav();
+    static async create(user: string, opts: { uid?: number; quiet?: boolean; nav?: boolean | 'lazy'; timeoutMs?: number } = {}): Promise<SpeedBot> {
+        if (await armDropGuard()) return SpeedBot.create(user, opts);
+        const lazy = opts.nav === 'lazy' && !NAV;
+        const nav = opts.nav === false || lazy ? null : await initNav('create');
+        if (lazy) await armLazyNav();
         const b = new SpeedBot();
         b.quiet = opts.quiet ?? true;
         b.uid = opts.uid ?? (900000 + [...user].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 90000, 7));
         if (nav) {
             b.findLongPathFn = nav.navFindPath;
             b.multiLevelPlanFn = (from, to, o) => nav.planMultiLevel(from, to, o);
+        } else if (lazy) {
+            if (NAV) { const n = NAV; b.findLongPathFn = n.navFindPath; b.multiLevelPlanFn = (from, to, o) => n.planMultiLevel(from, to, o); }
+            else attachLazyNav(b, user);
         }
         b.installLiveLocs();
         if (!(await b.login(user, passwordOf(user)))) throw new Error(`login failed for ${user}`);
         b.sessionStartMs = Date.now();
         b.run(Number.MAX_SAFE_INTEGER).catch(e => { if (!b.disposed) console.error(`[speedrun] ${user}: run loop ended: ${(e as Error)?.message ?? e}`); });
         const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
-        // fix 295a (qx41p, CONFIRMED: engine 'SINGLE DROP of qx41p' at tick 1091 while this loop waited; SIM_DET's tick(1)
+        // (CONFIRMED: engine 'SINGLE DROP of a sim run' at tick 1091 while this loop waited; SIM_DET's tick(1)
         // only resolves on a server tick or dispose, so a socket closed here parked create() FOREVER, and the drop guard is
         // only attached after create returns): bound every tick wait by wall time and throw at once on a closed socket
         // (the drops.ts create retry matches 'socket ... closed' and logs in again). SR_CREATE_CLOSED=0 reverts.
@@ -573,7 +677,7 @@ export class SpeedBot extends LeanBot {
         // Logged-in ticks = PLAYER_INFOs seen since login + the ticks the logout itself took (the engine
         // keeps counting playtime until removePlayer). Accurate to about +-1 tick per session.
         const atPress = this.tickCount;
-        // session 11 fix 376a (CONFIRMED qx248p: the scheduled ws 1012 at engine tick 1085 closed the partner's STAGING session
+        // (CONFIRMED a sim run: the scheduled ws 1012 at engine tick 1085 closed the partner's STAGING session
         // inside this logout (run-route supplyIntoBank `await p.logout()`; no P_LOGOUT reached the engine). Under SIM_DET,
         // requestCleanLogout waits with sendWait(1), whose tick waiter settles only on a server LOGOUT or destroy(), so the
         // logout never returned and its 15 s bound was never re-checked. The drop guard had already stepped aside
@@ -598,7 +702,7 @@ export class SpeedBot extends LeanBot {
                 if (done376 || this.disposed || (this as any).serverLogoutAt) return;
                 const closed = !!(this as any).stream?.isClosed, late = Date.now() - w0 > 20_000;
                 if (!closed && !late) continue;
-                console.log(`[speedrun] ${this.loginUser}: logout: ${closed ? 'socket closed before the LOGOUT ack' : 'no LOGOUT ack in 20 s'}: dropping the session (fix 376a)`);
+                console.log(`[speedrun] ${this.loginUser}: logout: ${closed ? 'socket closed before the LOGOUT ack' : 'no LOGOUT ack in 20 s'}: dropping the session`);
                 try { this.destroy(); } catch { /* gone */ }
                 return;
             }
@@ -616,7 +720,7 @@ export class SpeedBot extends LeanBot {
         const user = this.loginUser;
         await this.logout();
         await sleep(1500);   // the engine needs a couple of ticks to drop the old session
-        return SpeedBot.create(user, { uid: opts.uid ?? this.uid, nav: NAV !== null });
+        return SpeedBot.create(user, { uid: opts.uid ?? this.uid, nav: NAV !== null ? true : (this as any).__lazyNav ? 'lazy' : false });
     }
 
     // ---- ticks --------------------------------------------------------------------------------------
@@ -644,7 +748,7 @@ export class SpeedBot extends LeanBot {
         this.queueFlush();
         await this.sendWait(n);
         if (SIM_FAST_IMM) await new Promise<void>(r => setImmediate(r)); else await sleep(this.settleMs);
-        STALL_BOT = this.loginUser;   // fix 309x: name this bot in a stall line
+        STALL_BOT = this.loginUser;   // name this bot in a stall line
         this.queueFlush();
     }
     /** Wait until `pred()` or `maxTicks`; true if the predicate held. Checks once per tick. */
@@ -735,7 +839,7 @@ export class SpeedBot extends LeanBot {
         if (process.env.BANK_CLOSE_GUARD !== '0' && this.bankOpenRaw()) this.bankClosePending = true;   // see bankOpen()
         this.out.p1Enc(OP_CLOSE_MODAL); this.lastCloseModalTick = this.tickCount; this.queueFlush();
     }
-    /** glory audit (session 7): glory changes within a few ticks of a cheat are sim STAGING, not trades */
+    /** glory audit: glory changes within a few ticks of a cheat are sim STAGING, not trades */
     cheatTick = -1000;
     async cheat(cmd: string, ticks = 2): Promise<void> { if (process.env.SIM_PROF_CHEAT) console.log(`[cheat t${this.tickCount}] ${cmd}`); this.cheatTick = this.tickCount; this.sendCheat(cmd); this.queueFlush(); await this.tick(ticks); }
 
@@ -748,7 +852,8 @@ export class SpeedBot extends LeanBot {
     /** Drop every stack of these objs (burst), wait until gone. Returns ticks. */
     async dropAll(objs: ItemRef | ItemRef[], maxTicks = 20): Promise<number> {
         const ids = new Set((Array.isArray(objs) ? objs : [objs]).map(objId)
-            .filter(id => !(this.gloryGuard && /^amulet_of_glory(_[1-4])?$/.test(objDebugName(id)))));   // refused by dropItem: don't wait on it
+            .filter(id => !(this.gloryGuard && /^amulet_of_glory(_[1-4])?$/.test(objDebugName(id))))   // refused by dropItem: don't wait on it
+            .filter(id => !isClue(id)));
         const t0 = this.tickCount;
         const slots = this.inv().filter(s => ids.has(s.obj));
         if (!slots.length) return 0;
@@ -794,7 +899,7 @@ export class SpeedBot extends LeanBot {
         return false;
     }
     private async walkToOnce(x: number, z: number, o: { level?: number; near?: number; maxTicks?: number; log?: boolean } = {}): Promise<WalkResult> {
-        const nav = await initNav();
+        const nav = await initNav('walkTo');
         const near = o.near ?? 0, maxTicks = o.maxTicks ?? 2000;
         const level = o.level ?? this.minusedlevel;
         const dest = { x, z };
@@ -908,20 +1013,47 @@ export class SpeedBot extends LeanBot {
      *  loc a climb/enter/cross op could leave by. Anything it cannot prove (a big region, a portal-ish loc) = reachable, so the
      *  traveller keeps its old job. ~1-3 ms (planMultiLevel from a sealed tile took 216 s: never call it here). */
     private unreachable(level: number, me: Tile, dest: Tile): boolean {
-        if (!NAV) return false;
+        const N = navNow('unreachable');
+        if (!N) return false;
         let pts: Tile[] = [];
-        try { pts = NAV.findLongPath(level, me.x, me.z, dest.x, dest.z, 500); } catch { pts = []; }
+        try { pts = N.findLongPath(level, me.x, me.z, dest.x, dest.z, 500); } catch { pts = []; }
         const e = pts[pts.length - 1];
         if (e && cheb(e, dest) <= 1) return false;
-        return sealedFrom(level, me, dest) || sealedFrom(level, dest, me);
+        return sealedFrom(level, me, dest) || sealedFrom(level, dest, me) || this.pocketNoPlan(level, me, dest, e ?? null);
     }
     /** travel(): the start's region is closed and has no portal-ish loc (cannot leave this level/stratum by walking). */
-    private multiLevelUnreachable(_level: number, me: Tile, dest: Tile): boolean { return sealedFrom(this.minusedlevel, me, dest); }
+    private multiLevelUnreachable(_level: number, me: Tile, dest: Tile): boolean {
+        if (sealedFrom(this.minusedlevel, me, dest)) return true;
+        let e: Tile | null = null;
+        try { e = NAV?.findLongPath(this.minusedlevel, me.x, me.z, dest.x, dest.z, 500).at(-1) ?? null; } catch { e = null; }
+        return this.pocketNoPlan(_level, me, dest, e);
+    }
+    /** START POCKET ("walk Edmond's house" from INSIDE McGrubor's Wood:
+     *  navFindPath calls, "1-corner / 2-tile route" + TRAVEL WEDGED for 448 t). sealedFrom cannot prove it (a big region, the
+     *  railing's "Squeeze-through" op is portal-ish, rsmod sees the masked-open gate), so ask the question the traveller will
+     *  ask: does the bot's own multi-level planner (base graph, its teleport caps) have ANY plan, and does the start's reach
+     *  component hold the goal? No plan + another component + rsmod short = give up now with the reason (levels.ts
+     *  pocketVerdict; an older navgrid without it = old behaviour). The reach gate makes the no-chain answer ~0 ms (a gateless
+     *  planMultiLevel from a sealed tile once took 216 s). SR_POCKET_BAIL=0 = off. */
+    private pocketNoPlan(level: number, me: Tile, dest: Tile, rsmodEnd: Tile | null): boolean {
+        if (!NAV || process.env.SR_POCKET_BAIL === '0' || this.minusedlevel !== level) return false;
+        let verdict: any;
+        try { verdict = require('../../../../sdk/navgrid/levels.js').pocketVerdict; } catch { return false; }   // loaded by initNav
+        if (typeof verdict !== 'function') return false;
+        const from = { level, x: me.x, z: me.z }, to = { level, x: dest.x, z: dest.z };
+        const tele = (this as any).mlTeleportCaps?.() ?? null;
+        let plan: any = null;
+        try { plan = NAV.planMultiLevel(from, to, { reachGate: true, ...(tele ? { teleports: tele } : {}) }); } catch { return false; }
+        const why: string | null = verdict(from, to, plan, rsmodEnd);
+        if (why) console.log(`[speedrun] ${this.loginUser}: walk (${dest.x},${dest.z}) refused: ${why}`);
+        return !!why;
+    }
 
     /** LeanBot's proven multi-level traveller (ladders/stairs/portals), driven by its own brain. */
     async travel(level: number, x: number, z: number, o: { near?: number; maxTicks?: number } = {}): Promise<WalkResult> {
+        if (!NAV && LAZY_NAV.armed) await initNav('travel');
         const t0 = this.tickCount, near = Math.max(o.near ?? 2, 1);
-        // max-QP session 7 (allchaos qt24m Legends: a walkTo from Karamja (2907,3192) to Edgeville wedged and handed over to
+        // (a chaos run Legends: a walkTo from Karamja (2907,3192) to Edgeville wedged and handed over to
         // this traveller; planMultiLevel spun synchronously across the sea and the stall watchdog killed the run at qp 119):
         // islands have no walking route to the mainland: give up at once. SR_ISLAND_GUARD=0 reverts.
         const isl = (t: { x: number; z: number }) => t.z >= 6400 ? 'under' : (t.x >= 2740 && t.x <= 2970 && t.z >= 2870 && t.z <= 3235) ? 'karamja' : (t.x >= 2800 && t.x <= 2870 && t.z >= 3320 && t.z <= 3395) ? 'entrana' : (t.x >= 2810 && t.x <= 2870 && t.z >= 3220 && t.z <= 3310) ? 'crandor' : 'main';
@@ -946,7 +1078,7 @@ export class SpeedBot extends LeanBot {
 
     /** Short exact move (one MOVE, server collision path). Returns ticks; false-y ok if not reached. */
     async stepTo(x: number, z: number, maxTicks = 30): Promise<OpResult> {
-        const nav = await initNav();
+        const nav = await initNav('stepTo');
         const t0 = this.tickCount;
         for (let attempt = 0; attempt < 3; attempt++) {
             const me = this.tile();
@@ -972,7 +1104,7 @@ export class SpeedBot extends LeanBot {
      * index or a pattern over the loc's option text. Returns the path length in tiles (0 = in reach).
      */
     opLocReach(loc: locScene.SceneLoc, op: number | RegExp = 1): number {
-        const nav = NAV;
+        const nav = navNow('opLocReach');
         const opIndex = typeof op === 'number' ? op : (loc.optionsWithIndex.find(q => op.test(q.text))?.opIndex ?? 1);
         const me = this.tile(), level = this.minusedlevel;
         let tiles = 0;
@@ -1023,7 +1155,7 @@ export class SpeedBot extends LeanBot {
      * sends MOVE_OPCLICK + the op in ONE tick so the window opens on arrival.
      */
     async openBank(o: { radius?: number; maxTicks?: number; kind?: 'booth' | 'npc' | 'any'; skip?: Set<string> } = {}): Promise<OpResult> {
-        const nav = await initNav();
+        const nav = await initNav('openBank');
         const t0 = this.tickCount;
         if (this.bankClosePending) {
             // our close is still in flight: let the server's IF_CLOSE arrive first, or the open op lands before the close and is undone
@@ -1039,7 +1171,7 @@ export class SpeedBot extends LeanBot {
         if (kind !== 'npc') for (const b of locScene.findNearbyLocs(/^bank booth$/i, me.x, me.z, level, o.radius ?? 15)) {
             // ⛔ loc 2214 is ALSO named 'Bank booth' but has NO ops ("for private customers only", bank_booth.loc): an OPLOC on it is
             // DISCARDED by the server (ACK-NOACK-OPLOC). Catherby/Seers place 2214s next to the real 2213s, so the nearest 'Bank booth'
-            // can be one (live acct23 crafting-10, sim rgcf/c3p04). Only booths with a Use-quickly/Use op count.
+            // can be one . Only booths with a Use-quickly/Use op count.
             const useOp = b.optionsWithIndex.find(q => /use-quickly/i.test(q.text)) ?? b.optionsWithIndex.find(q => /^use$/i.test(q.text));
             if (!useOp) continue;
             if (o.skip?.has(`booth ${b.id}@${b.x},${b.z}`)) continue;
@@ -1228,14 +1360,14 @@ export class SpeedBot extends LeanBot {
     }
 
     /**
-     * Trainee side: trade with `name` and accept whatever is offered (both screens). Fires its own
+     * Receiving side: trade with `name` and accept whatever is offered (both screens). Fires its own
      * trade request at once when `name` is visible (a mutual request opens the window a tick sooner),
      * accepts as soon as the offer is non-empty and re-accepts whenever it changes.
      */
     async acceptTradeFrom(name: string, o: { maxTicks?: number; maxDist?: number } = {}): Promise<OpResult> {
         // maxDist: only fire our OPPLAYER4 while `name` stands within this many tiles. OPPLAYER4 self-routes
         // (engine SMART path toward the target, re-planned every tick), so asking a player who is merely IN SCENE drags us
-        // after it — live, the cannon buyer left Nulodion's meet tile chasing acct3 and ended 26 tiles away.
+        // after it (live: 26 tiles away from the meeting tile).
         const t0 = this.tickCount, maxTicks = o.maxTicks ?? 120, maxDist = o.maxDist ?? Infinity;
         const before = this.invTotal();
         let reqTick = -100, acceptedSig = '', confirmTick = -100;
@@ -1352,7 +1484,7 @@ export async function runLeg<T>(bot: SpeedBot, name: string, fn: (bot: SpeedBot)
 const TEST_GIVEN: SpeedBot[] = [];
 /** SR_GLORY_LEDGER=1: per ACCOUNT, count glory rubs (a held/worn glory loses a charge), glories in/out of
  *  the bank, and glories in/out otherwise (trade, staging cheat, death). One `[glory-ledger]` line per event, a summary per
- *  account at exit. Covers every SpeedBot session (relogs add to the same account row); LeanBot driver sessions are not seen. */
+  */
 export type GloryRow = { start: string; rubs: number; bankIn: number; bankOut: number; otherIn: number; otherOut: number; end: string;
     stageIn: number; deathOut: number; recharged?: number; held: number[]; bank: number[] | null; bankSeen: string; lastSeen: string;
     outs: Array<{ c: number[]; at: string; death: boolean }>; ins: Array<{ c: number[]; at: string }> };
@@ -1403,10 +1535,7 @@ function gloryLedger(b: SpeedBot): void {
     let prev = snap(), lastTick = b.tickCount, lastHp0 = -1000, stableKey = prev.join(','), lastBankTick = -1000, lastTradeTick = -1000;
     const fresh = !GLORY_LEDGER[user];
     const row = GLORY_LEDGER[user] ??= { start: fmt(prev), rubs: 0, bankIn: 0, bankOut: 0, otherIn: 0, otherOut: 0, end: fmt(prev), stageIn: 0, deathOut: 0, held: prev, bank: null, bankSeen: '', lastSeen: '', outs: [], ins: [] };
-    // a relog: the held/worn glories it logged out with are the ones it logs in with (prev = row.held, no event)
     if (fresh && prev.some(v => v > 0)) { row.stageIn += prev.reduce((a, v) => a + v, 0); }
-    // a relog after a session the ledger does not see (LeanBot drivers: Lost City banks its pack at Draynor): the difference is
-    // booked as bank traffic (the end check reads the bank as last seen, so a real loss still shows there)
     if (!fresh && prev.some((v, i) => v !== row.held[i])) {
         const d = prev.map((v, i) => v - row.held[i]!);
         row.bankOut += d.reduce((a, v) => a + Math.max(0, v), 0); row.bankIn += d.reduce((a, v) => a + Math.max(0, -v), 0);
@@ -1424,14 +1553,14 @@ function gloryLedger(b: SpeedBot): void {
         if (b.stat('hitpoints').cur <= 0) lastHp0 = b.tickCount;
         const at = `${b.tile().x},${b.tile().z},${b.minusedlevel} t${b.tickCount}`;
         if (b.bankOpen()) lastBankTick = b.tickCount;
-        // session 8 (qt33 staging, 3 glories per trade with a deposit between: 57 trade-ins booked as 'bank in' because the
+        // (sim run staging, 3 glories per trade with a deposit between: 57 trade-ins booked as 'bank in' because the
         // bank had been open < 8 t before): a change within 4 t of a trade screen is a trade, never bank traffic
         if (b.mainModalId === TRADEMAIN || b.mainModalId === TRADECONFIRM) lastTradeTick = b.tickCount;
-        const bankRecent = b.tickCount - lastBankTick <= 8, tradeRecent = b.tickCount - lastTradeTick <= 4;   // the debounce books a change a few ticks late (qt23fd: 4)
+        const bankRecent = b.tickCount - lastBankTick <= 8, tradeRecent = b.tickCount - lastTradeTick <= 4;   // the debounce books a change a few ticks late (4)
         if (b.bankOpen() && b.bankItems().length) { row.bank = bankSnap(); row.bankSeen = `bank seen at ${at}`; }
         const cur = snap();
         if (cur.some(v => v > 0)) row.lastSeen = `${fmt(cur)} at ${at}`;
-        // debounce (qt23 audit: 5 phantom 'other in x1' at wear/unwear moments: the pack and the worn slot update on
+        // debounce (sim run audit: 5 phantom 'other in x1' at wear/unwear moments: the pack and the worn slot update on
         // different ticks, so a glory counted twice for one tick): book a change only once it held 2 ticks in a row
         const key = cur.join(',');
         if (key !== stableKey) { stableKey = key; return; }
@@ -1505,6 +1634,7 @@ export const STEP_STATS = { fast: 0, bfs: 0, mismatch: 0 };
 export function stepOpen(level: number, x: number, z: number, x2: number, z2: number): boolean {
     const dx = x2 - x, dz = z2 - z;
     const adj = Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && (dx !== 0 || dz !== 0);
+    if (!NAV && LAZY_NAV.armed) initNavSync('stepOpen');   // LAZY-NAV: canTravel below reads the rsmod map too
     const bfs = (): boolean => { if (!NAV) throw new Error("initNav first"); const p = NAV.findLongPath(level, x, z, x2, z2, 3); return p.length === 1 && p[0]!.x === x2 && p[0]!.z === z2; };
     if (!adj || !(SIM_FAST || SIM_FAST_CHECK)) { STEP_STATS.bfs++; return bfs(); }
     const fast = (rsmodSeal as any).canTravel(level, x, z, dx, dz, 1, 0, 0) as boolean;   // 0 = CollisionType.NORMAL

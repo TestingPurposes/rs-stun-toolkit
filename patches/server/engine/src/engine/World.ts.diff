@@ -1,26 +1,29 @@
 diff --git a/server/engine/src/engine/World.ts b/server/engine/src/engine/World.ts
-index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1e1cf8d05 100644
+index 01d2cd290f87105bc74f7ab48cc3665b4ca2aa66..963e218e69cf015ffd98b847a92b768508eec123 100644
 --- a/server/engine/src/engine/World.ts
 +++ b/server/engine/src/engine/World.ts
-@@ -95,6 +95,13 @@ import {
+@@ -97,6 +97,14 @@ import {
      trackSessionEventsPublished
  } from '#/server/Metrics.js';
  import Environment from '#/util/Environment.js';
-+import JavaRandom from '#/util/JavaRandom.js';
++import rsmod from '#/engine/routefinder/index.js';
 +import { simSeed, simSeedAnchor, simReseed, simRandDraws } from '#/simseed.js';
 +import { simDoorsInit, simDoorsTick } from '#/simdoors.js';   // rs-sdk OFFLINE SIM: SIM_DOORS / SIM_DOORS_FLIP
 +import { simDropTick, simDropRefusing } from '#/simdrop.js';   // rs-sdk OFFLINE SIM: SIM_DROP (mass socket drops)
 +import { simNetHold } from '#/simnet.js';   // rs-sdk OFFLINE SIM: SIM_NET_LATE (late input / jitter)
 +import { simCrowdIs, simCrowdPhantom, simCrowdTick } from '#/simcrowd.js';   // rs-sdk OFFLINE SIM: SIM_CROWD / SIM_COMPETE (other players)
++import { SIM_SLEEP, SIM_SLEEP_ON, simSleepNpcs, simStill } from '#/simsleep.js';   // rs-sdk OFFLINE SIM trial: SIM_SLEEP
 +import { SIM_PROF, profStart, profMark, profEnd, profWaitDone, profIdle, SIM_TRACE, simTraceTick, simTraceFlush } from '#/simprof.js';   // rs-sdk OFFLINE SIM perf: SIM_PROF tick breakdown
  import { fromBase37, toBase37, toSafeName } from '#/util/JString.js';
  import LinkList from '#/datastruct/LinkList.js';
  import { printDebug, printError, printInfo } from '#/util/Logger.js';
-@@ -114,6 +121,23 @@ type LogoutRequest = {
+@@ -117,10 +125,29 @@ type LogoutRequest = {
      lastAttempt: number;
  };
  
 +const SIM_LOCKSTEP = process.env.SIM_LOCKSTEP === '1';
++// rs-sdk OFFLINE SIM (sim-current): the friend and logger servers are off in a sim, so their worker threads (~20 MB) only drop messages
++const simNoThread = { on() {}, postMessage() {} } as unknown as Worker;
 +const SIM_ACK_MS = Number(process.env.SIM_ACK_MS ?? 200);
 +const SIM_LOGIN_MS = Number(process.env.SIM_LOGIN_MS ?? 300);
 +const SIM_IDLE_MS = Number(process.env.SIM_IDLE_MS ?? 100);
@@ -39,8 +42,14 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
 +
  class World {
      private loginThread = new Worker(new URL('../server/login/LoginThread.ts', import.meta.url));
-     private friendThread = new Worker(new URL('../server/friend/FriendThread.ts', import.meta.url));
-@@ -138,7 +162,7 @@ class World {
+-    private friendThread = new Worker(new URL('../server/friend/FriendThread.ts', import.meta.url));
+-    private loggerThread = new Worker(new URL('../server/logger/LoggerThread.ts', import.meta.url));
++    private friendThread = SIM_LOCKSTEP && !Environment.friend.enabled ? simNoThread : new Worker(new URL('../server/friend/FriendThread.ts', import.meta.url));
++    private loggerThread = SIM_LOCKSTEP && !Environment.logger.enabled ? simNoThread : new Worker(new URL('../server/logger/LoggerThread.ts', import.meta.url));
+     private devThread: Worker | null = null;
+ 
+     private static readonly PLAYERS: number = 2047;
+@@ -141,7 +168,7 @@ class World {
      private static readonly PLAYER_TELEMETRY_MINRUN: number = 3; // min straight-run tiles before a turn counts as a corner (not combat wiggle)
  
      // concurrent players allowed per source IP. A 1100-account swarm from two IPs OOM'd
@@ -49,7 +58,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
      private static readonly PLAYER_MAX_PER_IP: number = Number(process.env.MAX_PLAYERS_PER_IP ?? 200);
  
      private static readonly PLAYER_SLOT_AUDITRATE: number = 100; // 30s at 300ms ticks
-@@ -185,6 +209,10 @@ class World {
+@@ -192,6 +219,10 @@ class World {
      readonly tickHistory: Uint16Array = new Uint16Array(World.TICK_HISTORY * 13); // 12 stats + interval
      tickHistoryCount: number = 0;
      lastCycleStart: number = 0;
@@ -60,15 +69,16 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
      tickRate: number = World.TICKRATE; // speeds up when we're processing server shutdown
      currentTick: number = 0; // the current tick of the game world.
-@@ -345,6 +373,7 @@ class World {
+@@ -354,6 +385,8 @@ class World {
  
          if (!skipMaps) {
              this.gameMap.init();
 +            simDoorsInit(this);
++            if (SIM_LOCKSTEP) rsmod.collisionFlags.shareEqualZones();   // rs-sdk OFFLINE SIM (sim-current). No Bun.gc(true) here: measured, it RAISES the memory of the run by ~180 MB
          }
  
          setTimeout(() => {
-@@ -381,9 +410,123 @@ class World {
+@@ -390,9 +423,123 @@ class World {
  
      // ----
  
@@ -183,7 +193,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
 +            let um = performance.now();
 +            if (SIM_PROF) profStart();
 +            if (SIM_TRACE_ENGINE && simSeed !== null) this.simTrace();   // sim fusion 3: before this tick's reseed
-+            if (simSeed !== null) JavaRandom.setSeed(simReseed(this.currentTick - this.simAnchorTick));
++            if (simSeed !== null) simReseed(this.currentTick - this.simAnchorTick);
 +            simDoorsTick(this);
 +            simDropTick(this);
 +            simCrowdTick(this);
@@ -192,7 +202,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              // rs-sdk: cap catch-up at 2 ticks of backlog. Sustained overload (many bots)
              // otherwise makes the world sprint at max speed until the full backlog replays.
              this.nextTick = Math.max(this.nextTick, start - this.tickRate * 2);
-@@ -393,6 +536,7 @@ class World {
+@@ -402,6 +549,7 @@ class World {
              // - world queue
              // - npc hunt
              this.processWorld();
@@ -200,7 +210,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
              // client input
              // - calculate afk event readiness
-@@ -400,9 +544,13 @@ class World {
+@@ -409,9 +557,13 @@ class World {
              // - process pathfinding/following request
              // - client input tracking
              this.processClientsIn();
@@ -214,7 +224,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
              // npc processing (if npc is not busy)
              // - resume suspended script
-@@ -412,6 +560,7 @@ class World {
+@@ -421,6 +573,7 @@ class World {
              // - movement
              // - modes
              this.processNpcs();
@@ -222,7 +232,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
              // player processing
              // - primary queue
-@@ -423,28 +572,38 @@ class World {
+@@ -432,15 +585,21 @@ class World {
              // - movement
              // - close interface if attempting to logout
              this.processPlayers();
@@ -242,8 +252,9 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              this.processLogins();
 +            if (SIM_PROF) profMark(8);
  
-             // process zones
-             // - build list of active zones around players
+             // one durable cut for every reconnect and takeover this tick, and the
+             // retry for a checkpoint the store was too busy to take
+@@ -451,13 +610,17 @@ class World {
              // - loc/obj despawn/respawn
              // - compute shared buffer
              this.processZones();
@@ -261,7 +272,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
              // client output
              // - map update
-@@ -456,9 +615,13 @@ class World {
+@@ -469,9 +632,13 @@ class World {
              // - afk zones changes
              // - flush packets
              this.processClientsOut();
@@ -275,7 +286,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
              // cleanup
              // - reset zones
-@@ -466,6 +629,8 @@ class World {
+@@ -479,6 +646,8 @@ class World {
              // - reset npcs
              // - reset invs
              this.processCleanup();
@@ -284,7 +295,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
  
              // ----
  
-@@ -482,6 +647,7 @@ class World {
+@@ -495,6 +664,7 @@ class World {
  
              if (tick % World.PLAYER_COORDLOGRATE === 0 && tick > 0) {
                  for (const player of this.playerLoop.all()) {
@@ -292,7 +303,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
                      player.addSessionLog(LoggerEventType.MODERATOR, 'Server check in');
                  }
              }
-@@ -489,12 +655,14 @@ class World {
+@@ -502,12 +672,14 @@ class World {
              // corner/teleport detection needs per-tick position deltas so straight-line
              // interpolation between samples is exact rather than clipping through walls
              for (const player of this.playerLoop.all()) {
@@ -307,7 +318,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
                      player.telemetryTurnBudget = World.PLAYER_TELEMETRY_TURNBUDGET;
                      if (heartbeat || player.x !== player.lastTelemetryX || player.z !== player.lastTelemetryZ || player.level !== player.lastTelemetryLevel) {
                          this.pendingTelemetry.push(this.buildTelemetryEvent(player));
-@@ -535,6 +703,8 @@ class World {
+@@ -548,6 +720,8 @@ class World {
                  this.wealthTransactions = [];
              }
  
@@ -316,7 +327,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              this.cycleStats[WorldStat.CYCLE] = Date.now() - start; // set the main logic stat here, before telemetry.
  
              this.lastCycleStats[WorldStat.CYCLE] = this.cycleStats[WorldStat.CYCLE];
-@@ -590,6 +760,7 @@ class World {
+@@ -603,6 +777,7 @@ class World {
  
              // ----
  
@@ -324,16 +335,26 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              setTimeout(this.cycle.bind(this), Math.max(0, this.tickRate - (Date.now() - start) - drift));
          } catch (err) {
              if (err instanceof Error) {
-@@ -698,7 +869,7 @@ class World {
+@@ -718,7 +893,7 @@ class World {
                  // - client input tracking
                  player.processInputTracking();
  
 -                if (isClientConnected(player) && player.decodeIn()) {
-+                if (isClientConnected(player) && !simNetHold(player, this.currentTick) && player.decodeIn()) {
++                if (isClientConnected(player) && !simNetHold(player, this.currentTick) && player.decodeIn()) {   // rs-sdk OFFLINE SIM: simNetHold = SIM_NET_LATE
                      if (player.userPath.length > 0 || player.opcalled) {
                          if (player.delayed) {
                              player.unsetMapFlag();
-@@ -830,6 +1001,8 @@ class World {
+@@ -768,7 +943,8 @@ class World {
+     // - modes
+     private processNpcs(): void {
+         const start: number = Date.now();
+-        for (const npc of this.npcs) {
++        if (SIM_SLEEP_ON) simSleepNpcs((npc, err) => { console.error(err); this.removeNpc(npc, 0); });   // rs-sdk OFFLINE SIM trial
++        else for (const npc of this.npcs) {
+             try {
+                 npc.turn();
+             } catch (err) {
+@@ -856,6 +1032,8 @@ class World {
          let removed = 0;
  
          for (const player of this.playerLoop.all()) {
@@ -342,7 +363,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              let force = false;
              if (this.shutdown || this.currentTick - player.lastResponse >= World.TIMEOUT_NO_RESPONSE) {
                  // world shutdown or x-logged / timed out for 60s: force logout
-@@ -924,13 +1097,17 @@ class World {
+@@ -961,12 +1139,16 @@ class World {
              }
          }
  
@@ -354,15 +375,38 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
 +            if (processed >= 10 || (!SIM_DET && processed > 0 && performance.now() - started >= budgetMs)) break;
              this.newPlayers.delete(queuedPlayer);
              processed++;
-             let player = queuedPlayer;
+             const player = queuedPlayer;
              if (player instanceof NetworkPlayer && (!isClientConnected(player) || player.client.state < 0)) continue;
-             let transferred = false;
 +            // rs-sdk OFFLINE SIM (SIM_DROP_DOWN): the simulated restart refuses logins (14 = server being updated)
 +            if (simDropRefusing(this)) { if (isClientConnected(player)) { player.client.send(Uint8Array.from([14])); player.client.close(); } continue; }
              // prevent logging in if a player save is being flushed
              if (this.logoutRequests.has(player.username)) {
                  player.addSessionLog(LoggerEventType.ENGINE, 'Tried to log in - old session is mid-logout');
-@@ -1438,6 +1615,7 @@ class World {
+@@ -1212,7 +1394,6 @@ class World {
+                 // 127.0.0.1
+                 this.playerLoop.add(2130706433n, player);
+             }
+-
+             this.players[slot] = player;
+             rsbuf.addPlayer(slot);
+             player.slot = slot;
+@@ -1334,6 +1515,7 @@ class World {
+ 
+         for (const npc of this.npcs) {
+             // facing (reorientEntity/reorient) runs in Npc.turn(), not here.
++            if (SIM_SLEEP > 1 && simStill(npc)) continue;   // rs-sdk OFFLINE SIM trial
+             rsbuf.computeNpc(
+                 npc.x,
+                 npc.level,
+@@ -1448,6 +1630,7 @@ class World {
+ 
+         // - reset npcs
+         for (const npc of this.npcs) {
++            if (SIM_SLEEP > 1 && simStill(npc)) continue;   // rs-sdk OFFLINE SIM trial
+             npc.resetEntity(false);
+         }
+ 
+@@ -1532,6 +1715,7 @@ class World {
  
          const saves = this.checkpointPlayers();
          for (const player of this.playerLoop.all()) {
@@ -370,24 +414,32 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              this.loginThread.postMessage({
                  type: 'player_autosave',
                  username: player.username,
-@@ -1454,6 +1632,7 @@ class World {
-         const saves = new Map<string, Uint8Array>();
+@@ -1548,6 +1732,7 @@ class World {
+         const saves = new Map<string, Uint8Array>(this.owedCheckpoints);
          for (const [owner, request] of this.logoutRequests) saves.set(owner, request.save);
          for (const player of this.playerLoop.all()) {
 +            if (simCrowdIs(player)) continue;   // rs-sdk OFFLINE SIM: fake crowd players are never saved
              saves.set(player.username, player === extra && extraSave ? extraSave : player.save(false));
          }
          if (extra) saves.set(extra.username, extraSave ?? extra.save(false));
-@@ -1831,7 +2010,7 @@ class World {
-             return;
-         }
+@@ -1974,10 +2159,13 @@ class World {
+         // Flush and checkpoint BEFORE unlinking player from playerLoop so any save
+         // failure keeps player in the recovery boundary (preventing partial-world
+         // checkpoints of trade partners on crash).
+-        const save = player.save(false);
+-        this.flushPlayer(player, save);
++        // rs-sdk OFFLINE SIM: a fake crowd player has no save, and no line per crowd despawn
++        if (!simCrowdIs(player)) {
++            const save = player.save(false);
++            this.flushPlayer(player, save);
  
 -        console.warn(`[LOGOUT DEBUG] Server removePlayer() called for ${player.username}`);
-+        if (!simCrowdIs(player)) console.warn(`[LOGOUT DEBUG] Server removePlayer() called for ${player.username}`);   // rs-sdk OFFLINE SIM: no line per crowd despawn
++            console.warn(`[LOGOUT DEBUG] Server removePlayer() called for ${player.username}`);
++        }
          if (isClientConnected(player)) {
              player.logout();
              player.client.close();
-@@ -1847,6 +2026,9 @@ class World {
+@@ -1994,6 +2182,9 @@ class World {
  
          player.isActive = false;
  
@@ -395,9 +447,9 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
 +        if (simCrowdIs(player)) return;
 +
          player.addSessionLog(LoggerEventType.MODERATOR, 'Logged out');
-         this.flushPlayer(player);
  
-@@ -2001,6 +2183,14 @@ class World {
+         // A queued login for this name (a takeover still waiting, or one behind
+@@ -2135,6 +2326,14 @@ class World {
          for (let j = 0; j < 12; j++) {
              last[names[j]] = this.lastCycleStats[j];
          }
@@ -412,7 +464,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
          return {
              tick: this.currentTick,
              tickRate: this.tickRate,
-@@ -2013,6 +2203,7 @@ class World {
+@@ -2147,6 +2346,7 @@ class World {
              avg,
              peak,
              last,
@@ -420,7 +472,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
              heapMB: Math.trunc(process.memoryUsage().heapTotal / 1024 / 1024),
              rssMB: Math.trunc(process.memoryUsage().rss / 1024 / 1024)
          };
-@@ -2060,7 +2251,8 @@ class World {
+@@ -2194,7 +2394,8 @@ class World {
  
      scaleByPlayerCount(rate: number): number {
          // not sure if it caps at 2k player count or not
@@ -430,7 +482,7 @@ index 4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a..210ab1510a88fc9325188fb258cd17d1
          return (((4000 - playerCount) * rate) / 4000) | 0; // assuming scale works the same way as the runescript one
      }
  
-@@ -2308,6 +2500,7 @@ class World {
+@@ -2442,6 +2643,7 @@ class World {
                  }
  
                  this.newPlayers.add(player);

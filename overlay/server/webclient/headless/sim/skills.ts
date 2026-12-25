@@ -87,6 +87,8 @@ export interface FishSpotInfo {
 /** The four-branch machine's per-player interaction state (the engine's `p_opnpc` target). */
 interface FishPend { spotIndex: number; kind: 'shark' | 'net'; hidden: boolean }
 
+type SimTree = { x: number; z: number; liveLoc: number; emptyLoc: number; cfg: { level: number; expUnits: number; product: number; low: number; high: number; respawn: number; fall: number }; depleted: boolean; respawnAt: number };
+
 export class SkillWorld extends CoopWorld {
     constructor(...args: ConstructorParameters<typeof CoopWorld>) {
         super(...args);
@@ -679,12 +681,12 @@ export class SkillWorld extends CoopWorld {
     // ---- 1b. WOODCUTTING (woodcutting.rs2: swing every 3t regardless of axe — the axe scales the
     // CHANCE, not the rate; normal trees ALWAYS fall (respawn 120+rand80), others fall 1/8) ---------
     static AXE_IDS = [1351, 1349, 1353, 1355, 1357, 1359];   // bronze..rune (presence required)
-    private trees: Array<{ x: number; z: number; liveLoc: number; emptyLoc: number; cfg: { level: number; expUnits: number; product: number; low: number; high: number; respawn: number; fall: number } ; depleted: boolean; respawnAt: number }> = [];
-    private wcState = new Map<number, { tree: (typeof this.trees)[number] | null; actionDelay: number }>();
+    private trees: SimTree[] = [];
+    private wcState = new Map<number, { tree: SimTree | null; actionDelay: number }>();
     addTree(x: number, z: number, liveLoc: number, emptyLoc: number, cfg: { level: number; expUnits: number; product: number; low: number; high: number; respawn: number; fall: number }): void {
         this.trees.push({ x, z, liveLoc, emptyLoc, cfg, depleted: false, respawnAt: 0 });
     }
-    private chopSwing(p: CoopPlayer, st: { tree: (typeof this.trees)[number] | null; actionDelay: number }): void {
+    private chopSwing(p: CoopPlayer, st: { tree: SimTree | null; actionDelay: number }): void {
         const tree = st.tree!;
         if (tree.depleted) { st.tree = null; return; }
         if (this.freeSlots(p.inv) < 1) { p.outPre.push({ kind: 'msg', text: 'Your inventory is too full to hold any more logs.' }); st.tree = null; return; }

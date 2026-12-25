@@ -13,6 +13,7 @@ const STARTED = 1 << 11;
 // --env UPASS_GRID=<3 digits 1-5> picks the debug grid for --from runs (the real run gets a random one from King Lathas)
 const argv = (globalThis as any).process?.argv as string[];
 const gi = argv.indexOf('--env'); const GRID = Number((argv.find(a => a.startsWith('UPASS_GRID=')) ?? 'UPASS_GRID=343').split('=')[1]);
+if (!argv.includes('--live')) (globalThis as any).process.env.UP_BIO_GATE ??= '0';   // sim: a varp set by cheat does not repaint the journal row
 await launch(Q, 'underground-pass', {
     stats: STATS,
     // Biohazard complete (quest.constant:6); Plague City complete + its scroll read (%elenaquest 30, quest_elena.constant:21) =

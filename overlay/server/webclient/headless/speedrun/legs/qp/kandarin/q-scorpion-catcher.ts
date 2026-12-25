@@ -63,16 +63,16 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
                 const cid = objId(c0!);
                 await walk(bot, { x: s.x, z: s.z }, () => { const m = npc(bot, type); if (m) bot.useItemOnNpc(m.idx, cid, bot.slot(cid)); }, () => cage() !== c0 || dead(bot), { near: 1, maxTicks: 60 });
                 if (cage() === c0) { const m = npc(bot, type); if (m && m.d <= 1) { bot.useItemOnNpc(m.idx, cid, bot.slot(cid)); bot.queueFlush(); } await bot.until(() => cage() !== c0, 4); }
-                // session 11 fix 356a (qx170m 'scorpion C (cage scorpioncageab) at (3059,3492,L1)', 1,566 t): the chaos doors let
+                // ('scorpion C (cage scorpioncageab) at (3059,3492,L1)', 1,566 t): the chaos doors let
                 // scorpion C through the monastery L1 door (loc_1530 @ 3059,3493, closed by default) and then shut it. We stood 1
                 // tile south of the wall and every OPNPCU was dropped as unreachable (eng optrace 'target cleared' x297). Open the
                 // door between us. SC_DOORC=0 reverts.
                 if (cage() === c0 && label === 'C' && process.env.SC_DOORC !== '0' && bot.minusedlevel === 1 && bot.tile().z <= 3492 && (npc(bot, type)?.z ?? 0) >= 3493
-                    && openDoorAt(bot, 1530, 3059, 3493, 1)) { console.log(`[scorpion] fix 356a: scorpion C behind the L1 door: opening it`); await bot.tick(3); }
+                    && openDoorAt(bot, 1530, 3059, 3493, 1)) { console.log(`[scorpion] scorpion C behind the L1 door: opening it`); await bot.tick(3); }
             }
             if (cage() === c0) fail(bot, `scorpion ${label} (cage ${c0})`);
         };
-        // session 10: on a retry / resume, the scorpions in the cage (its id) and the Seer's hint (the quest JOURNAL) are not
+        // on a retry / resume, the scorpions in the cage (its id) and the Seer's hint (the quest JOURNAL) are not
         // redone. All false on a fresh attempt. SC_RESUME=0 reverts.
         const at = (k: string) => { st.at(k); failHook(k); };
         const R0 = { cage: false, hint: false, A: false, B: false, C: false };
@@ -89,10 +89,10 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         // 1. Thormac (L3): start
         if (!R0.cage) {
         await towerUp();
-        // session 11: a started quest with no cage in pack or bank gets the 'I've lost my cage.' choice (thormac.rs2:76-90):
-        // take it, Thormac hands out another cage (fork qya02: both attempts died on that unplanned choice). SC_LOSTCAGE=0 reverts.
+        // a started quest with no cage in pack or bank gets the 'I've lost my cage.' choice (thormac.rs2:76-90):
+        // take it, Thormac hands out another cage (both attempts died on that unplanned choice). SC_LOSTCAGE=0 reverts.
         const lost = process.env.SC_LOSTCAGE !== '0' ? [/^I've lost my cage/] : [];
-        // the new cage needs a free slot ('free some space and come back', qya03: 28-slot pack): drop one food item
+        // the new cage needs a free slot ('free some space and come back', a sim run: 28-slot pack): drop one food item
         if (lost.length && bot.free() < 1) {
             const f = ['lobster', 'shark'].map(n => objId(n)).find(id => bot.count(id) > 0);
             if (f !== undefined) { bot.dropItem(f, bot.slot(f)); bot.queueFlush(); await bot.until(() => bot.free() > 0, 4); }
@@ -160,15 +160,15 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         if (!R0.C) {
         if (!(await rubGlory(bot, /^Edgeville/))) fail(bot, 'glory Edgeville');
         t = bot.tickCount;
-        // session 11 fix 356b (qx170m retry 'Abbot Langley (prayer 31 base?)', steps {}): attempt 1 had already joined
+        // (a sim run retry 'Abbot Langley (prayer 31 base?)', steps {}): attempt 1 had already joined
         // (%prayer_guild = 1, a perm varp the client never sees). A member gets only 'Can you heal me? | Isn't this place built
         // a bit out the way?' (abbot_langley.rs2:9-13): no 'How do I get further', so 3 x unplanned choice. That member menu
         // counts as joined (the modal is closed below). SC_MEMBER=0 reverts.
         const member = () => process.env.SC_MEMBER !== '0' && bot.dialogOptions().some(o => /^Isn't this place built/.test(o.text)) && !bot.dialogOptions().some(o => /^How do I get further/.test(o.text));
         if (!(await talkNpc(bot, ABBOT, { x: 3058, z: 3484 }, [/^How do I get further into the monastery/, /^Well can I join your order/], () => heard(bot, /suitable for our order/, t) || member(), { label: 'abbot', maxTicks: 200 }))) fail(bot, 'Abbot Langley (prayer 31 base?)');
         if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); }
-        // session 11 fix 356b TEST: fail a fresh attempt right after joining so the route retry meets the member menu. Off by default.
-        if (process.env.SC_TEST_REJOIN === '1' && !isResuming(bot)) fail(bot, 'TEST 356b: fail after joining');
+        // TEST: fail a fresh attempt right after joining so the route retry meets the member menu. Off by default.
+        if (process.env.SC_TEST_REJOIN === '1' && !isResuming(bot)) fail(bot, 'TEST: fail after joining');
         const mladder = locAt(2641, 3057, 3483, 0);
         if (!(await opLocUntil(bot, mladder, 1, () => bot.minusedlevel === 1, { maxTicks: 40 }))) fail(bot, 'monastery ladder');
         await caught(SCORP_C, { x: 3058, z: 3488 }, 'C');

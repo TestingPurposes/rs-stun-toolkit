@@ -38,6 +38,8 @@ import { nav, npc, npcsOf, dropAllExcept, trace, opNpcGo, locAt, opLocGo, routeT
 import { wield } from '../run-lib.js';
 import type * as locScene from '../../../loc-scene.js';
 import { PREREQ, type Seg, type SegCtx } from './common.js';
+import { legendsKeepExtra } from './seg-c.js';
+import { noDropOn, legendsDropJunk } from './no-drop.js';
 
 // ---- ids (content/pack/*.pack) ----
 const NPC = { nezi: 934, viyeldi: 935, san: 936, irvig: 937, ranalph: 938, echned: 940, boulder: 939, gujuo: 928 };
@@ -57,7 +59,7 @@ const POTS = ['1doseprayerrestore', '2doseprayerrestore', '3doseprayerrestore', 
 const SUPER_ATT = [1, 2, 3, 4].map(d => objId(`${d}dose2attack`)), SUPER_STR = [1, 2, 3, 4].map(d => objId(`${d}dose2strength`));
 const HEROES = [NPC.san, NPC.irvig, NPC.ranalph];
 const KEEP: Array<number | string> = ['deathdagger', 'deathdaggerdone', 'goldbowlbless_empty', 'goldbowlbless_pure', 'yommiseeds_germ', 'yommiseeds', 'rune_axe',
-    ...(process.env.LG_D_YOMMI !== '0' ? ['reed_hollow'] : []),   // session 11 fix 373 (the re-get path refills the bowl with it)
+    ...(process.env.LG_D_YOMMI !== '0' ? ['reed_hollow'] : []),   // (the re-get path refills the bowl with it)
     'rune_scimitar', 'shark', ...POTS, ...SUPER_ATT, ...SUPER_STR, 'thkaramjamap', 'thkaramjamapcomp',
     'machette', 'coins', 'rune_pickaxe', 'thtotempole', 'thtotempolegift', 'holyforce',
     'airrune', 'waterrune', 'earthrune', 'firerune', 'mindrune', 'bodyrune', 'lawrune', 'cosmicrune', 'naturerune', 'chaosrune', 'deathrune', 'bloodrune', 'soulrune'];
@@ -112,8 +114,8 @@ const ROPE_TOP = { x: 2760, z: 9328 };
 const MAGIC_GATE = { x: 2762, z: 9317 }, MAGIC_GATE_N = { x: 2762, z: 9318 };
 const MARKED_WALL = { x: 2776, z: 9303 };
 const CRUMBLED = { x: 2789, z: 9295 }, CRUMBLED_STAND = { x: 2789, z: 9296 };
-let test336b = process.env.LG_D_RESUME_TEST === '1';   // session 11 fix 336b TEST: module scope = fires once (import cached)
-let test373 = process.env.LG_D_YOMMI_TEST ?? '';       // session 11 fix 373 TEST: module scope = fires once (import cached)
+let test336b = process.env.LG_D_RESUME_TEST === '1';   // TEST: module scope = fires once (import cached)
+let test373 = process.env.LG_D_YOMMI_TEST ?? '';       // TEST: module scope = fires once (import cached)
 const STR_GATE = { x: 2810, z: 9314 }, STR_GATE_S = { x: 2810, z: 9313 };   // the LEFT leaf: an op on the right one (2809) is silently ignored (sim-probed)
 const TRIAL_B3 = { x: 2809, z: 9319 }, TRIAL_B3_S = { x: 2809, z: 9318 };
 const LOCK_GATE = { x: 2810, z: 9332 }, LOCK_GATE_S = { x: 2810, z: 9331 };
@@ -196,7 +198,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
         if (cheb(me(), to) > Math.max(near, 0) + 1) fail(`walk ${label} ${JSON.stringify(r)}`);
     };
     /** Answer whatever chat page is open: a choice by the first matching regex, else continue. */
-    // session 11 T4 (qx03: strength gate, a plain page 356 sat open while we resumed it every tick): the engine refuses
+    // T4 (strength gate, a plain page 356 sat open while we resumed it every tick): the engine refuses
     // RESUME_PAUSEBUTTON while a stale resume-button list from an earlier choice is registered; CLOSE_MODAL on the suspended
     // page clears it (Player.closeModal) and the caller re-sends its op. Stale = no new chat/modal packet (ackRevs Modal)
     // for 5 t of resumes. LG_D_STALE=0 reverts.
@@ -282,7 +284,14 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     // out of the pack: room for the hand-offs and the totem pole. KEEP = what D or E needs + valuables (coins, runes,
     // pickaxe, machete for the jungle, the Kharazi map Radimus wants).
     const dropJunk = async () => {
-        if (dropAllExcept(bot, KEEP) > 0) await bot.until(() => bot.inv().every(s => KEEP_IDS.has(s.obj)), 4);
+        // + other in-progress quests' protected items (seg-c legendsKeepExtra; LG_KEEP_PROTECT=0 reverts)
+        const keep = [...KEEP, ...legendsKeepExtra(bot)], ids = new Set(keep.map(k => { try { return objId(k); } catch { return -1; } }));
+        // LIVE (no-drop.ts): gear / route-taken-off / unknown items C carried are never dropped here either (logged by
+        // name); only true junk + Legends' own spent supplies go. LG_NO_DROP=0 reverts.
+        // (no-drop.ts NEVER_DROP): D is past the bullroarer's last use (Gujuo comes by himself at the totem,
+        // quest_legends.rs2:2062), so D still drops it (spentOk); every earlier junk drop carries it
+        if (noDropOn()) { await legendsDropJunk(bot, keep, 'D junk drop', s => console.log(`[segD] ${s}`), ['bullroarer', 'swamprocks1']); return; }
+        if (dropAllExcept(bot, keep) > 0) await bot.until(() => bot.inv().every(s => ids.has(s.obj)), 4);
     };
     /** A helper hand-off via ctx.resupply: junk out first, then give what fits (sharks trimmed first, never the pots). */
     const handOff = async (list: Array<{ name: string; n: number }>, label: string) => {
@@ -303,11 +312,11 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     // Echned's boulder: the one C used (nearest our start); the three spawns of boulder_legends in m37_73
     const BOULDERS: Tile[] = [{ x: 2373, z: 4692 }, { x: 2386, z: 4689 }, { x: 2392, z: 4678 }];
     const BOULDER = [...BOULDERS].sort((a, b) => cheb(a, me()) - cheb(b, me()))[0]!;
-    // session 11 fix 336b (qx121m retry 'no dark dagger (C should leave it)'): D's dagger went to Echned in D3; a retry
+    // (a sim run retry 'no dark dagger (C should leave it)'): D's dagger went to Echned in D3; a retry
     // restarts D at D1. The pure bowl exists only from D4 (stage 25) until D6 waters the sapling: holding it = resume at D5
     // (no rope from the shaman caves; the walls skipped when past the crumbled wall). LG_D_RESUME=0 reverts.
     // TEST: LG_D_RESUME_TEST=1 fails once at the first strength-gate try.
-    // session 11 fix 373 (qx239m retry 'walk pocket C stand ... no route (island)' in 20 t): a retry after D6 stands in the
+    // (a sim run retry 'walk pocket C stand ... no route (island)' in 20 t): a retry after D6 stands in the
     // Kharazi jungle (z < 4000) but the 336b resume assumed the caves (D5 toLanding -> traverse from a jungle tile). On the
     // surface D5 is skipped; a surface start with no dagger (Echned has it since D3) and no totem is a resume even with the
     // bowl empty (the re-get below empties it while germinating). LG_D_YOMMI=0 reverts.
@@ -315,7 +324,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     const resume = process.env.LG_D_RESUME !== '0' && (bot.count(O.bowlPure) > 0 || (yommi && me().z < 4000
         && bot.count(O.glowDagger) === 0 && bot.count(O.dagger) === 0 && bot.count(O.totem) === 0 && bot.count(O.gift) === 0));
     const surf = yommi && resume && me().z < 4000;
-    if (resume) log(bot, t0, `336b: resume at D5 from ${JSON.stringify(me())}`);
+    if (resume) log(bot, t0, `resume at D5 from ${JSON.stringify(me())}`);
     if (!resume && bot.count(O.glowDagger) === 0 && bot.count(O.dagger) === 0) fail('no dark dagger (C should leave it)');
 
     // ================================================================ D1 cavern -> rope landing
@@ -352,11 +361,13 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     const toCavern = async () => {
         if (pocketOf(me()) !== 'C') await traverse('cave');
         await walk(BARRIER_N, 'barrier north', 0, 300);
+          // north of the barrier
         await opUntil(barrier, 1, () => me().z <= 4690, 'barrier south', { stand: BARRIER_N });
     };
     if (resume) { /* 336b: D1-D4 done */ } else if (bot.count(O.glowDagger) === 0) {
         await toLanding();
         at('landing');
+          // the walled rope landing
         // ============================================================ D2 Viyeldi
         const end = bot.tickCount + 60; let lastTake = -99, lastStab = -99;
         while (bot.count(O.glowDagger) === 0) {
@@ -371,6 +382,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
         }
         await bot.until(() => npc(bot, NPC.viyeldi) === null, 12);   // "...crumples to the floor" (p_delays) before we move
         at('viyeldi');
+        
         await toCavern();
     } else if (!inCavern(me())) await toCavern();
     at('cavern');
@@ -380,6 +392,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     const pushStand = (b: Tile): Tile => ({ x: b.x + 2, z: b.z });   // size 2: east side is x >= b.x+2
     if (!resume) {
         const b = { x: BOULDER.x, z: BOULDER.z };
+        
         await walk(pushStand(b), 'boulder east', 0, 200);
         await topUp(0.7, 0.5);   // Echned's reveal costs 18 prayer; the fight runs ~110 t under Protect from Melee
         const end = bot.tickCount + 60; let last = -99;
@@ -419,18 +432,19 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
         }
         await bot.until(() => bot.chatModalId !== -1, 2); answer([]);
         at('sacred water');   // stage 25
+        
     }
 
     // ================================================================ D5 out of the caves
-    if (surf) say('373: resume on the surface - D5 skipped');
-    else {   // session 11 fix 373 (D5 only from the caves)
+    if (surf) say('resume on the surface - D5 skipped');
+    else {   // (D5 only from the caves)
     if (!resume || me().z < 9000) {
         await toLanding();
         const rope = locAt(LOC.rope, ROPE.x, ROPE.z);
         await opUntil(rope, 1, () => me().z > 9000, 'climb rope', { maxTicks: 30 });
     }
     at('shaman caves');
-    const past = resume && me().x >= 2791 && me().z <= 9313;   // 336b: on the strength-gate side of the crumbled wall
+    const past = resume && me().x >= 2791 && me().z <= 9313;   // on the strength-gate side of the crumbled wall
     if (!past) {
     await walk(MAGIC_GATE_N, 'magic gate north', 0, 60);
     await opUntil(locAt(LOC.magicGate, MAGIC_GATE.x, MAGIC_GATE.z), 1, () => me().z <= 9313, 'magic gate', { stand: MAGIC_GATE_N, every: 8 });
@@ -439,16 +453,16 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     // Death wings (aggressive) fly from here to the lockpick gates: auto-retaliate would retarget us onto them and drop
     // every loc op (leanbot.ts AUTO-RETALIATE; the strength gate then never answers). Off for the transit, on again after.
     }
-    // session 11 fix 336a (qx121m 'strength gate': engine t64770-64866 'npc 79@2810,9311 target kept', one-tick gaps = our
+    // ('strength gate': engine t64770-64866 'npc 79@2810,9311 target kept', one-tick gaps = our
     // ops): the press below lands in enter_marked_wall's p_delay(1) (quest_legends.rs2:740) -> p_finduid false -> dropped
     // (player_controls.rs2:14-20; as 297a), so auto-retaliate stays on and a Death wing hit closes every gate page.
-    // Re-send until varp 172 = 1. LG_D_RETAL=0 reverts. TEST: LG_D_RETAL_TEST=1 skips the first press (the qx121 state).
+    // Re-send until varp 172 = 1. LG_D_RETAL=0 reverts. TEST: LG_D_RETAL_TEST=1 skips the first press (the sim run state).
     const retal = process.env.LG_D_RETAL !== '0';
     if (process.env.LG_D_RETAL_TEST !== '1') { bot.ifButton(151); bot.queueFlush(); }
     if (retal) {
         const end = bot.tickCount + 12; let n = 0;
         while (bot.getVarp(172) !== 1 && bot.tickCount < end) { await bot.tick(1); if (bot.getVarp(172) !== 1 && bot.chatModalId === -1) { bot.ifButton(151); bot.queueFlush(); n++; } }
-        log(bot, t0, `336a: retaliate ${bot.getVarp(172) === 1 ? 'off' : 'STILL ON'} (${n} re-sends)`);
+        log(bot, t0, `retaliate ${bot.getVarp(172) === 1 ? 'off' : 'STILL ON'} (${n} re-sends)`);
     }
     if (!past) {
     await walk(CRUMBLED_STAND, 'crumbled wall', 0, 120);
@@ -459,7 +473,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     {
         let end = bot.tickCount + 120, k = 0, wingT = 0;
         const gateNear = () => { const m = me(), o: string[] = []; for (let i = 0; i < bot.npcCount; i++) { const n = bot.npcs[bot.npcIndices[i]!] as any; if (!n) continue; const t = bot.npcTileOf(n); if (cheb(t, m) <= 6) o.push(`${n.typeId}@${t.x},${t.z}f${n.faceEntity}`); } return o.join(' ') || '-'; };   // 336c diag
-        // session 11 fix 336c (qx121 forks qzm30/qzm41 'strength gate' with 336a working, ret 1): a Death wing at 2810,9311
+        // (a sim run forks sim runs 'strength gate' with 336a working, ret 1): a Death wing at 2810,9311
         // faced us (npc faceEntity >= 32768) and hit every 2-4 t; every NPC melee hit runs if_close (npc_combat_melee.rs2:36,
         // even a 0), so each brute-force page closed 2 t after it opened ('gate page closed', hp 75 -> 49, 45 tries). Kill
         // a Death wing that is on us before the op (80 hp, respawn 70 t; huntrange 2). LG_D_WING=0 reverts.
@@ -469,20 +483,20 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
             let w = wingOn();
             if (w) {
                 const t1 = bot.tickCount; let lastOp = -99, lastIdx = -1;
-                say(`336c: Death wing on us at ${w.x},${w.z} (hp ${bot.stat('hitpoints').cur}) -> kill`);
+                say(`Death wing on us at ${w.x},${w.z} (hp ${bot.stat('hitpoints').cur}) -> kill`);
                 while (w && bot.tickCount - t1 < 60) {
                     if (bot.chatModalId !== -1) { bot.resumeDialogPage(); bot.queueFlush(); }   // a level-up page
                     if (w.idx !== lastIdx || bot.tickCount - lastOp >= 8) { opNpcGo(bot, w, 2); lastOp = bot.tickCount; lastIdx = w.idx; }
                     await bot.tick(1); w = wingOn();
                 }
                 const dt = bot.tickCount - t1; if (wingT < 120) { end += Math.min(dt, 120 - wingT); wingT += dt; }
-                say(`336c: Death wing ${w ? 'STILL on us' : 'gone'} after ${dt} t (hp ${bot.stat('hitpoints').cur})`);
+                say(`Death wing ${w ? 'STILL on us' : 'gone'} after ${dt} t (hp ${bot.stat('hitpoints').cur})`);
                 continue;
             }
             if (cheb(me(), STR_GATE_S) > 1) await walk(STR_GATE_S, 'strength gate', 0, 200);
             const since = bot.tickCount;
             if (k++ % 2 === 0) {
-                if (test336b) { test336b = false; fail('strength gate (TEST 336b)'); }
+                if (test336b) { test336b = false; fail('strength gate (TEST)'); }
                 if (retal && bot.getVarp(172) !== 1 && bot.chatModalId === -1) { bot.ifButton(151); bot.queueFlush(); }   // 336a
                 say(`strength gate try ${k} at ${JSON.stringify(me())} modal ${bot.mainModalId}/${bot.chatModalId} hold ${JSON.stringify((bot as any).doorHold)} ret ${bot.getVarp(172)} tick ${bot.tickCount} str ${bot.stat('strength').cur} hp ${bot.stat('hitpoints').cur} near ${gateNear()}`);
                 opLocGo(bot, locAt(LOC.strGateL, STR_GATE.x, STR_GATE.z), 1, STR_GATE_S);
@@ -494,7 +508,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
                     await bot.tick(1);
                 }
                 if (opened) k = 0;   // the op works: keep using it (a failed strength roll just retries)
-                // (T4) qx03: with a page open at tickCount === end neither wait ran, and the loop re-sent the op ~700 times in
+                // (T4) a sim run: with a page open at tickCount === end neither wait ran, and the loop re-sent the op ~700 times in
                 // one tick until the out buffer overflowed (RangeError in p2). Every round now waits >= 1 tick. LG_D_STALE=0 reverts.
                 if (process.env.LG_D_STALE !== '0' && bot.tickCount === since) await bot.tick(1);
             } else await bot.walkTo(STR_GATE.x, STR_GATE.z + 2, { maxTicks: 8, level: 0 });
@@ -521,59 +535,63 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
     await walk({ x: 2800, z: 9340 }, 'crevice', 1, 60);
     await opUntil(locAt(2918, 2799, 9341), 2, () => me().x <= 2798, 'crevice', { answers: [/Yes please/], every: 8 });
     await walk({ x: CAVE_EXIT.x, z: CAVE_EXIT.z - 1 }, 'cave exit', 1, 200);
+      // main cavern
     await opUntil(locAt(LOC.caveExitR, CAVE_EXIT.x, CAVE_EXIT.z), 1, () => me().z < 4000, 'cave exit', { every: 8 });
     bot.ifButton(150); bot.queueFlush();   // auto-retaliate back on
-    }   // session 11 fix 373 (end of the D5 'else')
+    }   // (end of the D5 'else')
     at('jungle');
+      // (a resume on the surface)
 
     // ================================================================ D6 the yommi tree -> totem
-    // session 11 fix 373 (qx239m 'every yommi seed withered (herblore roll)' at 2779,2919: quest_legends.rs2:1144 kills a
+    // ('every yommi seed withered (herblore roll)' at 2779,2919: quest_legends.rs2:1144 kills a
     // seed on stat_random(herblore, 40, 243) = false (PlayerOps.ts:591: herblore 85 -> 214/256 = 83.6% a seed, all 3 lost =
     // 0.44%; 234 earlier logs planted). Re-get: Ungadulu gives 3 raw seeds again at stage 22-29 when none are held or banked
     // (ungadulu.rs2:137 + 284-293; fire walls free since stage 12, quest_legends.rs2:197-206); raw seeds on the pure bowl
     // germinate and EMPTY it (quest_legends.rs2:1386-1403); the reed on the jungle pool refills it (quest_legends.rs2:995-1002,
     // as seg-b step 7). ~140 t. LG_D_YOMMI=0 reverts. TEST: LG_D_YOMMI_TEST=1 drops the germinated seeds once at the soil;
-    // =2 drops them and fails D once (the qx239 retry state: surface, pure bowl, no seeds).
+    // =2 drops them and fails D once (the sim run retry state: surface, pure bowl, no seeds).
     const SEEDS = objId('yommiseeds'), REED = objId('reed_hollow'), MACHETE = objId('machette');
     const pageOut = async () => { for (let k = 0; k < 8 && bot.chatModalId !== -1; k++) { answer([]); await bot.tick(1); } };
     const pureBowl = async () => {
         if (bot.count(O.bowlPure) > 0) return;
-        if (bot.count(O.bowlEmpty) === 0) fail('373: no golden bowl');
+        if (bot.count(O.bowlEmpty) === 0) fail('no golden bowl');
         if (bot.count(REED) === 0) {
             if (bot.free() === 0) await dropJunk();
             if (bot.free() === 0 && bot.count(O.shark) > 0) { bot.opHeld1(O.shark, bot.slot(O.shark)); bot.queueFlush(); await bot.until(() => bot.free() > 0, 4); }
             await walk({ x: 2836, z: 2917 }, 'tall reeds', 2, 150);
-            await opUntil(locAt(2944, 2836, 2916), 0, () => bot.count(REED) > 0, '373 cut reed', { use: MACHETE, every: 6, maxTicks: 40 });
+            await opUntil(locAt(2944, 2836, 2916), 0, () => bot.count(REED) > 0, 'cut reed', { use: MACHETE, every: 6, maxTicks: 40 });
         }
-        await opUntil(locAt(2942, 2837, 2915), 0, () => bot.count(O.bowlPure) > 0, '373 fill bowl', { use: REED, every: 6, maxTicks: 40 });
+        await opUntil(locAt(2942, 2837, 2915), 0, () => bot.count(O.bowlPure) > 0, 'fill bowl', { use: REED, every: 6, maxTicks: 40 });
         await bot.until(() => bot.chatModalId !== -1, 2); await pageOut();
     };
     const reGet = async () => {
         if (bot.count(O.seed) === 0 && bot.count(SEEDS) === 0) {
-            say('373: no yommi seed left -> Ungadulu');
+            say('no yommi seed left -> Ungadulu');
             if (me().z < 4000) {
                 await walk({ x: 2781, z: 2933 }, 'cave rocks', 1, 150);
-                await opUntil(locAt(2902, 2782, 2935), 1, () => me().z > 9000, '373 cave rocks', { answers: [/^Yes, I'll crawl through/], every: 8, maxTicks: 60 });
+                await opUntil(locAt(2902, 2782, 2935), 1, () => me().z > 9000, 'cave rocks', { answers: [/^Yes, I'll crawl through/], every: 8, maxTicks: 60 });
             }
             await walk({ x: 2787, z: 9326 }, 'fire wall west', 0, 120);
-            await opUntil(locAt(2908, 2788, 9326), 1, () => me().x >= 2789, '373 into the octagram', { every: 6, maxTicks: 30 }); // 373b (proof372: stand 2787,9326 -> "I can't reach that!"; default approach as seg-b)
+            
+            await opUntil(locAt(2908, 2788, 9326), 1, () => me().x >= 2789, 'into the octagram', { every: 6, maxTicks: 30 }); // (proof372: stand 2787,9326 -> "I can't reach that!"; default approach as seg-b)
             const end = bot.tickCount + 60; let last = -99;
             while (bot.count(SEEDS) === 0) {
-                if (bot.tickCount > end) fail('373: ungadulu seeds');
+                if (bot.tickCount > end) fail('ungadulu seeds');
                 if (bot.chatModalId !== -1) answer([/I need more Yommi tree seeds/]);
                 else if (bot.tickCount - last >= 8) { const u = npc(bot, 929); if (u) { opNpcGo(bot, u, 1); last = bot.tickCount; } }
                 await bot.tick(1);
             }
             await pageOut();
-            await opUntil(locAt(2908, 2795, 9333), 1, () => me().z >= 9334, '373 out of the octagram', { every: 4, maxTicks: 30 });
+            await opUntil(locAt(2908, 2795, 9333), 1, () => me().z >= 9334, 'out of the octagram', { every: 4, maxTicks: 30 });
+            
             await walk({ x: CAVE_EXIT.x, z: CAVE_EXIT.z - 1 }, 'cave exit', 1, 200);
-            await opUntil(locAt(LOC.caveExitR, CAVE_EXIT.x, CAVE_EXIT.z), 1, () => me().z < 4000, '373 cave exit', { every: 8 });
+            await opUntil(locAt(LOC.caveExitR, CAVE_EXIT.x, CAVE_EXIT.z), 1, () => me().z < 4000, 'cave exit', { every: 8 });
         }
         if (bot.count(O.seed) === 0) {   // germinate: raw seeds on the pure bowl (the bowl empties)
             await pureBowl();
             const end = bot.tickCount + 20; let last = -99;
             while (bot.count(O.seed) === 0) {
-                if (bot.tickCount > end) fail('373: germinate');
+                if (bot.tickCount > end) fail('germinate');
                 if (bot.chatModalId !== -1) answer([]);
                 else if (bot.tickCount - last >= 4) { bot.useItemOnItem(O.bowlPure, bot.slot(O.bowlPure), SEEDS, bot.slot(SEEDS)); bot.queueFlush(); last = bot.tickCount; }
                 await bot.tick(1);
@@ -581,7 +599,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
             await pageOut();
         }
         await pureBowl();
-        say(`373: re-got seeds x${bot.count(O.seed)}, pure bowl ${bot.count(O.bowlPure)}`);
+        say(`re-got seeds x${bot.count(O.seed)}, pure bowl ${bot.count(O.bowlPure)}`);
     };
     {
         if (yommi && (bot.count(O.seed) === 0 || bot.count(O.bowlPure) === 0)) await reGet();   // 373: a resume after a wither
@@ -589,7 +607,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
         if (test373 === '1' || test373 === '2') {   // 373 TEST: every seed "withered"
             const t = test373; test373 = '';
             bot.dropItem(O.seed, bot.slot(O.seed)); bot.queueFlush(); await bot.until(() => bot.count(O.seed) === 0, 4);
-            if (t === '2') fail('373 TEST: every yommi seed withered (herblore roll)');
+            if (t === '2') fail('TEST: every yommi seed withered (herblore roll)');
         }
         const soil = dynLoc(LOC.soil, SOIL.x, SOIL.z);
         let planted = false, reGets = 0;
@@ -656,6 +674,7 @@ async function runBody(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unkno
         // the rest of his speech (seeds, "I must go and hunt now") — continue it so E starts with no page open
         for (let k = 0; k < 20 && bot.chatModalId !== -1; k++) { answer([]); await bot.tick(1); }
         at('gilded totem');   // stage 45
+        
     }
     return { ok: true, ticks: bot.tickCount - t0, marks, pos: bot.pos(), gift: bot.count(O.gift), hp: bot.stat('hitpoints').cur };
 }

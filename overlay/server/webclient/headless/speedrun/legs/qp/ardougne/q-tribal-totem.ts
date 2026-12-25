@@ -66,7 +66,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     } finally { dw.stop(); bot.holdDialogs = false; }
 }
 
-/** totem_journal.rs2 open lines -> stage, latest first (session 10) */
+/** totem_journal.rs2 open lines -> stage, latest first */
 const TOTEM_STAGES: Array<[RegExp, string]> = [
     [/QUEST COMPLETE/i, 'done'], [/take the tribal totem back|find the Tribal Totem and return|combination for the security door/i, 'teleported'],
     [/get Wizard Cromperty to teleport me/i, 'delivered'], [/get the R\.P\.D\.T\. men to deliver the crate now/i, 'marked'],
@@ -79,7 +79,7 @@ async function body(c: Ctx, dead: () => boolean): Promise<void> {
     const need = (ok: boolean, label: string) => { if (dead()) fail(c, `${label} (DIED)`); if (!ok) fail(c, label); failHook(label); };
     if (bot.count('coins') < 30) fail(c, `need 30 coins for the boat back, have ${bot.count('coins')}`);
     const canTele = bot.stat('magic').level >= 51 && bot.count('lawrune') >= 2 && bot.count('waterrune') >= 2;
-    // session 10: on a retry / resume, the section the quest JOURNAL + the totem + position show (1 Kangai .. 7 the boat back,
+    // on a retry / resume, the section the quest JOURNAL + the totem + position show (1 Kangai .. 7 the boat back,
     // 8 = Kangai's hand-in only). 1 on a fresh attempt. TOTEM_RESUME=0 reverts.
     let from = 1;
     if (isResuming(bot) && process.env.TOTEM_RESUME !== '0') {

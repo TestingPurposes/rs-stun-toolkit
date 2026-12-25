@@ -8,8 +8,12 @@ import diagonalDoors from './navgrid/diagonal-doors.json';
 import unopenableDoors from './navgrid/unopenable-doors.json';
 import questGatedDoors from './navgrid/quest-gated-doors.json';   // hand-kept: doors a quest script locks/keys (not in the generated set)
 import { reapplyDirectedBlocks } from './navgrid/edge-blocks';   // directed blocked-tiles.ts edges (blocked-edges.applyBlockedEdges)
+import { applyUpperAirMask } from './navgrid/upper-air';   // planes 1-3: floor-less AIR is blocked
 
 let initialized = false;
+/** called once, right before the first initPathfinding (lazy start: speedrun/core.ts armLazyNav builds the whole planner then) */
+let lazyInitHook: (() => void) | null = null;
+export function setLazyInitHook(h: (() => void) | null): void { lazyInitHook = h; }
 
 export interface DoorInfo {
     level: number;
@@ -82,12 +86,36 @@ const ONE_WAY_DOORS = new Set<string>([
     '0,2931,9640', // Melzar's Maze basement 'funexit' door — only opens from the maze side
 ]);
 
+// LocShape.WALL_DIAGONAL: a diagonal door blocks its whole tile like a 1x1
+// loc rather than setting wall flags, so it is masked with changeLoc.
+const WALL_DIAGONAL = 9;
+
+// Where an opened diagonal door ends up, by its closed angle (west, north,
+// east, south): ~door_open in door_procs.rs2. The open door is a 1x1 loc on
+// that neighbour, so the doorway is free but that tile is not.
+const DIAGONAL_DOOR_OPEN_OFFSET: ReadonlyArray<readonly [number, number]> = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+
+/**
+ * Switch a door between closed (add=true) and open (add=false) collision.
+ * The SDK's default model is every door open.
+ */
+function setDoorCollision(door: DoorInfo, add: boolean): void {
+    if (door.shape === WALL_DIAGONAL) {
+        const [dx, dz] = DIAGONAL_DOOR_OPEN_OFFSET[door.angle & 3]!;
+        rsmod.changeLoc(door.x, door.z, door.level, 1, 1, door.blockrange, false, add);
+        rsmod.changeLoc(door.x + dx, door.z + dz, door.level, 1, 1, door.blockrange, false, !add);
+    } else {
+        rsmod.changeWall(door.x, door.z, door.level, door.angle, door.shape, door.blockrange, false, add);
+    }
+}
+
 function doorKey(level: number, x: number, z: number): string {
     return `${level},${x},${z}`;
 }
 
 export function initPathfinding(): void {
     if (initialized) return;
+    if (lazyInitHook) { const h = lazyInitHook; lazyInitHook = null; h(); if (initialized) return; }
     const start = Date.now();
     const { tiles, zones, source, doorCount, diagCount, skippedOneWay, deadSkipped } = loadBaseCollision(false);
     initialized = true;
@@ -98,7 +126,7 @@ export function initPathfinding(): void {
 // =====================================================================================================
 // ⛔ WASM TRAP RECOVERY. LIVE: a bot threw
 // "RuntimeError: Out of bounds memory access (wasm.findLongPath ...)" 5,500 times and went BRAIN-SILENT, with the
-// test host's commit memory at 0.6 GB free. Proven offline: the FIRST findLongPath of a process allocates a ~40 MB search
+// 's commit memory at 0.6 GB free. Proven offline: the FIRST findLongPath of a process allocates a ~40 MB search
 // buffer (memory.grow); when that grow fails the call traps ("Unreachable code"), and a wasm trap never restores the
 // shadow-stack pointer (~240 B leaked per trap). After ~4,370 traps the 1 MB stack is gone and EVERY call (any export)
 // is "Out of bounds memory access" forever, even after memory frees up. So:
@@ -150,6 +178,7 @@ function rebuildWasm(): void {
         (rsmod as any).__reinstantiate();
         loadBaseCollision(true);
         if (journal) for (const [name, args] of journal.values()) g.raw[name]!(...args);
+        applyUpperAirMask();   // the replayed navgrid.init __set rows cleared it on air tiles that carry flags
         reapplyDirectedBlocks();
     } catch (e) {
         g.poisoned = true;
@@ -254,7 +283,7 @@ function loadBaseCollision(rebuild: boolean) {
             }
             if (deadDoors.has(key)) { deadSkipped++; continue; }   // scriptless: never opens live
 
-            rsmod.changeWall(x, z, level, angle, shape, !!blockrange, false, false);
+            setDoorCollision({ level, x, z, shape, angle, blockrange: !!blockrange }, false);   // diagonal doors (shape 9) too: upstream exports them now
             // rebuild: keep the index as it is (blockDoor() removed its doors from it; the journal re-walls them)
             if (!rebuild) doorIndex.set(key, {
                 level, x, z, shape, angle, blockrange: !!blockrange
@@ -283,6 +312,10 @@ function loadBaseCollision(rebuild: boolean) {
         if (!rebuild) doorIndex.set(key, { level: d.level, x: d.x, z: d.z, shape: 9, angle: d.angle, blockrange: true });
         diagCount++;
     }
+
+    // UPPER-PLANE AIR: floor-less tiles on planes 1-3 are blocked, or every upstairs
+    // room joins every other over open air (live: Ardougne stairs -> 190 tiles on L1 over the sea -> Brimhaven stairs).
+    applyUpperAirMask();
 
     // The __set above rewrote every tile: put back any DIRECTED edge blocks registered before this init ran
     // (applyBlockedEdges may run before a lazy initPathfinding; order must not matter). No-op if none.
@@ -344,7 +377,7 @@ export function findLongPath(
     }
 }
 
-// session 11 fix 389 (rotate once): SR_NAV_ROT1=0 = the OLD odd-angle width/length pre-swap (rsmod then rotates twice). Default off.
+// rotate once: SR_NAV_ROT1=0 = the OLD odd-angle width/length pre-swap (rsmod then rotates twice). Default off.
 const NAV_PRESWAP = (globalThis as any).process?.env?.SR_NAV_ROT1 === '0';
 
 /**
@@ -360,7 +393,7 @@ export function findPathToLoc(
     maxWaypoints: number = 500, blockAccess: number = 0
 ): Array<{ x: number; z: number; level: number }> {
     if (!initialized) initPathfinding();
-    // session 11 fix 389 (rotate once): pass the UNROTATED width/length, exactly as the engine does (PathingEntity.ts:475 hands
+    // rotate once: pass the UNROTATED width/length, exactly as the engine does (PathingEntity.ts:475 hands
     // target.width/length raw; rsmod's reach strategy rotates them by angle). The old odd-angle pre-swap here made rsmod rotate a
     // SECOND time: every non-square loc at angle 1/3 got a wrong footprint (TT escape cart 2682 at (3287,3023): op from (3286,3025)
     // judged in reach, engine says diagonal -> "I can't reach that!"). SR_NAV_ROT1=0 restores the old pre-swap.
@@ -394,14 +427,14 @@ export function withMaskedTiles<T>(level: number, tiles: Array<{ x: number; z: n
     finally { for (const t of masked) rsmod.changeLoc(t.x, t.z, level, 1, 1, false, false, false); }
 }
 
-/** The engine's own "can I interact from here" test (rsmod.reached; UNROTATED dims, rsmod rotates them: fix 389 above). */
+/** The engine's own "can I interact from here" test (rsmod.reached; UNROTATED dims, rsmod rotates them: see above). */
 export function reachedLoc(
     level: number, srcX: number, srcZ: number,
     locX: number, locZ: number, width: number, height: number, angle: number, shape: number,
     blockAccess: number = 0   // the loc's FORCEAPPROACH byte (locmeta.locForceApproach) — the engine passes it too (Player.ts:1167)
 ): boolean {
     if (!initialized) initPathfinding();
-    const w = NAV_PRESWAP && (angle & 1) === 1 ? height : width;   // session 11 fix 389 (rotate once)
+    const w = NAV_PRESWAP && (angle & 1) === 1 ? height : width;   // rotate once
     const h = NAV_PRESWAP && (angle & 1) === 1 ? width : height;
     return rsmod.reached(level, srcX, srcZ, locX, locZ, w, h, 1, angle, shape, blockAccess);
 }

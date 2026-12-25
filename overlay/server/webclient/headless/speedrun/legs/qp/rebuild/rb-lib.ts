@@ -53,9 +53,16 @@ export async function opNpcUntilDialog(bot: SpeedBot, type: number, o: { useItem
             {
                 const me = bot.tile();
                 if (me.x === n.x && me.z === n.z) {
-                    const off = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => ({ x: me.x + dx!, z: me.z + dz! }))
-                        .find(q => { try { return isTileWalkable(bot.minusedlevel, q.x, q.z); } catch { return false; } });
-                    if (off) { bot.sendRoute([off], true); bot.queueFlush(); await bot.tick(1); }
+                    // (LIVE: Dunstan 1082 inside his Burthorpe house: 're-op #2..#4 npc 1082@2919,3574 from 2919,3574', modal -1,
+                    // x4 attempts): the first walkable neighbour can sit across a wall edge, the step never happened and every re-op went out from
+                    // the npc's own tile again. Try each neighbour and keep the one the bot actually reached. RB_STEPOFF_CHECK=0 = the old single try.
+                    const offs = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => ({ x: me.x + dx!, z: me.z + dz! }))
+                        .filter(q => { try { return isTileWalkable(bot.minusedlevel, q.x, q.z); } catch { return false; } });
+                    for (const off of process.env.RB_STEPOFF_CHECK === '0' ? offs.slice(0, 1) : offs) {
+                        bot.sendRoute([off], true); bot.queueFlush(); await bot.tick(process.env.RB_STEPOFF_CHECK === '0' ? 1 : 2);
+                        const now = bot.tile(); if (now.x !== me.x || now.z !== me.z) break;
+                        o.log?.(`step-off to ${off.x},${off.z} did not move us (wall?): next neighbour`);
+                    }
                 }
             }
             if (o.useItem) {
@@ -98,13 +105,22 @@ export async function talkRb(bot: SpeedBot, type: number, o: Parameters<typeof c
 export async function rubTele(bot: SpeedBot, base: RegExp, dest: RegExp, maxTicks = 12): Promise<boolean> {
     const p0 = bot.pos();
     const moved = () => cheb(bot.tile(), p0) > 8 || bot.minusedlevel !== p0.level;
+    // plateau-path: a hit on its way shuts the choice of a rub; without a hit since we began, all of this is off
+    const hp0 = bot.stat('hitpoints').cur, hit = () => (bot as any).localPlayer?.combatCycle, h0 = hit(), hurt = () => process.env.RB_RUB_HIT !== '0' && (hit() !== h0 || bot.stat('hitpoints').cur < hp0); let prayed = false, tries = 0;
     for (let k = 0; k < 3 && !moved(); k++) {
+        if (k > 0 && hurt()) { const h = hit(); await bot.until(() => hit() !== h || moved(), 7); if (moved()) break; }
         const item = bot.inv().find(s => base.test(objDebugName(s.obj)));
         if (!item) return false;
         if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { closeChat(bot); bot.queueFlush(); await bot.tick(1); }
-        opHeld(bot, 4, item.obj, item.slot);
-        await drive(bot, moved, [dest], maxTicks, 1);
+        opHeld(bot, 4, item.obj, item.slot); tries++;
+        // hit: 4 t without a choice (8 t after an answer) = shut, no use waiting on
+        let seen = bot.tickCount, wait = 4;
+        await drive(bot, () => { if (bot.dialogOptions().length) { seen = bot.tickCount; wait = 8; } return moved() || (hurt() && bot.tickCount - seen >= wait); }, [dest], maxTicks, 1);
+        if (moved() || bot.stat('hitpoints').cur <= 0) break;
+        if (!prayed && hurt() && bot.stat('prayer').level >= 40 && bot.stat('prayer').cur > 0 && !['protectfrommelee', 'protectfrommagic', 'protectfrommissiles'].some(p => bot.isPrayerActive(p))) { prayed = true; bot.activatePrayer('protectfrommissiles'); bot.queueFlush(); }
     }
+    if (prayed) { (bot as any).setPrayer('protectfrommissiles', false); bot.queueFlush(); }
+    if (tries > 1 && hurt()) console.log(`[rub] ${base.source}: ${tries} rubs while being hit: ${moved() ? 'away' : 'NOT away'}`);
     return moved();
 }
 

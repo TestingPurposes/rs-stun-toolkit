@@ -32,7 +32,7 @@ export const SUPPLY: Item[] = [
     { name: 'lawrune', n: 1 }, { name: 'airrune', n: 3 }, { name: 'waterrune', n: 1 },
 ];
 
-/** session 10 resume: the quest JOURNAL (quest_gobdip/scripts/gobdip_journal.rs2) -> %goblinquest, first match wins */
+/** resume: the quest JOURNAL (quest_gobdip/scripts/gobdip_journal.rs2) -> %goblinquest, first match wins */
 const GD_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 6], [/see if they liked the\s+Brown/i, 5], [/original\s+Brown Goblin Armour\s+to try out/i, 4],
     [/bring them some\s+Blue Goblin Armour/i, 3], [/bring the goblins some\s+Orange/i, 2], [/investigate\s+before it turns/i, 1],
@@ -48,7 +48,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     const g = guard(bot);
     const n = (k: string) => bot.count(objId(k));
     try {
-        // session 10: on a retry, the journal stage (GD_RESUME=0 = always from the top): skip the bartender, dye and hand in
+        // on a retry, the journal stage (GD_RESUME=0 = always from the top): skip the bartender, dye and hand in
         // only the colours still asked for, and enter the generals' talk loop at that stage
         let gs = 0;
         if (isResuming(bot) && process.env.GD_RESUME !== '0') {

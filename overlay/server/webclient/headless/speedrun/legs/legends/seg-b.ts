@@ -30,6 +30,11 @@ import { nav, npc, npcsOf, locAt, opLocGo, useOnLocGo, opNpcGo, msgsSince, inDia
 import * as locScene from '../../../loc-scene.js';
 import { PREREQ, MEET, type Seg, type SegCtx } from './common.js';
 import { isResuming, journalStage, readJournal, failHook } from '../qp/journal.js';
+import { barsFor, B_TRIP_RISK, B_RESTOCKS, roomDeposits, parkMarker } from './b-supply.js';
+import { ROUTE_PROTECT, QUEST_UNIQUE } from '../qp/route/route-keep.js';
+import { bRoomPlan, nonCurProtect, B_C_LATER } from './c-room.js';
+import { islandWalk, bStep8Plan, gateAnswers, gateTryAgain, gateMaxTries } from './b-resume.js';
+import { caveArea, type CaveArea } from './cave-areas.js';
 
 const UNGADULU = 929, GUJUO = 928, NEZIK = 934;
 const L = {
@@ -46,6 +51,7 @@ const GEMS: Array<[string, number, number]> = [
 const PRAYER_POTS = [143, 141, 139, 2434];   // 1..4 dose prayer restore (lowest first)
 /** open jungle inside the kharazi_jungle zone (z <= 2935) where Gujuo can walk up to us (bullroarer.rs2) */
 const GUJUO_SPOT = { x: 2800, z: 2926 };
+const GUJUO_AT = () => GUJUO_SPOT;   // legends-lock: out of reach of another bot's Gujuo at the totem pole
 const JUNGLE = new Set([2887, 2889, 2890, 2892, 2893]);
 const IN_CAVE = () => (b: SpeedBot) => b.tile().z > 9000;
 
@@ -74,7 +80,7 @@ export const SEG_B: Seg = {
 export const B_SHARKS = 4;
 /** 318a: below this many sharks (and hurt by 25+) after the blessing, the helper tops sharks up before the dungeon */
 export const B_FOOD_MIN = Number(process.env.LG_B_FOOD_MIN ?? 2);
-/** fix 417 ( acct9, --existing hard-full, Legends attempt 2: B fought Nezikchened with sharks=0, hp 40 -> 25,
+/** (live: Legends attempt 2: B fought Nezikchened with sharks=0, hp 40 -> 25,
  *  then C walked the jungle at hp 20). 318a topped food up only when BOTH sharks < 2 AND hp < level-25, so a bot with 1 shark
  *  and hp 80 went into the dungeon (strength gate 8 x2, crevice/jagged wall 5 each: quest_legends.rs2:348/509/615) and met
  *  the demon with nothing. Content (quest_legends.npc [nezikchened]): att 165, str 168 (max hit 18), 150 hp, attackrate 5,
@@ -86,16 +92,18 @@ export const B_FOOD_MIN = Number(process.env.LG_B_FOOD_MIN ?? 2);
  *  top-up of sharks already held fetched nothing, the belt meeting's included);
  *  (b) a hard gate before the fire wall: hp >= max(60, 70%), >= 2 sharks, a prayer potion or prayer >= 40, else out of the
  *  cave, restock, refill the bowl, back in (no helper: fail = the Runner's fail safe, never a fight on no food).
- *  LG_B_SAFE=0 reverts all of fix 417. TEST: LG_B_SAFE_TEST=food (drops all sharks after the blessing) / =nez (drops all
+ *  LG_B_SAFE=0 reverts all of an earlier fix. TEST: LG_B_SAFE_TEST=food (drops all sharks after the blessing) / =nez (drops all
  *  sharks but 1 before the fire wall). */
 export const B_SAFE = process.env.LG_B_SAFE !== '0';
 export const B_NEZ_SHARKS = Number(process.env.LG_B_NEZ_SHARKS ?? 4);
 /** helper mode: prayer potions held after the anvil meeting (the helper's B list carries the extra one; LG_B_PRAYER) */
 export const B_POTS = 2;
+/** held sharks the belt room plan may shed (eat if hurt, else drop) for the must-have quest kit (the floor) */
+export const B_SHARK_FLOOR = Number(process.env.LG_B_SHARK_FLOOR ?? 2);
 /** helper mode: the anvil-trip kit = the quest kit with law topped up to 4 (wall 2 + E's Camelot 1 + 1 spare; lge2 reached E
  *  with none) + sharks to B_SHARKS (topped up in the free slots) */
 export const SEG_B_HELPER_LAW = 4;
-/** session 11 helper W, W2 (fork qye03 'B: out of gold bars': ONE "You make a mistake forging the bowl." with the kit's 2 bars).
+/** helper W, W2 ('B: out of gold bars': ONE "You make a mistake forging the bowl." with the kit's 2 bars).
  *  quest_legends.rs2 make_golden_bowl: needs 2 bars; stat_random(smithing, 31, 256) fails ~9% at smithing 89, and a failure
  *  eats 1 bar (121/256) or 2 (135/256). 2 bars = one try (~9% fail -> a ~500 t retry with a 2nd helper trip); +2 spare bars
  *  (4) leave >= 2 tries (fail ~0.7%). The helper carries them (route-legs legends stock + B send list); the belt meeting takes
@@ -103,6 +111,16 @@ export const SEG_B_HELPER_LAW = 4;
 export const B_SPARE_BARS = process.env.LG_B_SPARE_BARS === '0' ? 0 : Number(process.env.LG_B_SPARE_BARS ?? 2) || 0;
 /** W2: carried leftovers no Legends step uses (Sea Slug torch/sticks/glass, pearls): dropped at the belt meeting for the spare bars */
 const B_ROOM_JUNK = ['broken_glass', 'damp_sticks', 'dry_sticks', 'torch_lit', 'bigoysterpearls'];
+/** fix: never banked to make room at the belt (B..E use them; existing-lib's legends keep + C's meeting kit + E's runes) */
+const B_KEEP_ALWAYS = ['shark', 'rune_scimitar', 'rune_axe', 'machette', 'bullroarer', 'thkaramjamap', 'thkaramjamapcomp', 'lockpick', 'hammer', 'rune_pickaxe',
+    'lawrune', 'soulrune', 'mindrune', 'earthrune', 'coins', 'spade',
+    'goldbowl_empty', 'goldbowlbless_empty', 'goldbowlbless_pure', 'reed_hollow', 'book_of_binding', 'yommiseeds', 'yommiseeds_germ'];
+/** fix: (sim lgb3: a resumed prep's resumeTopUp filled the pack with C's meeting kit, the B kit had 'free 6 for 13' with
+ *  all of it protected): C's kit is fetched again at C's own bank meeting (existing-lib: SEG_C_MEET + E's air/law), so B's
+ *  belt bank visit may bank it for room even though the route protect set holds it (it is the CURRENT leg's carry) */
+// (B_C_LATER moved to c-room.ts, 11-07B)
+/** the CURRENT smithing level (stat_random reads the boostable level); LG_B_BAR_SMITH=<n> overrides the budget's level (tests) */
+const bSmithOf = (bot: SpeedBot) => Number(process.env.LG_B_BAR_SMITH ?? 0) || bot.stat('smithing').cur;
 export const SEG_B_RESUPPLY = [
     { name: 'gold_bar', n: 2 }, { name: 'hammer', n: 1 }, { name: 'lockpick', n: 1 }, { name: 'rune_pickaxe', n: 1 },
     { name: 'soulrune', n: 1 }, { name: 'mindrune', n: 1 }, { name: 'earthrune', n: 1 }, { name: 'lawrune', n: 2 },
@@ -121,6 +139,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     const fail = (s: string): never => { throw new Error(`B: ${s} at ${JSON.stringify(bot.pos())} msgs: ${msgs(t0).slice(-4).join(' | ')}`); };
     const loc = (k: keyof typeof L) => { const [id, x, z] = L[k]; return locAt(id, x, z, 0); };
     const me = () => bot.tile();
+    const bSmith = () => bSmithOf(bot);
 
     /** Resume pages / answer choices (first matching regex) until done. Unmatched choice: log once and fail. */
     const dlg = async (label: string, done: () => boolean, answers: RegExp[], maxTicks = 60): Promise<boolean> => {
@@ -159,35 +178,39 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         }
         if (!done() && !(stopOnDialog && inDialog(bot))) fail(label);
     };
-    // fix 415 helpers: the x=2816 belt column (helper mode) and 'am I inside the Kharazi jungle'
+    // helpers: the x=2816 belt column (helper mode) and 'am I inside the Kharazi jungle'
     const COL0 = ctx.helper ? 2816 : 2795, IN_Z0 = ctx.helper ? 2936 : 2938, OUT_Z0 = ctx.helper ? 2940 : 2943;
     const insideJungle = () => { const t = me(); return t.z <= 2941 && t.x >= 2760 && t.x <= 2900; };
     /** travel to the belt meeting (2816,2947) with the route planner (needs a glory in the pack: no ship edge to that target), then
      *  drop the travel glory (it would cost the slot the spare gold bars need; a charged glory is droppable) */
     const reachBeltFromOutside = async () => {
-        log(`415: B is outside the jungle at ${JSON.stringify(me())}: travel to the belt meeting ${MEET.B.x},${MEET.B.z}`);
+        log(`B is outside the jungle at ${JSON.stringify(me())}: travel to the belt meeting ${MEET.B.x},${MEET.B.z}`);
         const { travelTo } = await import('../qp/route/route-lib.js');
         const tr = await travelTo(bot, { x: MEET.B.x, z: MEET.B.z, level: 0 }, new Set<string>(), { near: 2, tag: 'legends-B', maxTicks: 900 });
-        log(`415: travel ${tr.ok ? 'OK' : 'short'} (${tr.how}, ${tr.ticks} t, est ${tr.est})`);
-        if (!tr.ok && cheb(me(), MEET.B) > 3) fail(`415: travel to the belt meeting failed (${tr.how}, ${tr.ticks} t)`);
+        log(`travel ${tr.ok ? 'OK' : 'short'} (${tr.how}, ${tr.ticks} t, est ${tr.est})`);
+        if (!tr.ok && cheb(me(), MEET.B) > 3) fail(`travel to the belt meeting failed (${tr.how}, ${tr.ticks} t)`);
         // core's glory guard refuses every glory drop (SR_GLORY_GUARD); this one is deliberate: lift the guard for the drop only
         // LG_B_KEEP_GLORY=1 (set by legs/qp/route/existing-lib.ts only): the BANK is the belt helper there, and the
         // bank round trip from the belt needs this glory (sim l2: dropped here -> 'no reachable bank from (2816,2947)' x2)
-        if (process.env.LG_B_KEEP_GLORY === '1') { log('415: travel glory kept (F2: the bank trip from the belt needs it)'); return; }
+        if (process.env.LG_B_KEEP_GLORY === '1') { log('travel glory kept (the bank trip from the belt needs it)'); return; }
         const guard0 = bot.gloryGuard; bot.gloryGuard = false;
         try {
             for (const g of ['amulet_of_glory_4', 'amulet_of_glory_3', 'amulet_of_glory_2', 'amulet_of_glory_1', 'amulet_of_glory']) {
                 for (let k = 0; k < 3 && bot.count(g) > 0; k++) { const n0 = bot.count(g); bot.dropItem(objId(g), bot.slot(g)); bot.queueFlush(); await bot.tick(1); if (bot.count(g) >= n0) break; }
             }
         } finally { bot.gloryGuard = guard0; }
-        log(`415: travel glory dropped (${bot.inv().some(sl => /^amulet_of_glory/.test(objDebugName(sl.obj))) ? 'STILL HELD' : 'gone'}); pack ${bot.inv().length}/28`);
+        log(`travel glory dropped (${bot.inv().some(sl => /^amulet_of_glory/.test(objDebugName(sl.obj))) ? 'STILL HELD' : 'gone'}); pack ${bot.inv().length}/28`);
     };
+    const RESUME_ENTRY = process.env.LG_B_RESUME_ENTRY !== '0', GATE_RETRY = process.env.LG_B_GATE_RETRY !== '0';
     const walk = async (x: number, z: number, near = 0, maxTicks = 400) => {
+        // fix (LIVE: 'walk to 2781,2933: no route (island) at (2653,2957)' after ~6 replans of 1.4-2.1 s
+        // navFindPath each): a walk across islands can only end 'no route (island)': fail once, before any path search
+        if (RESUME_ENTRY && islandWalk(me(), { x, z })) fail(`walk to ${x},${z}: no route (island, pre-check: no path search)`);
         const r = await bot.walkTo(x, z, { near, maxTicks });
         if (cheb(me(), { x, z }) > Math.max(near, 1)) log(`walk to ${x},${z} short: ${JSON.stringify(r)}`);
         if (!r.ok && cheb(me(), { x, z }) > Math.max(near, 1)) fail(`walk to ${x},${z}: ${r.message ?? ''}`);
     };
-    // chopLine (moved up from the anvil block, same code): fix 415 needs it at the segment entry
+    // chopLine (moved up from the anvil block, same code): an earlier fix needs it at the segment entry
     const chopLine = async (label: string, col: number, toZ: number) => {
         const dz = Math.sign(toZ - me().z);
         let blocked = 0;
@@ -218,7 +241,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     const held = (o: string) => bot.count(o) > 0;
     /** jungle chops hand out logs (jungle_tree.rs2:131): drop everything that is not ours (keeps the slots for reed/bowl/book) */
     // junk = jungle logs + A's leftovers (papyrus, charcoal) + the tutorial kit. Everything else (quest items, coins) is kept, and
-    // so are the tutorial-kit runes the quest kit itself needs (mind, earth): a live trainee may carry the kit in from the start.
+    // so are the tutorial-kit runes the quest kit itself needs (mind, earth): a live account may carry the kit in from the start.
     const KIT_NAMES = new Set(SEG_B_RESUPPLY.map(i => i.name));
     const JUNK = [...KIT_JUNK.filter(n => !KIT_NAMES.has(n)), 'logs', 'papyrus', 'charcoal'];
     let junkDropped = false;
@@ -233,35 +256,75 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         const kit = SEG_B_RESUPPLY.map(i => i.name === 'lawrune' ? { ...i, n: SEG_B_HELPER_LAW } : i);
         const miss = () => kit.filter(i => bot.count(i.name) < i.n).map(i => ({ name: i.name, n: i.n - bot.count(i.name) }));
         const slots = () => miss().reduce((n, i) => n + (/rune$/.test(i.name) ? (bot.count(i.name) > 0 ? 0 : 1) : i.n), 0);
-        // fix 289 TEST: LG_B_SPARE_ROOM_TEST=1 drops the Sea Slug leftovers + staff first = qx33m's pack (11/28, 4 sharks, none
+        // TEST: LG_B_SPARE_ROOM_TEST=1 drops the Sea Slug leftovers + staff first = a sim run's pack (11/28, 4 sharks, none
         // of them held), so the spare-bar shark branch below runs as it would have there
         if (process.env.LG_B_SPARE_ROOM_TEST === '1') {
             for (const n of [...B_ROOM_JUNK, 'staff_of_air']) for (let k = 0; k < 3 && bot.count(n) > 0; k++) { bot.dropItem(objId(n), bot.slot(n)); bot.queueFlush(); await bot.tick(1); }
-            log(`289 TEST: leftovers dropped, pack ${bot.inv().length}/28 sharks ${bot.count('shark')}`);
+            log(`TEST: leftovers dropped, pack ${bot.inv().length}/28 sharks ${bot.count('shark')}`);
         }
-        // fix 315 TEST (LG_B_KIT_TEST=1; run with SR_HELPER_FOOD=8 so the helper holds more sharks than fit): qx71m's pack at
+        // TEST (LG_B_KIT_TEST=1; run with SR_HELPER_FOOD=8 so the helper holds more sharks than fit): a sim run's pack at
         // the belt = leftovers + staff + ALL sharks gone, one prayer potion kept (7/28): the helper's 'all' sharks + the pot
-        // overflow the pack; before fix 315 the trade looped 'timeout' (the pot counted 0 slots)
+        // overflow the pack; before an earlier fix the trade looped 'timeout' (the pot counted 0 slots)
         if (process.env.LG_B_KIT_TEST === '1') {
             for (const n of [...B_ROOM_JUNK, 'staff_of_air', 'shark']) for (let k = 0; k < 8 && bot.count(n) > 0; k++) { bot.dropItem(objId(n), bot.slot(n)); bot.queueFlush(); await bot.tick(1); }
-            log(`315 TEST: pack ${bot.inv().length}/28 sharks ${bot.count('shark')} pots ${bot.inv().filter(x => PRAYER_POTS.includes(x.obj)).length}`);
+            log(`TEST: pack ${bot.inv().length}/28 sharks ${bot.count('shark')} pots ${bot.inv().filter(x => PRAYER_POTS.includes(x.obj)).length}`);
         }
         for (let k = 0; k < 8 && bot.free() < slots() && bot.count('shark') > 3; k++) {
             const sl = bot.slot('shark');
             if (bot.stat('hitpoints').cur < bot.stat('hitpoints').level - 20) bot.opHeld1(objId('shark'), sl); else bot.dropItem(objId('shark'), sl);
             bot.queueFlush(); await bot.tick(2);
         }
-        // session 8 (allchaos fork qt45fm: 'no room for the quest kit at the belt meeting (free 13 < 15)' with jungle logs from
+        // ('no room for the quest kit at the belt meeting (free 13 < 15)' with jungle logs from
         // the machete hacking still held): drop the junk (logs, papyrus, charcoal...) first, then sharks above 2. LG_B_ROOM=0 reverts.
         if (bot.free() < slots() && process.env.LG_B_ROOM !== '0') {
             await dropJunkSure(); dropJunk(); await bot.tick(2);
-            // fork qt45hm: free 14 for 15 with a staff of air held from earlier legs (no Legends step uses a staff)
+            // a sim run: free 14 for 15 with a staff of air held from earlier legs (no Legends step uses a staff)
             for (const n of ['staff_of_air', 'staff_of_water', 'staff_of_earth', 'staff_of_fire', 'staff']) if (bot.free() < slots() && bot.count(n) > 0) { bot.dropItem(objId(n), bot.slot(n)); bot.queueFlush(); await bot.tick(2); }
-            for (let k = 0; k < 8 && bot.free() < slots() && bot.count('shark') > 2; k++) { const sl = bot.slot('shark'); bot.dropItem(objId('shark'), sl); bot.queueFlush(); await bot.tick(2); }
+            // fix: with the bank as helper the sharks stay (sim lgb5: dropped to 2 here -> a 417 food trip later); the bank
+            // room plan below sheds them only if nothing else makes room
+            for (let k = 0; k < 8 && bot.free() < slots() && bot.count('shark') > 2 && process.env.LG_B_BANK_KIT !== '1'; k++) { const sl = bot.slot('shark'); bot.dropItem(objId('shark'), sl); bot.queueFlush(); await bot.tick(2); }
             log(`belt meeting room: free ${bot.free()} for ${slots()}`);
         }
-        if (bot.free() < slots()) fail(`helper mode: no room for the quest kit at the belt meeting (free ${bot.free()} < ${slots()})`);
-        // fix 421 ( acct25, --existing hard-full: B began 'pack 11/28 sharks=3 hp=51 pr=0', no prayer potion;
+        // fix: (Legends retry: 'helper mode: no room for the quest kit' after 223 t): with the
+        // BANK as the helper (LG_B_BANK_KIT=1) the meeting IS a bank visit: bank held stacks no Legends step and no protected
+        // set needs (route-keep: current leg + in-progress quests; + the kit, fight food, potions,
+        // jewellery) instead of failing; still short -> park 'waiting: supply/slots' (exit 77, no try burned). LG_B_BANK_ROOM=0 reverts.
+        const bankKit = process.env.LG_B_BANK_KIT === '1';
+        let roomDep: string[] = [];
+        // room wanted on the bank visit: the kit + the 417 glory slot + the trip's spare bars + 1 potion (the 421 plan below fills
+        // what is there; only the kit + glory are a must)
+        const glSlot = bankKit && process.env.SR_BANKC_GLORY !== '0' && ['amulet_of_glory_3', 'amulet_of_glory_2', 'amulet_of_glory_1'].some(g => bot.count(g) > 0) && !(bot.count('amulet_of_glory_4') > 0) ? 1 : 0;
+        const wantRoom = () => slots() + glSlot + (B_SPARE_BARS > 0 ? Math.max(0, barsFor(bSmith(), B_TRIP_RISK) - Math.max(2, bot.count('gold_bar'))) : 0) + 1;
+        if (bot.free() < wantRoom() && bankKit && process.env.LG_B_BANK_ROOM !== '0') {
+            const must = slots() + glSlot;
+            let dep: string[], freed: number, shed: number, fits: boolean, short: number;
+            if (process.env.LG_B_ROOM2 !== '0') {
+                // (LIVE: 'free 2 + ... bankable < ...': the protect set was the whole route map incl. every
+                // 'cur:legends' name + every glory/potion): C's room rule (c-room.ts bRoomPlan). LG_B_ROOM2=0 = the plan.
+                const prot = nonCurProtect(ROUTE_PROTECT.get(bot)?.entries() ?? []);
+                const packN = bot.inv().map(sl => objDebugName(sl.obj));
+                const p = bRoomPlan({ slots: packN, free: bot.free(), must, want: wantRoom() - must, kit: [...KIT_NAMES], protect: prot, potsKeep: B_POTS, sharkFloor: B_SHARK_FLOOR });
+                ({ deposit: dep, freed, sharkShed: shed, fits, short } = p);
+                log(`belt room: free ${bot.free()} for ${slots()} kit + ${glSlot} glory (want ${wantRoom()}): banking ${dep.join(',') || '-'} (+${freed}), shed ${shed} shark(s) -> ${fits ? 'fits' : `SHORT ${short}`}; pack ${packN.join(',')}`);
+            } else {
+                const prot = new Set<string>([...(ROUTE_PROTECT.get(bot)?.keys() ?? []), ...KIT_NAMES, ...(QUEST_UNIQUE.legends ?? []), ...B_KEEP_ALWAYS]);
+                const isProt = (n: string) => !B_C_LATER.includes(n) && (prot.has(n) || /^amulet_of_glory|^necklace_of_minigames|prayerrestore$|^[1-4]dose/.test(n));
+                const heldN = bot.inv().map(sl => ({ name: objDebugName(sl.obj), slots: 1 })).filter(h => !isProt(h.name));
+                const r = roomDeposits(heldN, new Set(), wantRoom() - bot.free());
+                dep = r.deposit; freed = r.freed; shed = Math.max(0, Math.min(bot.count('shark') - 2, must - bot.free() - freed));
+                fits = bot.free() + freed + shed >= must; short = Math.max(0, must - bot.free() - freed - shed);
+                log(`belt room: free ${bot.free()} for ${slots()} kit + ${glSlot} glory (want ${wantRoom()}): banking ${dep.join(',') || '-'} (+${freed} slots)`);
+            }
+            roomDep = dep;
+            if (!fits) fail(`helper mode: no room for the quest kit at the belt meeting (free ${bot.free()} + ${freed} bankable + ${shed} sharks < ${must}; the rest is needed or protected; pack ${bot.inv().map(s => objDebugName(s.obj)).join(',')}) ${parkMarker([{ name: 'free_slots', n: short }])}`);
+            for (let k = 0; k < shed && bot.count('shark') > 0; k++) {
+                const n0 = bot.count('shark'), sl = bot.slot('shark');
+                if (bot.stat('hitpoints').cur < bot.stat('hitpoints').level - 20) bot.opHeld1(objId('shark'), sl); else bot.dropItem(objId('shark'), sl);
+                bot.queueFlush(); await bot.until(() => bot.count('shark') < n0, 3);
+            }
+        }
+        else if (bot.free() < slots()) fail(`helper mode: no room for the quest kit at the belt meeting (free ${bot.free()} < ${slots()})`);
+        // (live: B began 'pack 11/28 sharks=3 hp=51 pr=0', no prayer potion;
         // the belt meeting below fits food only in the slots LEFT after the 16-slot quest kit, the spare bars and a 1-slot
         // reserve, capped at B_SHARKS (4) total: 0-1 shark and 0-1 pot came, hp stayed 51, and the 417 check before the dungeon
         // had to restock - a 2nd glory trip, chop out/in). With the BANK as the helper (--existing, LG_B_BANK_KIT=1 from
@@ -271,37 +334,48 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         if (process.env.LG_B_BANK_KIT === '1') {
             const potsIn = () => bot.inv().filter(x => PRAYER_POTS.includes(x.obj)).length;
             const potW = Math.max(0, B_POTS - potsIn()), sharkW = Math.max(0, B_NEZ_SHARKS - bot.count('shark'));
-            const spareW = Math.max(0, B_SPARE_BARS - Math.max(0, bot.count('gold_bar') - 2));
-            const deposit: string[] = [];
-            const room = () => bot.free() + deposit.filter(d => bot.count(d) > 0).length - slots();
+            // fix: the bars for this trip from the bot's own smithing (b-supply.ts: smithing 50 fails a try 44%); the
+            // anvil restocks from the bank if they run out. B_SPARE_BARS=0 (LG_B_SPARE_BARS=0) = the kit's 2 only.
+            const barT = B_SPARE_BARS > 0 ? barsFor(bSmith(), B_TRIP_RISK) : 2;
+            const spareW = Math.max(0, barT - Math.max(2, bot.count('gold_bar')));
+            const deposit: string[] = [...roomDep];
+            // (sim r-lgc4 retry: 'room 1', then the helper's 417 rule added a glory, the kit no longer fitted and the bank
+            // visit banked the held quest kit): a held glory below 4 charges brings a fresh one on this trip = one slot less
+            const gl417 = process.env.SR_BANKC_GLORY !== '0' && ['amulet_of_glory_3', 'amulet_of_glory_2', 'amulet_of_glory_1'].some(g => bot.count(g) > 0)
+                && !(bot.count('amulet_of_glory_4') > 0) ? 1 : 0;
+            const room = () => { const ids = new Set(deposit.map(d => { try { return objId(d); } catch { return -1; } })); return bot.free() + bot.inv().filter(sl => ids.has(sl.obj)).length - slots() - gl417; };
             for (const n of B_ROOM_JUNK) if (room() < potW + sharkW && bot.count(n) > 0) { bot.dropItem(objId(n), bot.slot(n)); bot.queueFlush(); await bot.tick(1); }
-            for (const d of ['stafforb', 'airrune']) if (room() < potW + sharkW && bot.count(d) > 0) deposit.push(d);
+            for (const d of ['stafforb', 'airrune']) if (room() < potW + sharkW && bot.count(d) > 0 && !deposit.includes(d)) deposit.push(d);
+            // fix: order: 1 potion, sharks to 3 (the 417 floor), the bars (needed first; the leftovers are dropped after the
+            // bowl), then the rest of the sharks and the 2nd potion (the 417 check before the dungeon tops food up anyway)
             let left = Math.max(0, room());
             const pot1 = Math.min(potW, 1, left); left -= pot1;
-            const sharks = Math.min(sharkW, left); left -= sharks;
+            const sh1 = Math.min(sharkW, Math.max(0, 3 - bot.count('shark')), left); left -= sh1;
+            const spare = Math.min(spareW, left); left -= spare;
+            const sh2 = Math.min(sharkW - sh1, left); left -= sh2;
+            const sharks = sh1 + sh2;
             const pot2 = Math.min(potW - pot1, left); left -= pot2;
-            const spare = Math.min(spareW, left);
             const want = [...miss(), ...(pot1 + pot2 > 0 ? [{ name: '4doseprayerrestore', n: pot1 + pot2 }] : []), ...(sharks > 0 ? [{ name: 'shark', n: sharks }] : [])];
             if (spare > 0) { const g = want.find(i => i.name === 'gold_bar'); if (g) g.n += spare; else want.push({ name: 'gold_bar', n: spare }); }
             const hp0 = bot.stat('hitpoints').cur, pr0 = bot.stat('prayer').cur, hpMax0 = bot.stat('hitpoints').level;
             // the bank visit (existing.ts BankHelper) eats/drinks from the bank first: hp to >= level-10, prayer to >= 45 for the
             // blessing (Gujuo needs 42; a higher prayer fails his roll more often, gujuo.rs2 stat_random(prayer, 80, 250))
-            log(`421 B kit plan: room ${room()} after the quest kit (${slots()} slots${deposit.length ? `, banking ${deposit.join(',')}` : ''}): pots +${pot1 + pot2}, sharks +${sharks}, spare bars +${spare}; eat/drink at the bank (hp ${hp0}/${hpMax0} prayer ${pr0})`);
+            log(`B kit plan: room ${room()} after the quest kit (${slots()} slots${deposit.length ? `, banking ${deposit.join(',')}` : ''}): pots +${pot1 + pot2}, sharks +${sharks}, spare bars +${spare} (bars ${barT} for smithing ${bSmith()}); eat/drink at the bank (hp ${hp0}/${hpMax0} prayer ${pr0})`);
             if (!want.length) return;   // (a resume holding the whole kit: no trip; the 417 check before the dungeon decides)
             (bot as any).srBankPrep = { food: 'shark', heal: 20, hpTo: hpMax0 - 10, prayTo: 45, deposit, label: 'legends B belt' };
             const ok = await ctx.helper!.meet(MEET.B, want, 'legends B belt');
             delete (bot as any).srBankPrep;
             await bot.tick(1);
             log(`B kit: ${ok ? 'OK' : 'FAILED'}; sharks ${bot.count('shark')}/${B_NEZ_SHARKS} pots ${potsIn()}/${B_POTS} hp ${bot.stat('hitpoints').cur}/${hpMax0} (was ${hp0}) prayer ${bot.stat('prayer').cur} (was ${pr0}) gold bars ${bot.count('gold_bar')} pack ${bot.inv().length}/28`);
-            if (miss().length) fail(`helper mode: quest kit incomplete at the belt meeting: ${miss().map(i => i.name).join(',')}`);
+            if (miss().length) fail(`helper mode: quest kit incomplete at the belt meeting: ${miss().map(i => i.name).join(',')} ${parkMarker(miss())}`);
             return;
         }
         // + sharks up to B_SHARKS in the slots left (lgr2: A's Gujuo fights ate all 4 carried sharks; B then ran on 0 to hp 30)
-        // session 11 (sim qv10m DIED to Nezikchened: the bowl blessing drank the only prayer potion, the summon drains prayer to
+        // (sim a sim run DIED to Nezikchened: the bowl blessing drank the only prayer potion, the summon drains prayer to
         // ~0, Protect from Melee was off for the whole fight): a 2nd prayer potion at this meeting, before the sharks.
         // LG_B_PRAYER=0 reverts.
         const potsHeld = () => bot.inv().filter(x => PRAYER_POTS.includes(x.obj)).length;
-        // session 11 fix 339 (qx121 forks qzm43 DIED to Nezikchened at prayer 0, qzm49 'prayer below 42 and no prayer potion for
+        // (a sim run forks a sim run DIED to Nezikchened at prayer 0, a sim run 'prayer below 42 and no prayer potion for
         // the bowl blessing'): a fork/resume is 'retrying' (route.ts:585) and keeps the Sea Slug leftovers + staff, B began 16/28,
         // the belt had free 15 for 15 -> pots 0; the junk drop below made room for the spare bars only, the one pot (4 doses)
         // went on the blessing. Room for the missing pots now comes from the leftovers too (pots before spares). LG_B_POT_ROOM=0 reverts.
@@ -316,16 +390,16 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
             for (const n of B_ROOM_JUNK) if (bot.free() < roomTo && bot.count(n) > 0) { bot.dropItem(objId(n), bot.slot(n)); bot.queueFlush(); await bot.tick(1); }
         }
         const pots = potRoomOn ? potsFit() : pots0;
-        // session 11 fix 289 (LG_B_SPARE_ROOM): qx33m 'B: out of gold bars' with 263b on: 'spare gold bars: +1' only (main
-        // arrived with 4 sharks, pack 11/28: kit 15 + 1 pot + 1 spare = 28/28; qx36/qx38 the same +1), the one mistake ate
+        // (LG_B_SPARE_ROOM): a sim run 'B: out of gold bars' with 263b on: 'spare gold bars: +1' only (main
+        // arrived with 4 sharks, pack 11/28: kit 15 + 1 pot + 1 spare = 28/28; sim runs the same +1), the one mistake ate
         // 2 bars (135/256) -> 1 left. CONFIRMED from the log. 3 bars fail ~5%, 4 ~0.7%. Fix: when the spares do not fit, give
-        // up sharks above 3 for them (eaten if hurt >= 20, else dropped; qx34m/qx37m ran B on 3 and 1 sharks). LG_B_SPARE_ROOM=0 reverts.
+        // up sharks above 3 for them (eaten if hurt >= 20, else dropped; sim runs ran B on 3 and 1 sharks). LG_B_SPARE_ROOM=0 reverts.
         if (process.env.LG_B_SPARE_ROOM !== '0') {
             for (let k = 0; k < 4 && spareWant > 0 && bot.free() < slots() + pots + spareWant && bot.count('shark') > 3; k++) {
                 const sl = bot.slot('shark'), hurt = bot.stat('hitpoints').cur < bot.stat('hitpoints').level - 20;
                 if (hurt) bot.opHeld1(objId('shark'), sl); else bot.dropItem(objId('shark'), sl);
                 bot.queueFlush(); await bot.tick(2);
-                log(`289 spare-bar room: ${hurt ? 'ate' : 'dropped'} a shark (sharks ${bot.count('shark')}, free ${bot.free()})`);
+                log(`spare-bar room: ${hurt ? 'ate' : 'dropped'} a shark (sharks ${bot.count('shark')}, free ${bot.free()})`);
             }
         }
         const spare = Math.max(0, Math.min(spareWant, bot.free() - slots() - pots));
@@ -344,10 +418,10 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         const logs = objId('logs');
         for (let k = 0; k < 6 && bot.count(logs) > 0; k++) { dropJunk(); await bot.until(() => bot.count(logs) === 0, 3); }
     };
-    // fix 276a: tick of our last attack/eat (each pushes %action_delay forward, which the bullroarer needs 8 t clear of)
+    // tick of our last attack/eat (each pushes %action_delay forward, which the bullroarer needs 8 t clear of)
     let lastAct = -100;
     const eatIfLow = (lim: number) => { if (bot.stat('hitpoints').cur < lim && held('shark')) { bot.opHeld1(objId('shark'), bot.slot('shark')); bot.queueFlush(); lastAct = bot.tickCount; } };
-    // ---- fix 417 helpers (food/prayer floor; see B_SAFE) ----
+    // ---- an earlier fix helpers (food/prayer floor; see B_SAFE) ----
     const potsHeld = () => bot.inv().filter(x => PRAYER_POTS.includes(x.obj)).length;
     const hpNow = () => bot.stat('hitpoints').cur, hpMax = () => bot.stat('hitpoints').level;
     /** sharks to hold now: the fight reserve + the ones that heal the bot to near full (a shark heals 20) */
@@ -360,7 +434,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
             bot.opHeld1(objId('shark'), bot.slot('shark')); bot.queueFlush(); lastAct = bot.tickCount;
             await bot.until(() => bot.count('shark') < n0, 3); await bot.tick(1);
         }
-        if (bot.count('shark') < s0) log(`417 ${label}: ate ${s0 - bot.count('shark')} (hp ${h0} -> ${hpNow()}, sharks ${bot.count('shark')})`);
+        if (bot.count('shark') < s0) log(`${label}: ate ${s0 - bot.count('shark')} (hp ${h0} -> ${hpNow()}, sharks ${bot.count('shark')})`);
     };
     /** Nezikchened gate: safe to start the fight (hp, food, prayer for Protect from Melee) */
     const nezSafe = () => hpNow() >= Math.max(60, Math.floor(hpMax() * 0.7)) && bot.count('shark') >= 2 && (potsHeld() > 0 || bot.stat('prayer').cur >= 40);
@@ -368,24 +442,24 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     /** helper top-up from INSIDE the jungle (south of the x=COL belt): chop out, meet at MEET.B (--existing: a bank trip), eat
      *  up, chop back in. The chop empties a filled bowl (jungle_tree.rs2:34-49): the caller refills it. */
     const restock = async (label: string) => {
-        if (!ctx.helper) fail(`417 ${label}: unsafe (${stateStr()}) and no helper/bank to restock - not starting the fight`);
+        if (!ctx.helper) fail(`${label}: unsafe (${stateStr()}) and no helper/bank to restock - not starting the fight`);
         await dropJunkSure();
         const potWant = potsHeld() === 0 ? 1 : 0;
         const n = Math.max(1, Math.min(sharkNeed() - bot.count('shark'), bot.free() - 3 - potWant));   // slots kept for the reed, a jungle log, the bank trip's spare glory (existing.ts 417)
         const want = [{ name: 'shark', n }, ...(potWant ? [{ name: '4doseprayerrestore', n: 1 }] : [])];
-        log(`417 ${label}: restock ${want.map(i => `${i.name}x${i.n}`).join(',')} (${stateStr()})`);
+        log(`${label}: restock ${want.map(i => `${i.name}x${i.n}`).join(',')} (${stateStr()})`);
         await walk(COL, IN_Z); await chopLine(`jungle out (${label})`, COL, OUT_Z); await dropJunkSure();
         await walk(MEET.B.x, MEET.B.z, 1, 60);
         const ok = await ctx.helper!.meet(MEET.B, want, `legends B food (${label})`);
         await bot.tick(1);
         await eatUp(B_NEZ_SHARKS, label);
-        log(`417 ${label}: helper ${ok ? 'OK' : 'FAILED'}; ${stateStr()}`);
+        log(`${label}: helper ${ok ? 'OK' : 'FAILED'}; ${stateStr()}`);
         await walk(COL, OUT_Z, 0, 500); await chopLine(`jungle in (${label})`, COL, IN_Z); await dropJunkSure();
         mark(`food ${label}`);
     };
     /** per-fight record (proof logs): min hp and sharks left */
     const fightLog = (what: string, t: number, hp0: number, minHp: number, sh0: number) =>
-        log(`417 FIGHT ${what}: ${bot.tickCount - t} t, hp ${hp0} -> min ${minHp} -> ${hpNow()}, sharks ${sh0} -> ${bot.count('shark')}, pots ${potsHeld()}`);
+        log(`FIGHT ${what}: ${bot.tickCount - t} t, hp ${hp0} -> min ${minHp} -> ${hpNow()}, sharks ${sh0} -> ${bot.count('shark')}, pots ${potsHeld()}`);
 
     /** Kill the jungle animals (oomlie bird 48, jungle wolf 143, jungle savage 931) next to us. */
     // An animal the bullroarer angered (npc_retaliate) walks up and hits us (all three are melee). Attacker = an animal ADJACENT
@@ -393,14 +467,18 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     // damage in the last 6 t - the nearest animal within 3. Re-attack every 4 t, eat below 50 hp, Protect from Melee while
     // under attack if prayer allows (before the blessing it stays above 45: Gujuo needs >= 42). Ends 8 t after the last hit
     // with no adjacent attacker left.
-    const ANIMALS = [48, 143, 931];
-    // session 11 fix 353 (qx162m seed 9562 legends 'route: DIED' after a 393,449 t quest): a Jungle Savage stood DIAGONAL to us
+    // DEATH WINGS (LIVE: 'strength gate back retry 1..7/12 (strength 99)' hp 89 -> 33, 'hit 0 t ago', then LOW HP escape):
+    // m43_145.jm2 spawns 8 Death wings (npc 79, quest_legends.npc: level 83, huntrange 2) at x 2796-2811, z 9292-9308 - between the jagged
+    // wall and the strength gate. They hit the bot on the way back; each hit broke the gate op (7 failed forces at strength 99). The cave
+    // foes join the fight-off list, and the gate loops fight an attacker off before each try. LG_B_DEATHWING=0 reverts.
+    const ANIMALS = process.env.LG_B_DEATHWING !== '0' ? [48, 143, 931, 79] : [48, 143, 931];
+    // (a sim run seed 9562 legends 'route: DIED' after a 393,449 t quest): a Jungle Savage stood DIAGONAL to us
     // (npc 931@2797,2925, us 2798,2924, engine optrace 'steps 0 wp true' for ~345,000 t) facing us: no hit either way (hp 99, xp
     // flat). attackers() counts d <= 1 (Chebyshev) + the sticky face, so killAggressors never reached its !a break: 200 t per call
     // (j cap) x30 per swing (summonGujuo's pacing loop) x30 swings x16 bless tries, no total cap. Bless try 7 landed at +391,841 t
     // with the sharks and both prayer pots spent -> Nezikchened at hp 39 / prayer 0 -> dead. 353a: an attacker listed but no
     // damage taken and no xp gained for STALE_T t = a stalemate: that npc is ignored (until we take damage) and the fight ends.
-    // 353b: one summonGujuo call gives up after SUMMON_MAX t (fail -> module retry) instead of running unbounded.
+    // one summonGujuo call gives up after SUMMON_MAX t (fail -> module retry) instead of running unbounded.
     // LG_B_STALE=0 reverts both. TEST: LG_B_STALE_TEST=1 treats the first fight as a stalemate (its progress is ignored).
     const STALE = process.env.LG_B_STALE !== '0', STALE_T = 20, SUMMON_MAX = Number(process.env.LG_B_SUMMON_MAX ?? 2000);
     const staleNpc = new Set<number>();
@@ -409,22 +487,22 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     const attackers = () => npcsOf(bot, ANIMALS).filter(q => q.d <= 1 && !(STALE && staleNpc.has(q.idx)) && ((bot.npcs[q.idx] as any)?.faceEntity ?? -1) >= 32768);
     const killAggressors = async (label = 'animals') => {
         let last = -100, lastDmg = bot.damageTaken, lastHit = bot.tickCount, hits = 0;
-        let xpSeen = xpSum(), lastProg = bot.tickCount;   // fix 353a
+        let xpSeen = xpSum(), lastProg = bot.tickCount;
         const t = bot.tickCount, hp0 = hpNow(), sh0 = bot.count('shark');
         let minHp = hp0;
         const prayFloor = () => (bot.count('goldbowlbless_empty') + bot.count('goldbowlbless_pure') > 0 || held('book_of_binding') ? 1 : 45);
         for (let j = 0; j < 200 && !inDialog(bot); j++) {
-            if (bot.damageTaken > lastDmg) { lastHit = bot.tickCount; staleNpc.clear(); }   // fix 353a: a real hit un-ignores
+            if (bot.damageTaken > lastDmg) { lastHit = bot.tickCount; staleNpc.clear(); }   // a real hit un-ignores
             lastDmg = bot.damageTaken;
             const recent = bot.tickCount - lastHit < 6;
             const a = attackers()[0] ?? (recent ? npcsOf(bot, ANIMALS).filter(q => q.d <= 3)[0] : undefined);
             if (!a && bot.tickCount - lastHit >= 8) break;
-            // fix 353a: stalemate (an attacker listed, nothing landing either way for STALE_T t): ignore that npc, end the fight
+            // stalemate (an attacker listed, nothing landing either way for STALE_T t): ignore that npc, end the fight
             const xpNow = xpSum();
             if (xpNow > xpSeen || bot.tickCount === lastHit) { if (!staleTest) lastProg = bot.tickCount; xpSeen = xpNow; }
             if (STALE && a && bot.tickCount - lastProg >= STALE_T) {
                 staleNpc.add(a.idx); staleTest = false;
-                log(`${label}: fix 353 stalemate with npc ${a.idx} (type ${a.type}) at ${a.x},${a.z} d${a.d}: no hit either way for ${STALE_T} t - ignored`);
+                log(`${label}: stalemate with npc ${a.idx} (type ${a.type}) at ${a.x},${a.z} d${a.d}: no hit either way for ${STALE_T} t - ignored`);
                 break;
             }
             if (a && bot.tickCount - last >= 4) { bot.opNpc(a.idx, 2); bot.queueFlush(); last = bot.tickCount; lastAct = last; hits++; }
@@ -440,7 +518,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         if (hits && B_SAFE) fightLog(`animals (${label})`, t, hp0, minHp, sh0);
     };
 
-    // session 11 (audit: a retried B restarted at the cave rocks, and Ungadulu's/Gujuo's lines differ past their stages): on a
+    // (audit: a retried B restarted at the cave rocks, and Ungadulu's/Gujuo's lines differ past their stages): on a
     // retry, the stage the quest JOURNAL shows (legends_journal.rs2, first match = latest): 12 = Nezikchened (fire) slain -> B is
     // done; >= 8 (Gujuo asked for the water) -> steps 1-4 are skipped; then the bowl items gate steps 5-7. LG_JOURNAL=0 = as before.
     let jst = 5;
@@ -467,10 +545,10 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     }
     if (!bot.isWorn(SCIM)) fail('could not wield the rune scimitar');
     log(`scimitar worn; pack ${bot.inv().length}/28`);
-    // session 11 fix 354 (qx162m: the retry after B's death 'walk to 2816,2936: no route (island) at (2653,2957)' -> ROUTE STOPPED;
-    // = qyw01/qx81): a death keeps 3 items (pickaxe/scimitar/axe), the machete, bullroarer, map and the helper's quest kit are
+    // (the retry after B's death 'walk to 2816,2936: no route (island) at (2653,2957)' -> ROUTE STOPPED;
+    // = sim runs): a death keeps 3 items (pickaxe/scimitar/axe), the machete, bullroarer, map and the helper's quest kit are
     // gone. Off Karamja resumeHere is false (route-legs), the retry travels to the Legends' Guild, and B - which assumes it stands at
-    // A's jungle exit - walks to 2816,2936 inside the belt: an island to the walker (core travel island guard, fix 189), 250 t lost.
+    // A's jungle exit - walks to 2816,2936 inside the belt: an island to the walker (core travel island guard), 250 t lost.
     // It could not go on anyway: no machete = no jungle chop (jungle_tree.rs2), no bullroarer = no Gujuo, and the helper bank had
     // no 2nd kit ('bank edgeville lacks gold_bar x3, hammer x1 ...'). Fail at once with the real cause. LG_B_LOST=0 reverts.
     const lostTest = process.env.LG_B_LOST_TEST === '1';
@@ -479,7 +557,22 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     const missing = SEG_B_RESUPPLY.filter(i => bot.count(i.name) < i.n).map(i => ({ name: i.name, n: i.n - bot.count(i.name) }));
     // helper mode: the quest kit is first needed at the anvil (step 5, mainland): the helper brings it there (sent ahead now)
     // (a resume with a golden bowl held is past the anvil: the kit was delivered, its gold bars/hammer are spent)
-    if (bowlHeld() && jst >= 8) log(`resume past the anvil: no kit (${missing.map(i => i.name).join(',') || '-'} missing)`);
+    if (bowlHeld() && jst >= 8) {
+        // (LIVE: stage 8: 'resume past the anvil: no kit' -> gate2 -> 'useOnLocGo: soulrune not held', with the runes
+        // BANKED): only the anvil's gold bars + hammer are spent; the marked wall (runes) and the gem room still come unless the
+        const trial = process.env.LG_B_TRIAL_KIT === '0' || held('book_of_binding') ? [] : missing.filter(i => i.name !== 'gold_bar' && i.name !== 'hammer');
+        log(`resume past the anvil: no anvil kit; trial kit ${trial.map(i => `${i.name} x${i.n}`).join(',') || '-'} (book ${held('book_of_binding')})`);
+        if (trial.length) {
+            const slots = trial.reduce((n, i) => n + (/rune$/.test(i.name) ? 1 : i.n), 0);
+            // (LIVE: x2): a park marker, not a burned try: the route stops 'waiting: supply/slots' (LG_PARK) and the next prep makes room
+            if (bot.inv().length + slots > 28) fail(`no room for the trial kit: pack ${bot.inv().length} + ${slots} slots ${parkMarker([{ name: 'free_slots', n: bot.inv().length + slots - 28 }])}`);
+            if (!ctx.resupply) fail(`trial kit missing (${trial.map(i => i.name).join(',')}): not in the pack at a stage-8 resume (the prep's resumeTopUpFn pulls it from the bank) ${parkMarker(trial)}`);
+            await ctx.resupply!(trial);
+            await bot.tick(1);
+            const still = trial.filter(i => bot.count(i.name) < (SEG_B_RESUPPLY.find(x => x.name === i.name)?.n ?? 1)).map(i => i.name);
+            if (still.length) fail(`trial kit incomplete after hand-off: ${still.join(',')}`);
+        }
+    }
     else if (missing.length && ctx.helper) { ctx.helper.send(MEET.B, missing, 'legends B belt'); log(`helper mode: quest kit at the anvil (${missing.length} kinds)`); }
     else if (missing.length) {
         const slots = missing.reduce((n, i) => n + (/rune$/.test(i.name) ? 1 : i.n), 0);   // gold bars do not stack
@@ -491,16 +584,16 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         if (still.length) fail(`quest kit incomplete after hand-off: ${still.join(',')}`);
     }
     log(`kit ready; pack ${bot.inv().length}/28 sharks=${bot.count('shark')} hp=${bot.stat('hitpoints').cur}`);
-    // fix 421 TEST (sim only, registered by existing-lib under LG_B_THIN_TEST): the live acct25 start (3 sharks, no potion, low hp)
+    // TEST (sim only, registered by existing-lib under LG_B_THIN_TEST): the live start (3 sharks, no potion, low hp)
     if (process.env.LG_B_THIN_TEST && !bowlHeld()) await (globalThis as any).__lgBThinTest?.(bot, log);
 
     // ---- 1. the cave rocks -> crawl in
     const enterCave = async (label: string) => {
         const rock = loc('caveRock');
-        // fix 415: a B that starts OUTSIDE the jungle (a resumed run travels to the Legends' Guild first) has no
+        // a B that starts OUTSIDE the jungle (a resumed run travels to the Legends' Guild first) has no
         // walk route to the cave or the belt ('no route (island)'): travel to the belt meeting with the route planner (glory, as
         // the helper does), then chop IN through the x=2816 belt, and go on as if standing at A's exit. LG_B_OUTSIDE=0 reverts.
-        if (!insideJungle() && process.env.LG_B_OUTSIDE !== '0') { await reachBeltFromOutside(); await walk(COL0, OUT_Z0, 0, 500); await chopLine('jungle in (415)', COL0, IN_Z0); await dropJunkSure(); }
+        if (!insideJungle() && process.env.LG_B_OUTSIDE !== '0') { await reachBeltFromOutside(); await walk(COL0, OUT_Z0, 0, 500); await chopLine('jungle in', COL0, IN_Z0); await dropJunkSure(); }
         if (cheb(me(), { x: 2781, z: 2933 }) > 6) await walk(2781, 2933, 1);   // from A's exit (or the pool) to the cave rocks
         if (attackers().length) await killAggressors(label);
         for (let k = 0; k < 4 && !IN_CAVE()(bot); k++) {
@@ -520,6 +613,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         const fw = loc('fireWall');
         await walk(2787, 9326);
         let asked = false;
+          // main cavern; the shaman talks to nobody else meanwhile
         for (let k = 0; k < 3 && !asked; k++) {
             await act('investigate flames', () => opLocGo(bot, fw, 2), () => inDialog(bot), 30, 6, true);
             // mesbox | say | mesbox x2 | chatnpc (stage 7) | multi2 -> "Who are you?" | chatplayer | chatnpc x3 | multi2 -> close
@@ -528,22 +622,69 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         if (!asked) fail('ungadulu dialog');
         dismiss(bot); bot.queueFlush(); await bot.tick(1);
         mark('ungadulu');
+        
     }
 
     // ---- 3. out of the cave
+    // CAVE CLIMB-OUT (LIVE: attempt 1 stopped at the marked wall ('soulrune not held'); the retry at journal stage 8
+    // found IN_CAVE and went straight to leaveCave from (2777,9313): 'cave exit: I can't reach that!' x4). The exit (2773,9342) is only
+    // reachable from the main cavern; a resume deeper in walks step 10's way back first. Areas = cave-areas.ts (reach components;
+    // the gates are masked doors there, so z picks the side): gem room 221 -> marked wall out; marked-wall side 267 -> jagged wall;
+    // 312 (jagged south .. boulder3) -> strength gate back (z < 9314) / boulder3; 374 boulder2; 376 boulder1; 339 (lock tunnel + east
+    // tunnel) -> lockpick gate back (z < 9332) / crevice. LG_B_CLIMBOUT=0 reverts.
+    const climbOut = async () => {
+        if (process.env.LG_B_CLIMBOUT === '0' || !IN_CAVE()(bot)) return;
+        const at = (k: CaveArea) => caveArea(me().x, me().z) === k;
+        if (at('main')) return;
+        log(`climb-out: in the cave off the main cavern at ${me().x},${me().z}: back to the exit`);
+        for (let step = 0; step < 12 && !at('main'); step++) {
+            const p0 = `${me().x},${me().z}`;
+            if (at('gem')) {
+                const outDone = () => me().x >= 2780 && me().z >= 9305;
+                await act('climb-out: marked wall out', () => opLocGo(bot, loc('markOut'), 1), () => inDialog(bot) || outDone(), 40, 6, true);
+                await dlg('climb-out: marked out box', outDone, [], 15);
+            } else if (at('wall')) {
+                await walk(2789, 9296);
+                await act('climb-out: jagged wall back', () => opLocGo(bot, loc('jagged'), 2), () => me().z <= 9295, 30, 8);
+            } else if (at('south') && me().z < 9314) {
+                if (bot.stat('hitpoints').cur < 20 && held('shark')) { eatIfLow(20); await bot.tick(2); }
+                await walk(2809, 9313, 1);
+                await act('climb-out: strength gate back', () => opLocGo(bot, loc('strGate'), 1), () => inDialog(bot) || me().z >= 9314, 40, 8, true);
+                await dlg('climb-out: force doors back', () => me().z >= 9314 && bot.chatModalId === -1, gateAnswers(true, GATE_RETRY), 40);
+            } else if (at('south')) {
+                await act('climb-out: boulder3 back', () => opLocGo(bot, loc('boulder3'), 1), () => me().z >= 9321, 60, 6);
+            } else if (at('b2')) {
+                await act('climb-out: boulder2 back', () => opLocGo(bot, loc('boulder2'), 1), () => me().z >= 9325, 60, 6);
+            } else if (at('b1')) {
+                await act('climb-out: boulder1 back', () => opLocGo(bot, loc('boulder1'), 1), () => me().z >= 9329, 60, 6);
+            } else if (at('east') && me().z < 9332) {
+                await act('climb-out: lockpick gate back', () => opLocGo(bot, loc('lockGate'), 1), () => inDialog(bot) || me().z >= 9332, 40, 8, true);
+                await dlg('climb-out: lever', () => me().z >= 9332 && bot.chatModalId === -1, [], 30);
+            } else if (at('east')) {
+                await act('climb-out: crevice', () => opLocGo(bot, loc('crevice'), 2), () => inDialog(bot) || me().x <= 2796, 40, 6, true);
+                await dlg('climb-out: crevice squeeze', () => me().x <= 2796, [/^Yes please!$/], 30);
+            } else fail(`climb-out: unknown cave spot ${p0} (area ${caveArea(me().x, me().z)})`);
+            dismiss(bot); bot.queueFlush(); await bot.tick(1);
+            log(`climb-out: ${p0} -> ${me().x},${me().z}`);
+        }
+        if (!at('main')) fail(`climb-out: still off the main cavern after 12 steps`);
+        mark('climb-out');
+    };
     const leaveCave = async () => {
         const ex = loc('caveExit');
+        await climbOut();
         await act('cave exit', () => opLocGo(bot, ex, 1), () => !IN_CAVE()(bot), 40, 6);
         await bot.until(() => !IN_CAVE()(bot), 6);
     };
     if (jst < 8 || IN_CAVE()(bot)) {
+    if (IN_CAVE()(bot) && jst < 8) { await climbOut(); }   // main cavern
     await leaveCave();
     mark('outside1');
     }
 
     // ---- 4. Gujuo: summon with the bullroarer, ask for pure water
     /** Swing the bullroarer until Gujuo walks up and opens his dialog. */
-    // session 11 fix 276 (qx31 'gujuo bless: no Gujuo' after 20 swings): Gujuo has no spawn condition beyond the roll -
+    // ('gujuo bless: no Gujuo' after 20 swings): Gujuo has no spawn condition beyond the roll -
     // bullroarer.rs2 bullroarer_use: inside kharazi_jungle EVERY oomlie bird/jungle savage/jungle wolf within 10 tiles rolls
     // 1/6 to take a dislike (fight, no Gujuo); only then 5/6 Gujuo, else 'nothing much'. At (2800,2926) ~8 animals were in
     // range (12 of 13 real swings angered one), and 7 of the 20 tries were 'too busy' (%action_delay + 8 > map_clock: our
@@ -555,10 +696,10 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     let testDislike = Number(process.env.LG_GUJUO_TEST_DISLIKE ?? 0) || 0;
     const summonGujuo = async (label: string) => {
         let busy = 0, dmgSeen = bot.damageTaken, lastDmgT = -100;
-        const sEnd = bot.tickCount + SUMMON_MAX;   // fix 353b
+        const sEnd = bot.tickCount + SUMMON_MAX;
         for (let k = 0; k < (PACE ? 30 : 20); k++) {
             if (inDialog(bot)) return;
-            if (STALE && bot.tickCount > sEnd) fail(`${label}: no Gujuo in ${SUMMON_MAX} t (fix 353b cap, ${k} swings)`);
+            if (STALE && bot.tickCount > sEnd) fail(`${label}: no Gujuo in ${SUMMON_MAX} t (cap, ${k} swings)`);
             if (PACE) {
                 for (let w = 0; w < 30 && !inDialog(bot); w++) {
                     if (bot.damageTaken > dmgSeen) { dmgSeen = bot.damageTaken; lastDmgT = bot.tickCount; }
@@ -580,6 +721,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
                 await act(`${label}: talk to Gujuo`, () => { const q = npc(bot, GUJUO); if (q) opNpcGo(bot, q, 1); }, () => inDialog(bot) || !npc(bot, GUJUO), 40, 6, true);
                 if (inDialog(bot)) return;
             }
+            // legends-lock: that spot is on the zone's north edge (z <= 2935): a swing off it does nothing (seg-c an earlier fix)
             const s = bot.tickCount, d0 = bot.damageTaken;
             bot.opHeld1(objId('bullroarer'), bot.slot('bullroarer')); bot.queueFlush();
             const ok = await bot.until(() => inDialog(bot) || bot.damageTaken > d0 || attackers().length > 0
@@ -594,17 +736,18 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         fail(`${label}: no Gujuo`);
     };
     if (jst < 8) {
-        await walk(GUJUO_SPOT.x, GUJUO_SPOT.z, 1);
+        
+        await walk(GUJUO_AT().x, GUJUO_AT().z, 1);
         let ok = false;
         for (let k = 0; k < 3 && !ok; k++) {
             await summonGujuo('gujuo1');
             const s = bot.tickCount;
             ok = await dlg('gujuo water', () => msgs(s).some(m => /Gujuo disappears/.test(m)) && bot.chatModalId === -1,
                 [/^I need some pure water to douse some magic flames\.$/, /^Ok, thanks\.\.\. Goodbye\.$/, /^Ok thanks for your help\.$/], 80);
-            // TEST (session 11 proof): SR_FAIL_AT=B:gujuo-cut treats the first finished water talk as cut (as a drop after stage 8)
+            // TEST (proof): SR_FAIL_AT=B:gujuo-cut treats the first finished water talk as cut (as a drop after stage 8)
             if (ok && process.env.SR_FAIL_AT === 'B:gujuo-cut' && !(globalThis as any).__lgGujuoCut) { (globalThis as any).__lgGujuoCut = 1; ok = false; log('TEST: gujuo water talk treated as cut'); }
             if (!ok) { dismiss(bot); bot.queueFlush(); await killAggressors('gujuo1'); }
-            // session 11 (audit): a drop/interruption after Gujuo set stage 8 but before 'Gujuo disappears' -> his next talk is a
+            // (audit): a drop/interruption after Gujuo set stage 8 but before 'Gujuo disappears' -> his next talk is a
             // different dialog; the journal line 'Ungadulu acted strange and mentioned sacred water' (stage >= 8) settles it.
             // LG_GUJUO_JOURNAL=0 reverts.
             if (!ok && process.env.LG_GUJUO_JOURNAL !== '0') {
@@ -615,6 +758,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         }
         if (!ok) fail('gujuo water dialog');
         mark('stage8');
+        
     }
 
     // ---- 5. out of the jungle (chop north), anvil, golden bowl
@@ -624,13 +768,13 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     // level-3 helper there in lge2/lgd1); +~15 tiles each way to the anvil, 0 detour for the meeting
     const COL = ctx.helper ? 2816 : 2795, IN_Z = ctx.helper ? 2936 : 2938, OUT_Z = ctx.helper ? 2940 : 2943;
     if (!bowlHeld()) {
-        // fix 415: B can start OUTSIDE the jungle (a --resume after a stop at the belt meeting:
+        // B can start OUTSIDE the jungle (a --resume after a stop at the belt meeting:
         // the route travels to the Legends' Guild first). 'walk to 2816,2936' then has no route (island): the walker marched to
         // the Feldip shore (2653,2957) twice, 250 t each, ROUTE STOPPED. When the main is not inside the jungle, skip the
         // walk-in + chop-out and travel to the belt meeting with the route's planner (ships/teleports), as the helper does.
         // LG_B_OUTSIDE=0 reverts.
         if (insideJungle() || process.env.LG_B_OUTSIDE === '0') { await walk(COL, IN_Z); await chopLine('jungle out', COL, OUT_Z); await dropJunkSure(); }
-        else { await reachBeltFromOutside(); await dropJunkSure(); }   // fix 415: already outside (resume at journal stage >= 8): straight to the meeting
+        else { await reachBeltFromOutside(); await dropJunkSure(); }   // already outside (resume at journal stage >= 8): straight to the meeting
         mark('jungle out');
         const anvil = loc('anvil');
         if (ctx.helper) { await walk(MEET.B.x, MEET.B.z, 1, 60); await helperKit(); }
@@ -638,23 +782,43 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         let s = bot.tickCount;
         // W2: up to 4 tries (4 bars: a failure eats 1 or 2); each try watches its own messages (with one shared watermark a 2nd
         // try saw the 1st try's "mistake" and moved on before its own forge resolved). LG_B_SPARE_BARS=0 = 3 tries, one watermark.
-        const tries = B_SPARE_BARS > 0 ? 4 : 3;
-        // fix 289 TEST: LG_B_BARS_TEST=<n> drops n gold bars at the anvil (= a 2-bar forge mistake) to prove the spare bars carry
+        // fix: (bank helper): no try cap while bars last; out of bars -> a bank trip for more (B_RESTOCKS), then park
+        const bankBars = !!ctx.helper && process.env.LG_B_BANK_KIT === '1' && B_SPARE_BARS > 0 && process.env.LG_B_RESTOCK !== '0';
+        const tries = bankBars ? 16 : B_SPARE_BARS > 0 ? 4 : 3;
+        let restocks = 0;
+        // TEST: LG_B_BARS_TEST=<n> drops n gold bars at the anvil (= a 2-bar forge mistake) to prove the spare bars carry
         for (let k = 0; k < Number(process.env.LG_B_BARS_TEST ?? 0) && held('gold_bar'); k++) { bot.dropItem(objId('gold_bar'), bot.slot('gold_bar')); bot.queueFlush(); await bot.tick(1); }
-        if (process.env.LG_B_BARS_TEST) log(`289 TEST: dropped bars, ${bot.count('gold_bar')} left`);
+        if (process.env.LG_B_BARS_TEST) log(`TEST: dropped bars, ${bot.count('gold_bar')} left`);
         for (let k = 0; k < tries && !held('goldbowl_empty'); k++) {
+            if (bankBars && bot.count('gold_bar') < 2) {
+                const tgt = Math.max(2, barsFor(bSmith(), B_TRIP_RISK));
+                if (restocks >= B_RESTOCKS) fail(`out of gold bars after ${restocks} bank restocks ${parkMarker([{ name: 'gold_bar', n: tgt }])}`);
+                if (bot.free() < 2 - bot.count('gold_bar')) fail(`out of gold bars and no room for more (free ${bot.free()}) ${parkMarker([{ name: 'free_slots', n: 2 - bot.count('gold_bar') - bot.free() }])}`);
+                restocks++;
+                const want = Math.max(2 - bot.count('gold_bar'), Math.min(tgt - bot.count('gold_bar'), bot.free()));
+                log(`out of gold bars (${bot.count('gold_bar')} held, smithing ${bSmith()}): bank restock ${restocks}/${B_RESTOCKS}: +${want}`);
+                (bot as any).srBankPrep = { food: 'shark', heal: 20, hpTo: 0, prayTo: 0, deposit: [], label: 'legends B anvil' };
+                let okR = false;
+                try { okR = await ctx.helper!.meet({ x: 2790, z: 3100, level: 0 }, [{ name: 'gold_bar', n: want }], 'legends B anvil restock'); }
+                finally { delete (bot as any).srBankPrep; }
+                await bot.tick(1);
+                log(`restock ${okR ? 'OK' : 'FAILED'}: gold bars ${bot.count('gold_bar')} pack ${bot.inv().length}/28`);
+                if (bot.count('gold_bar') < 2) fail(`out of gold bars: the bank restock brought ${bot.count('gold_bar')} ${parkMarker([{ name: 'gold_bar', n: Math.max(1, want - bot.count('gold_bar')) }])}`);
+                if (cheb(me(), { x: 2790, z: 3100 }) > 2) await walk(2790, 3100, 1, 500);
+                s = bot.tickCount;
+            }
             const bars0 = bot.count('gold_bar');
             if (B_SPARE_BARS > 0) s = bot.tickCount;
             await act('gold bar on anvil', () => useOnLocGo(bot, 'gold_bar', anvil), () => inDialog(bot) || held('goldbowl_empty'), 30, 6, true);
             await dlg('make bowl', () => held('goldbowl_empty') || (bot.chatModalId === -1 && msgs(s).some(m => /make a mistake/.test(m))), [/^Yes$/], 20);
             if (B_SPARE_BARS > 0) await bot.until(() => held('goldbowl_empty') || bot.count('gold_bar') < bars0, 4);
             if (!held('goldbowl_empty')) log(`bowl try ${k + 1}: mistake, gold bars ${bars0} -> ${bot.count('gold_bar')}`);
-            if (!held('goldbowl_empty') && bot.count('gold_bar') < 2) fail('out of gold bars');
+            if (!held('goldbowl_empty') && bot.count('gold_bar') < 2 && !bankBars) fail('out of gold bars');
         }
         if (!held('goldbowl_empty')) fail('no golden bowl');
         if (ctx.helper && held('hammer')) { bot.dropItem(objId('hammer'), bot.slot('hammer')); bot.queueFlush(); }   // helper mode: the pack is 28/28 after the kit; nothing later uses the hammer
         // W2: unused spare bars are dead weight from here (no later step uses gold): drop them for the reed/book/C kit slots
-        if (ctx.helper && B_SPARE_BARS > 0) for (let k = 0; k < 4 && held('gold_bar'); k++) { await bot.tick(1); bot.dropItem(objId('gold_bar'), bot.slot('gold_bar')); bot.queueFlush(); }
+        if (ctx.helper && B_SPARE_BARS > 0) for (let k = 0; k < 16 && held('gold_bar'); k++) { await bot.tick(1); bot.dropItem(objId('gold_bar'), bot.slot('gold_bar')); bot.queueFlush(); }
         mark('bowl');
     }
 
@@ -662,10 +826,12 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     if (!held('goldbowlbless_empty') && !held('goldbowlbless_pure')) {
         if (me().z > IN_Z) {   // (a resume can stand inside the jungle already)
         await walk(COL, OUT_Z, 0, 500);
+          // north of the jungle belt
         await chopLine('jungle in', COL, IN_Z); await dropJunkSure();
         mark('jungle in');
         }
-        await walk(GUJUO_SPOT.x, GUJUO_SPOT.z, 1);
+        
+        await walk(GUJUO_AT().x, GUJUO_AT().z, 1);
         for (let k = 0; k < 16 && !held('goldbowlbless_empty'); k++) {   // high prayer FAILS the roll ~98%: many tries
             if (bot.stat('prayer').cur < 42) {
                 const pp = bot.inv().find(x => PRAYER_POTS.includes(x.obj));
@@ -682,31 +848,32 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         }
         if (!held('goldbowlbless_empty')) fail('bowl not blessed');
         mark('blessed');
+        
     }
 
-    // 318a (qx81m DIED in the dungeon: B began hp 63 / 3 sharks / prayer 0, an 84 t Jungle Savage fight at the Gujuo call
+    // (a sim run DIED in the dungeon: B began hp 63 / 3 sharks / prayer 0, an 84 t Jungle Savage fight at the Gujuo call
     // ate all 3, the belt meeting was full (spare bars) so the helper fitted only 2, the bless fight ate those; the
     // dungeon from hp 43 on 0 food -> dead, the kit lost, the retry STOPPED): low on food here (before the pure water: a
     // jungle chop with water in the bowl evaporates it, jungle_tree.rs2:34-36) -> out through the belt, the helper tops
     // sharks up at MEET.B, back in. LG_B_FOOD=0 reverts; LG_B_FOOD_TEST=1 forces it.
-    // fix 417 (B_SAFE): the floor is B_NEZ_SHARKS + the healing sharks + a prayer potion, and the top-up eats up at the meeting.
+    // (B_SAFE): the floor is B_NEZ_SHARKS + the healing sharks + a prayer potion, and the top-up eats up at the meeting.
     if (B_SAFE && process.env.LG_B_SAFE_TEST === 'food' && held('goldbowlbless_empty')) {
         for (let k = 0; k < 12 && held('shark'); k++) { bot.dropItem(objId('shark'), bot.slot('shark')); bot.queueFlush(); await bot.tick(1); }
-        log(`417 TEST food: all sharks dropped (${stateStr()})`);
+        log(`TEST food: all sharks dropped (${stateStr()})`);
     }
     if (B_SAFE && process.env.LG_B_FOOD !== '0' && !held('goldbowlbless_pure') && held('goldbowlbless_empty')) {
         // a restock is a ~250 t trip (--existing: glory out + back): only below 3 sharks, or below level + 40 in hp + 20/shark
         // (sim lgxa: hp 99 + 3 sharks, Nezikchened under Protect from Melee cost 10 hp, 0 sharks), or with no prayer potion
         const low = bot.count('shark') < 3 || hpNow() + 20 * bot.count('shark') < hpMax() + 40 || potsHeld() === 0;
-        log(`417 food check before the dungeon: ${stateStr()} need sharks ${sharkNeed()} -> ${low ? 'RESTOCK' : 'ok'}`);
+        log(`food check before the dungeon: ${stateStr()} need sharks ${sharkNeed()} -> ${low ? 'RESTOCK' : 'ok'}`);
         if ((low || process.env.LG_B_FOOD_TEST === '1') && ctx.helper) await restock('dungeon');   // (no helper: the Nezikchened gate decides)
         else await eatUp(B_NEZ_SHARKS, 'dungeon');
     } else if (ctx.helper && process.env.LG_B_FOOD !== '0' && !held('goldbowlbless_pure') && held('goldbowlbless_empty')) {
         const hp = bot.stat('hitpoints'), food = bot.count('shark');
         if (process.env.LG_B_FOOD_TEST === '1' || (food < B_FOOD_MIN && hp.cur < hp.level - 25)) {
-            log(`318 food: sharks ${food} hp ${hp.cur}/${hp.level}: helper top-up at the belt before the dungeon`);
+            log(`food: sharks ${food} hp ${hp.cur}/${hp.level}: helper top-up at the belt before the dungeon`);
             await dropJunkSure();
-            // (qzm05: meet() trades where the main STANDS: from the belt edge (2816,2940) the helper had 'no reachable bank'.
+            // (meet() trades where the main STANDS: from the belt edge (2816,2940) the helper had 'no reachable bank'.
             // Send the helper now, chop out, stand on MEET.B as the kit meeting does, then trade)
             const n = Math.max(1, Math.min(B_SHARKS + 1 - food, bot.free() - 3));   // slots kept for the reed + jungle logs
             ctx.helper.send(MEET.B, [{ name: 'shark', n }], 'legends B food');
@@ -714,17 +881,17 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
             await walk(MEET.B.x, MEET.B.z, 1, 60);
             const ok = await ctx.helper.meet(MEET.B, [{ name: 'shark', n }], 'legends B food');
             await bot.tick(1);
-            log(`318 food: helper ${ok ? 'OK' : 'FAILED'}; sharks ${bot.count('shark')} hp ${bot.stat('hitpoints').cur}`);
+            log(`food: helper ${ok ? 'OK' : 'FAILED'}; sharks ${bot.count('shark')} hp ${bot.stat('hitpoints').cur}`);
             await walk(COL, OUT_Z, 0, 500); await chopLine('jungle in (food)', COL, IN_Z); await dropJunkSure();
             mark('food');
         }
     }
 
     // ---- 7. reed + sacred pool -> blessed bowl of pure water (stage 10)
-    // (fix 417: a function, the Nezikchened gate's restock refills the bowl the same way)
+    // (a function, the Nezikchened gate's restock refills the bowl the same way)
     const pureWater = async () => {
         const reeds = loc('reeds'), pool = loc('pool');
-        // session 11 fix 333 (qx108m + qx118m 'cut reed' x4 then FAILED: the 318 food helper trades ALL its sharks (tradeIn
+        // ('cut reed' x4 then FAILED: the 318 food helper trades ALL its sharks (tradeIn
         // 'all', run-lib.ts:170: 4 asked + its own 3), the pack was 28/28, the one eat below came right after the jungle-in
         // chop and was DISCARDED (ACK-NOACK-EAT-FOOD), and each cut's inv_add overflowed the reed onto the floor (InvOps.ts:
         // 74-79)): while the pack is full, a shark goes out (eaten if hp is down 20+, else dropped) before each cut.
@@ -734,24 +901,40 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         if (!reedTest && bot.free() === 0 && bot.count('shark') > 0) { bot.opHeld1(objId('shark'), bot.slot('shark')); bot.queueFlush(); await bot.until(() => bot.free() > 0, 4); }
         await act('cut reed', () => {
             if (reedRoom && bot.free() === 0 && held('shark')) {
-                const sl = bot.slot('shark'); log('333 reed: pack full - a shark out first');
+                const sl = bot.slot('shark'); log('reed: pack full - a shark out first');
                 if (bot.stat('hitpoints').cur < bot.stat('hitpoints').level - 20) bot.opHeld1(objId('shark'), sl); else bot.dropItem(objId('shark'), sl);
                 return;
             }
             useOnLocGo(bot, 'machette', reeds);
         }, () => held('reed_hollow'), 120, 6);
-        await act('fill bowl', () => useOnLocGo(bot, 'reed_hollow', pool), () => held('goldbowlbless_pure'), 30, 6);
+        await act('fill bowl', () => useOnLocGo(bot, 'reed_hollow', pool), () => held('goldbowlbless_pure'), 30, 6);   // legends-lock: another bot's reed dries the pool for 30 t
         await bot.tick(1); dismiss(bot); bot.queueFlush();
         mark('pure water');
     };
+    // fix segb-water (LIVE: stage 8: carried goldbowlbless_pure from an earlier session, enterCave's 415 jungle
+    // chop then evaporated it (jungle_tree.rs2:31-36: any bowl water evaporates on a chop) -> 'the pure water evaporated' at the
+    // crawl): a B outside the jungle chops IN first, THEN fills the bowl at the pool (inside, no chop after it). LG_B_WATER_ORDER=0 reverts.
+    // (LIVE: book_of_binding pulled back by trial-room2: this block was skipped for a held book, enterCave's 415 chop
+    // evaporated the carried bowl -> 'the pure water evaporated' at (2773,9341)): the book does not change the water need (the fire wall
+    // still takes it), so a held book no longer skips the chop-first order. LG_B_WATER_BOOK=0 = the old book exemption.
+    if (RESUME_ENTRY && process.env.LG_B_WATER_ORDER !== '0' && !insideJungle() && !IN_CAVE()(bot) && (process.env.LG_B_WATER_BOOK !== '0' || !held('book_of_binding')) && process.env.LG_B_OUTSIDE !== '0') {
+        log(`segb-water: outside the jungle with ${held('goldbowlbless_pure') ? 'a held pure-water bowl (the chop will evaporate it)' : 'no pure water'}: chop in first, then the pool`);
+        await reachBeltFromOutside(); await walk(COL0, OUT_Z0, 0, 500); await chopLine('jungle in (segb-water)', COL0, IN_Z0); await dropJunkSure();
+        log(`segb-water: inside the jungle at ${JSON.stringify(me())}, bowl pure ${held('goldbowlbless_pure')} empty ${held('goldbowlbless_empty')}`);
+    }
     if (!held('goldbowlbless_pure')) await pureWater();
 
     // ---- 8. the cave, east tunnel, three trials, jagged wall, marked wall
-    await walk(2781, 2933, 1);
-    await enterCave('cave2');
+    // fix (LIVE: 'segments done earlier A' from (2653,2957)): the plain walk to the cave rocks ran BEFORE
+    // enterCave()'s fix-415 belt travel + jungle chop -> 'no route (island)'. Outside the jungle, enterCave() goes in first; a
+    // held Book of Binding (resume after the gem room) skips the trials, gems and way back. LG_B_RESUME_ENTRY=0 reverts.
+    const plan8 = bStep8Plan({ enabled: RESUME_ENTRY, insideJungle: insideJungle(), inCave: IN_CAVE()(bot), bookHeld: held('book_of_binding') });
+    if (RESUME_ENTRY) log(`step 8 plan: ${JSON.stringify(plan8)}`);
+    if (plan8.walkRocks) await walk(2781, 2933, 1);
+    if (plan8.enterCave) await enterCave('cave2');
     if (!held('goldbowlbless_pure')) fail('the pure water evaporated');
     mark('cave2');
-    {
+    if (!plan8.skipTrials) {
         // bookcase crevice -> (2800,9340)
         const bc = loc('bookcase');
         for (let k = 0; k < 4 && me().x < 2799; k++) {   // agility roll (stat_random 60..254) can fail: "You get stuck", retry
@@ -780,12 +963,16 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         mark('boulders');
         // strength gate
         const sg = loc('strGate');
-        for (let k = 0; k < 4 && me().z > 9313; k++) {
+        // fix: a failed force drains strength 2-3 (quest_legends.rs2 open_inner_ancient_gate); below 50 the gate refuses
+        // from the north: retry in place while strength >= 50, bounded (LG_B_GATE_TRIES, default 8). LG_B_GATE_RETRY=0 reverts.
+        const maxIn = gateMaxTries(false, GATE_RETRY);
+        for (let k = 0; me().z > 9313 && gateTryAgain({ back: false, retry: GATE_RETRY, tries: k, maxTries: maxIn, strength: bot.stat('strength').cur }); k++) {
+            if (GATE_RETRY && k > 0) log(`strength gate retry ${k}/${maxIn} (strength ${bot.stat('strength').cur})`);
             await act('strength gate', () => opLocGo(bot, sg, 1), () => inDialog(bot) || me().z <= 9313, 40, 8, true);
-            await dlg('force doors', () => me().z <= 9313 && bot.chatModalId === -1, [/^Yes, I'm very strong, I'll force them open\.$/], 40);
+            await dlg('force doors', () => me().z <= 9313 && bot.chatModalId === -1, gateAnswers(false, GATE_RETRY), 40);
             dismiss(bot); bot.queueFlush(); await bot.tick(1);
         }
-        if (me().z > 9313) fail('strength gate');
+        if (me().z > 9313) fail(`strength gate (strength ${bot.stat('strength').cur}/${bot.stat('strength').level})`);
         mark('gate2');
         // jagged wall from the south (fixed start 2790,9295 -> 2789,9296)
         const jw = loc('jagged');
@@ -804,13 +991,17 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
             log(`rune ${r} merged`);
         }
         await dlg('marked door', () => me().x <= 2775 && me().z <= 9302, [/^Yes, I'll go through!$/], 20);
+        if (!(me().x <= 2775) && process.env.LG_WALL_AGAIN !== '0') {   // legends-wall: the question was lost (a drop): all runes in = op1 goes through
+            log('marked wall: not through after the runes, clicking the wall');
+            for (let k = 0; k < 3 && !(me().x <= 2775); k++) { dismiss(bot); await bot.tick(1); await act('marked wall again', () => opLocGo(bot, mw, 1), () => inDialog(bot) || me().x <= 2775, 20, 8, true); await dlg('marked door again', () => me().x <= 2775 && bot.chatModalId === -1, [], 20); }
+        }
         if (!(me().x <= 2775)) fail('marked wall');
         dismiss(bot); bot.queueFlush();
         mark('gem room');
     }
 
     // ---- 9. gems -> Book of Binding
-    {
+    if (!plan8.skipTrials) {
         for (const [g, x, z] of GEMS) {
             const rock = locAt(2928, x, z, 0);
             await act(`gem ${g}`, () => useOnLocGo(bot, g, rock), () => !held(g), 60, 6);
@@ -822,7 +1013,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     }
 
     // ---- 10. back to the main cave
-    {
+    if (!plan8.skipTrials) {
         const mo = loc('markOut');
         const outDone = () => me().x >= 2780 && me().z >= 9305;
         for (let k = 0; k < 3 && !outDone(); k++) { await act('marked wall out', () => opLocGo(bot, mo, 1), () => inDialog(bot) || outDone(), 40, 6, true); await dlg('marked out box', outDone, [], 15); }
@@ -833,14 +1024,21 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         await act('jagged wall back', () => opLocGo(bot, jw, 2), () => me().z <= 9295, 30, 8);
         await bot.tick(1);
         const sg = loc('strGate');
-        // route runner (fix 105, chaos qrk1m 'strength gate back' after 4 tries): forcing the doors is a strength roll; 10 tries
-        for (let k = 0; k < 10 && me().z < 9314; k++) {
+        // route runner (chaos a sim run 'strength gate back' after 4 tries): forcing the doors is a strength roll; 10 tries
+        // fix (LIVE: 'strength gate back at (2809,9313)'): each failed force drains strength 2-3; below 50 the gate
+        // offers "Yes, I'll try to push through." from the south (a sure pass, 8 damage) - B only knew the force line ('unplanned
+        // choice'). Answer it, eat first if low, retry in place (LG_B_GATE_TRIES, default 12). LG_B_GATE_RETRY=0 reverts.
+        const maxBack = gateMaxTries(true, GATE_RETRY);
+        for (let k = 0; me().z < 9314 && gateTryAgain({ back: true, retry: GATE_RETRY, tries: k, maxTries: maxBack, strength: bot.stat('strength').cur }); k++) {
+            if (GATE_RETRY && k > 0) log(`strength gate back retry ${k}/${maxBack} (strength ${bot.stat('strength').cur})`);
+            if (GATE_RETRY && bot.stat('hitpoints').cur < 20 && held('shark')) { eatIfLow(20); await bot.tick(2); }
             await walk(2809, 9313, 1);
+            if (attackers().length && process.env.LG_B_DEATHWING !== '0') await killAggressors('strength gate back: death wing');
             await act('strength gate back', () => opLocGo(bot, sg, 1), () => inDialog(bot) || me().z >= 9314, 40, 8, true);
-            await dlg('force doors back', () => me().z >= 9314 && bot.chatModalId === -1, [/^Yes, I'm very strong, I'll force them open\.$/], 40);
+            await dlg('force doors back', () => me().z >= 9314 && bot.chatModalId === -1, gateAnswers(true, GATE_RETRY), 40);
             dismiss(bot); bot.queueFlush(); await bot.tick(1);
         }
-        if (me().z < 9314) fail('strength gate back');
+        if (me().z < 9314) fail(`strength gate back (strength ${bot.stat('strength').cur}/${bot.stat('strength').level})`);
         for (const [k, zz] of [['boulder3', 9321], ['boulder2', 9325], ['boulder1', 9329]] as const) {
             const b = loc(k as keyof typeof L);
             await act(`${k} back`, () => opLocGo(bot, b, 1), () => me().z >= zz, 60, 6);
@@ -865,22 +1063,22 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
     {
         const fw = loc('fireWall');
         await walk(2787, 9326);
-        // session 11 (qv10m entered at hp 60/99 and died): eat up to near full first (keep 2 sharks for the fight). LG_NEZ_EAT=0 reverts.
+        // (a sim run entered at hp 60/99 and died): eat up to near full first (keep 2 sharks for the fight). LG_NEZ_EAT=0 reverts.
         for (let k = 0; k < 4 && !B_SAFE && process.env.LG_NEZ_EAT !== '0' && bot.stat('hitpoints').cur < bot.stat('hitpoints').level - 22 && bot.count('shark') > 2; k++) {
             bot.opHeld1(objId('shark'), bot.slot('shark')); bot.queueFlush(); await bot.tick(3);
         }
-        // fix 417 hard gate: never START Nezikchened unsafe. Eat up (2 kept for the fight); still unsafe -> out of the cave
+        // hard gate: never START Nezikchened unsafe. Eat up (2 kept for the fight); still unsafe -> out of the cave
         // (the exit is free from the main cave), restock at the belt, refill the bowl (the chop emptied it), back in.
         if (B_SAFE) {
             if (process.env.LG_B_SAFE_TEST === 'nez' && !(globalThis as any).__lg417nez) {
                 (globalThis as any).__lg417nez = 1;
                 for (let k = 0; k < 12 && bot.count('shark') > 1; k++) { bot.dropItem(objId('shark'), bot.slot('shark')); bot.queueFlush(); await bot.tick(1); }
-                log(`417 TEST nez: sharks dropped to ${bot.count('shark')}`);
+                log(`TEST nez: sharks dropped to ${bot.count('shark')}`);
             }
             await eatUp(2, 'nez gate');
-            log(`417 nez gate: ${stateStr()} -> ${nezSafe() ? 'SAFE' : 'NOT SAFE: restock first'}`);
+            log(`nez gate: ${stateStr()} -> ${nezSafe() ? 'SAFE' : 'NOT SAFE: restock first'}`);
             if (!nezSafe()) {
-                if (!ctx.helper) fail(`417 nez gate: unsafe to start Nezikchened (${stateStr()}) and no helper/bank to restock`);
+                if (!ctx.helper) fail(`nez gate: unsafe to start Nezikchened (${stateStr()}) and no helper/bank to restock`);
                 await leaveCave();
                 await restock('nez');
                 if (!held('goldbowlbless_pure')) await pureWater();
@@ -888,10 +1086,11 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
                 if (!held('goldbowlbless_pure')) fail('the pure water evaporated (after the 417 restock)');
                 await walk(2787, 9326);
                 await eatUp(2, 'nez gate 2');
-                if (!nezSafe()) fail(`417 nez gate: still unsafe after the restock (${stateStr()})`);
-                log(`417 nez gate after the restock: ${stateStr()} -> SAFE`);
+                if (!nezSafe()) fail(`nez gate: still unsafe after the restock (${stateStr()})`);
+                log(`nez gate after the restock: ${stateStr()} -> SAFE`);
             }
         }
+          // main cavern; held until segment C walks out
         await act('douse flames', () => useOnLocGo(bot, 'goldbowlbless_pure', fw), () => me().x >= 2789, 30, 6);
         mark('octagram');
         const s = bot.tickCount;
@@ -908,7 +1107,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         while (bot.tickCount < end && !bot.disposed) {
             nezMin = Math.min(nezMin, hpNow()); fightTicks++; if (bot.isPrayerActive('protectfrommelee')) protTicks++;
             if (msgs(s).some(m => /pile of ashes/.test(m))) { kills = true; break; }
-            // session 11 (audit): the kill was known only by the 'pile of ashes' message (lost across a reconnect): once he has been
+            // (audit): the kill was known only by the 'pile of ashes' message (lost across a reconnect): once he has been
             // out of view for 12 t, the journal's stage 12 line ('... I then slew the demon') counts too. LG_NEZ_JOURNAL=0 reverts.
             if (npc(bot, NEZIK)) seenNez = bot.tickCount;
             else if (process.env.LG_NEZ_JOURNAL !== '0' && seenNez >= 0 && bot.tickCount - seenNez >= 12 && jChecks < 3 && bot.chatModalId === -1) {
@@ -931,7 +1130,7 @@ async function runB(bot: SpeedBot, ctx: SegCtx): Promise<Record<string, unknown>
         fightLog(`nezikchened (Protect from Melee ${Math.round(100 * protTicks / Math.max(1, fightTicks))}% of ticks)`, nezT, nezHp0, Math.min(nezMin, hpNow()), nezSh0);
         if (!kills) fail('Nezikchened not defeated');
         dismiss(bot); bot.queueFlush(); await bot.tick(1);
-        // fix 417: leave B (C starts with jungle walks + Gujuo's animals) near full, the safe octagram is the place to eat
+        // leave B (C starts with jungle walks + Gujuo's animals) near full, the safe octagram is the place to eat
         if (B_SAFE) await eatUp(0, 'B exit');
         mark('stage12');
     }

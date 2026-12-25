@@ -37,7 +37,10 @@ export const QUEST: QuestMeta = { name: 'Nature Spirit', dir: 'quest_druidspirit
 export const REQUIREMENTS: Reqs = {
     quests: ['Priest in Peril (stage 61: talk to Drezel after the essence)', 'The Restless Ghost (the ghostspeak amulet, worn)'], qp: 0,
     skills: {
-        prayer: [30, 'each blessed-sickle bloom drains 1-7 prayer and needs > 0 (quest_druidspirit.rs2:241-246); 3 casts'],
+        // prayer 30 DROPPED (route-train-fresh): no content level gate. Each blessed-sickle bloom needs prayer > 0 and
+        // drains 1-7 (quest_druidspirit.rs2:241-246); 2-3 casts (one pear each, :410-418) -> prayer 15 covers 3 casts worst case.
+        // NS needs The Restless Ghost first, whose reward is prayer 11250 tenths x25 (Player.ts addXp xpRate) = 28,125 xp =
+        // prayer 37 (+ PiP 14060 -> ~45). A bot that reaches NS always has it; harvestPears() also sips a prayer potion.
         attack: [40, 'three ghasts (45 hp, att 22, def 18); sim-proven level'],
     },
     start: { x: 3440, z: 9894, level: 0 },   // next to Drezel in the mausoleum (where Priest in Peril ends)
@@ -60,14 +63,63 @@ const REOP = (() => { const i = process.argv.indexOf('--reop'); return i >= 0 ? 
 const FUNGUS_AT = { x: 3439, z: 3349 };
 const inCamp = (b: SpeedBot) => { const t = b.tile(); return b.minusedlevel === 0 && t.x >= 3434 && t.x <= 3446 && t.z >= 3331 && t.z <= 3342; };
 const inSwamp = (b: SpeedBot) => { const t = b.tile(); return t.x >= 3392 && t.x <= 3519 && t.z >= 3328 && t.z <= 3455; };
+/** NS MAG1 grotto stand (sim : 'walkOp(3440,3338) wedged at (3440,3337)' x7 -> 'into the grotto (end)', route
+ *  STOPPED): (3440,3338) is inside the grotto rock (grotto_druidicspirit 3517 @3439,3338, 3x3: 3439-3441 x 3338-3340), so it is never
+ *  reachable; the door (3516 @3440,3337) is a wall on that tile's NORTH edge (map m53_52 shape 0 rot 1): stand ON (3440,3337).
+ *  Approaches that ended next to it by luck worked before. NS_MAG1=0 reverts to (3440,3338). */
+const DOOR_STAND = () => (process.env.NS_MAG1 !== '0' ? { x: 3440, z: 3337 } : { x: 3440, z: 3338 });
 const inGrotto = (b: SpeedBot) => { const t = b.tile(); return t.z > 9700 && t.z < 9760 && t.x > 3420 && t.x < 3470; };
+/** fix NSP ('naturespirit FAILED ... pears 0, stems 0 at (3440,9887)'): a route retry outside Mort Myre
+ *  walks to REQUIREMENTS.start (Drezel's mausoleum under the temple) and the journal resumes a phase that assumes we are
+ *  already in the swamp; 'pouch' then walked toward PEAR_AT, stopped at the holy barrier and cast the sickle there.
+ *  These phases need the swamp entry first ('fungus' already does it; 'final' = the end block, which jumps into the camp). */
+const SWAMP_PHASES = new Set(['ritual', 'grotto', 'pouch', 'ghasts', 'final']);
+export function needsSwampEntry(from: string | undefined, t: { x: number; z: number }): boolean {
+    if (!from || !SWAMP_PHASES.has(from) || process.env.NS_SWAMP_RESUME === '0') return false;
+    const swamp = t.x >= 3392 && t.x <= 3519 && t.z >= 3328 && t.z <= 3455;
+    const grotto = t.z > 9700 && t.z < 9760 && t.x > 3420 && t.x < 3470;
+    return !swamp && !grotto;
+}
+/** fix NSP2 (live, after NSP: 'pears 0, stems 0 at (3437,3349)' x2; the pack held silver_sickle 2961, no
+ *  silver_sickle_blessed 2963): a resume at 'pouch' never ran the stage-75 blessing, and the opheld3 cast with a -1 slot
+ *  did nothing. The grotto water re-blesses a plain sickle at druidspirit >= 75 (quest_druidspirit.rs2 [label,sickle_altar],
+ *  oplocu druidic_spirit_grotto 3520). 'ok' = blessed held, 'dip' = plain only (use it on the grotto), 'park' = none. */
+/** fix NSB ('grotto water: sickle not blessed' x2 at (3442,9739); the BANK held
+ *  silver_sickle_blessed 2963, the pack the plain 2961): the grotto water refuses the dip with "You already have a blessed
+ *  sickle." when ~obj_gettotal(silver_sickle_blessed) > 0, and obj_gettotal = inv + BANK + worn (inv_procs.rs2:233-235).
+ *  So a blessed sickle known in the bank (last bank view, bankBlessed > 0) is fetched ('bank'), never dipped.
+ *  NS_BANK_SICKLE=0 reverts to the NSP2 dip. */
+export function sickleAction(hasBlessed: boolean, hasPlain: boolean, bankBlessed = 0): 'ok' | 'bank' | 'dip' | 'park' {
+    if (hasBlessed) return 'ok';
+    if (process.env.NS_SICKLE_DIP === '0') return 'ok';
+    if (bankBlessed > 0 && process.env.NS_BANK_SICKLE !== '0') return 'bank';
+    return hasPlain ? 'dip' : 'park';
+}
+/** fix NSB: the game's answer to a dip when a blessed sickle exists somewhere (bank/worn): fetch it instead */
+export const ALREADY_BLESSED = /You already have a blessed sickle/;
+export const dipRefused = (msgs: string[]): boolean => msgs.some(m => ALREADY_BLESSED.test(m));
+/** fix NSB: the bank for the fetch. Canifis (route-lib BANKS) is the nearest to the Mort Myre gate (~70 tiles). */
+export const CANIFIS_BANK = { x: 3511, z: 3480 };
+// GREEN GROTTO (LIVE: 'end exit failed: grotto exit at (3442,9734,L1)' after 90 t): m53_152.jm2 places the exit at
+// (3442,9733) twice - underground_rootwall_door 3525 on level 0 and underground_rootwall_door_green 3526 on level 1 (the grotto a finished
+// quest stands in); both run @leave_grotto (quest_druidspirit.rs2:108-115). The op must name the loc of the bot's own level. NS_GREEN_EXIT=0 reverts.
+const grottoExitFor = (b: SpeedBot) => process.env.NS_GREEN_EXIT !== '0' && (b.minusedlevel ?? 0) === 1 ? locAt(3526, 3442, 9733, 1) : locAt(3525, 3442, 9733, 0);
+/** (LIVE: Nature Spirit done, the next leg's bank step had 'no walk route' from the grotto (3442,9739)): a bot standing
+ *  in Filliman's grotto or the camp (the scripted grotto exit 3525 + the camp jump 3522 are not route-walker edges) gets out to the swamp
+ *  north of the camp. The route calls it before a prep's bank walk (existing.ts); no-op elsewhere. true = out (or was never in). */
+export function inNsPocket(b: SpeedBot): boolean { return inGrotto(b) || inCamp(b); }
+export async function nsLeaveCamp(bot: SpeedBot): Promise<boolean> {
+    if (inGrotto(bot) && !(await opUntil(bot, grottoExitFor(bot), 1, { x: 3442, z: 9734 }, () => !inGrotto(bot), { maxTicks: 30 }))) return false;
+    if (inCamp(bot) && !(await opUntil(bot, locAt(3522, 3440, 3331, 0), 1, JUMP_N, () => !inCamp(bot), { maxTicks: 60, tries: 6 }))) return false;
+    return !inNsPocket(bot);
+}
 const seenText = (bot: SpeedBot, re: RegExp) => { const v = [...bot.ifText.values()]; return v.some(x => re.test(x)) || re.test(v.join(' ')); };
 
 export interface NsOpts { log?: boolean; sim?: boolean; from?: string;
     /** also start In Search of the Myreque at Vanstrom (Canifis) on the first trip out (its gate is Nature Spirit >= 5,
      *  routequest_vanstorm.rs2:46), so the route can go from the grotto straight to Mort'ton afterwards */
     startMyreque?: boolean;
-    /** resume (session 10): the stones already absorbed (the journal says so): the ritual skips them */
+    /** resume: the stones already absorbed (the journal says so): the ritual skips them */
     absorbed?: { nature: boolean; spirit: boolean } }
 
 /** druidspirit_journal.rs2 open texts -> the phase to resume at, latest first. Case-sensitive where the struck history repeats
@@ -77,6 +129,7 @@ const NS_STAGES: Array<[RegExp, string]> = [
     [/druid pouch' perhaps|natures bounty|sickle to make the swamp bloom/, 'pouch'], [/silver sickle/, 'grotto'],
     [/meet him in his grotto/, 'grotto'], [/absorbed into the nature stone|I have a Mort Myre Fungi|absorbed into the spirit stone/, 'ritual'],
     [/I need to collect 'something of nature/, 'fungus'], [/blessed at\s+the temple before/, 'bless'],
+    [/really communicate with this|convince this poor fellow|looking for his journal/, 'camp1'],   // newbot-main: stages 
     [/look for Filliman Tarlock/, 'camp1'], [/This quest has the following requirements/, 'start'],
 ];
 
@@ -86,7 +139,7 @@ export async function run(bot: SpeedBot, o: NsOpts = {}): Promise<RunResult> {
     const t0 = bot.tickCount, qp0 = qp(bot), v = o.log !== false;
     const at = (k: string) => { stamp(bot, t0, k, v); failHook(k.split(' ')[0]!); };
     let done = false;
-    // session 10: a retry / resume (no explicit from) starts at the phase the quest JOURNAL shows. NS_RESUME=0 reverts.
+    // a retry / resume (no explicit from) starts at the phase the quest JOURNAL shows. NS_RESUME=0 reverts.
     if (!o.from && isResuming(bot) && process.env.NS_RESUME !== '0') {
         if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
         const j = await readJournal(bot, 'druidspirit');
@@ -131,10 +184,56 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
         if (!(await opUntil(bot, jumpS, 1, JUMP_S, () => inCamp(bot), { maxTicks: 300, tries: 6 }))) fail(bot, 'jump into the camp');
     };
     async function outOfCamp() {
-        if (inGrotto(bot) && !(await opUntil(bot, grottoExit, 1, { x: 3442, z: 9734 }, () => !inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'grotto exit');
+        if (inGrotto(bot) && !(await opUntil(bot, grottoExitFor(bot), 1, { x: 3442, z: 9734 }, () => !inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'grotto exit');
         if (inCamp(bot) && !(await opUntil(bot, jumpN, 1, JUMP_N, () => !inCamp(bot), { maxTicks: 60, tries: 6 }))) fail(bot, 'jump out of the camp');
     }
     const spirit = () => npcsOf(bot, SPIRIT)[0] ?? null;
+    /** fix NSB: one trip out to Canifis bank for the banked blessed sickle, then back into the swamp (the NSP entry path).
+     *  One try per run: a second need fails naming the item and the place. */
+    let fetchedSickle = false;
+    const fetchBlessed = async (why: string) => {
+        if (fetchedSickle) fail(bot, `silver_sickle_blessed: still not held after one Canifis bank fetch (${why}); withdraw it by hand`);
+        fetchedSickle = true;
+        console.log(`[ns] NSB: silver_sickle_blessed is in the bank (${why}) at ${bot.tile().x},${bot.tile().z}: fetching it from Canifis bank`);
+        await outOfCamp();
+        if (bot.tile().z < 6400 && bot.tile().z <= 3457 && !(await opUntil(bot, gate, 1, GATE_S, () => bot.tile().z >= 3458, { maxTicks: 300 }))) fail(bot, 'Mort Myre gate (out, to the bank for the blessed sickle)');
+        if (!(await walkOp(bot, CANIFIS_BANK, null, () => cheb(bot.tile(), CANIFIS_BANK) <= 3, { near: 2, maxTicks: 400 }))) fail(bot, `walk to Canifis bank ${CANIFIS_BANK.x},${CANIFIS_BANK.z} (blessed sickle)`);
+        for (let k = 0; k < 3 && !bot.bankOpen(); k++) await bot.openBank({ radius: 16, kind: k % 2 === 0 ? 'npc' : 'any', maxTicks: 15 });
+        if (!bot.bankOpen()) fail(bot, 'Canifis bank did not open (blessed sickle)');
+        await bot.tick(1);
+        if (bot.bankCount('silver_sickle_blessed') <= 0) { bot.closeBank(); fail(bot, 'silver_sickle_blessed not in the bank (Canifis) and the grotto refuses a dip: is it held by another account or worn?'); }
+        if (bot.free() < 1 && has(bot, 'silver_sickle')) await bot.depositAll(bot.inv().filter(x => x.obj !== objId('silver_sickle')).map(x => x.obj));
+        await bot.withdraw('silver_sickle_blessed', 1);
+        await bot.until(() => has(bot, 'silver_sickle_blessed'), 4);
+        bot.closeBank(); await bot.tick(1);
+        if (!has(bot, 'silver_sickle_blessed')) fail(bot, 'silver_sickle_blessed: withdraw at Canifis bank failed (free slots?)');
+        at('sickle-fetched');
+        await intoSwamp();
+        at('resume-swamp');
+    };
+    /** fix NSP2: make sure a blessed sickle is held before blooming: dip the plain one in the grotto water, or park clearly.
+     *  fix NSB: a banked blessed sickle is fetched instead (the dip is refused while one exists anywhere). */
+    const ensureBlessed = async () => {
+        const act = sickleAction(has(bot, 'silver_sickle_blessed'), has(bot, 'silver_sickle'),
+            process.env.NS_TEST_NSB_STALE === '1' ? 0 : bot.bankCount('silver_sickle_blessed'));   // TEST: =1 ignores the bank view (the refusal path)
+        if (act === 'ok') return;
+        if (act === 'park') fail(bot, 'needs silver_sickle (no blessed or plain sickle held; buy one or take it from the bank)');
+        if (act === 'bank') { await fetchBlessed('last bank view'); return; }
+        console.log(`[ns] NSP2: no blessed sickle at ${bot.tile().x},${bot.tile().z}: dipping silver_sickle in the grotto water`);
+        if (!inGrotto(bot)) {
+            await intoCamp();
+            if (!(await opUntil(bot, door, 1, { x: 3440, z: 3338 }, () => inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'into the grotto (bless the sickle)');
+        }
+        const since = bot.tickCount;
+        const refused = () => process.env.NS_BANK_SICKLE !== '0' && dipRefused(msgsSince(bot, since));
+        await useOnLocUntil(bot, 'silver_sickle', grotto, { x: 3442, z: 9739 }, () => has(bot, 'silver_sickle_blessed') || refused(), { maxTicks: 20 });
+        if (!has(bot, 'silver_sickle_blessed') && refused()) { dismiss(bot); await fetchBlessed('the grotto: "You already have a blessed sickle."'); return; }
+        if (!has(bot, 'silver_sickle_blessed')) fail(bot, 'grotto water: sickle not blessed');
+        dismiss(bot); await bot.tick(1);
+        at('sickle-blessed');
+    };
+    // fix NSP: a resumed swamp phase from outside the swamp (the route start is the mausoleum): barrier + gate first. NS_SWAMP_RESUME=0 reverts.
+    if (needsSwampEntry(o.from, bot.tile())) { console.log(`[ns] NSP: resume '${o.from}' at ${bot.tile().x},${bot.tile().z} (outside Mort Myre): entering the swamp`); await intoSwamp(); at('resume-swamp'); }
 
     if (P('start')) {
         // ---- 1. Drezel -> 5 ------------------------------------------------------------------------------------------
@@ -173,7 +272,7 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
         }
         at('journal');
         // ---- 3. the spirit: 20 (How long have you been a ghost?), 25 (mirror), 30/35 (journal, How can I help?) ------
-        if (!(await walkOp(bot, { x: 3440, z: 3338 }, () => bot.opLoc(door.x, door.z, door.id, 1), () => inDialog(bot), { maxTicks: 30 }))) fail(bot, 'grotto door (spirit)');
+        if (!(await walkOp(bot, DOOR_STAND(), () => bot.opLoc(door.x, door.z, door.id, 1), () => inDialog(bot), { maxTicks: 30 }))) fail(bot, 'grotto door (spirit)');
         await talk(bot, [], [R, R, R, M4[1]!, R, R, R, R], { noOp: true, done: () => bot.dialogOptions().some(x => /amulet of ghost speak/.test(x.text)) && bot.tickCount > 0, answers: [/^How long have you been a ghost/], maxTicks: 20, label: 'spirit20' });
         dismiss(bot); await bot.tick(1);
         const sp = spirit(); if (!sp) fail(bot, 'spirit not in view');
@@ -222,7 +321,7 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
         const used = has(bot, 'used_bloom_spell') ? 'used_bloom_spell' : 'bloom_spell';
         if (!o.absorbed?.spirit && !(await useOnLocUntil(bot, used, stoneSpirit, { x: 3441, z: 3335 }, () => !has(bot, used), { maxTicks: 20 }))) fail(bot, 'spell on the spirit stone');
         at('stones');
-        if (!(await walkOp(bot, { x: 3440, z: 3338 }, () => bot.opLoc(door.x, door.z, door.id, 1), () => inDialog(bot), { maxTicks: 30 }))) fail(bot, 'grotto door (spirit 2)');
+        if (!(await walkOp(bot, DOOR_STAND(), () => bot.opLoc(door.x, door.z, door.id, 1), () => inDialog(bot), { maxTicks: 30 }))) fail(bot, 'grotto door (spirit 2)');
         await talk(bot, [], [R, R, R], { noOp: true, done: () => bot.dialogOptions().some(x => /solved the puzzle/.test(x.text)), maxTicks: 15, label: 'spirit55' });
         dismiss(bot);
         // stand ON the faith stone (3440,3335), the spirit is on (3440,3336): talk without moving
@@ -242,7 +341,7 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
         // ---- 7. the grotto: transformation (65/70), the sickle (75) -----------------------------------------------------
         if (!inGrotto(bot)) {
             await intoCamp();
-            if (!(await opUntil(bot, door, 1, { x: 3440, z: 3338 }, () => inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'into the grotto');
+            if (!(await opUntil(bot, door, 1, DOOR_STAND(), () => inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'into the grotto');
         }
         at('grotto');
         if (!(await walkOp(bot, { x: 3442, z: 9739 }, () => bot.opLoc(grotto.x, grotto.z, grotto.id, 1), () => inDialog(bot), { maxTicks: 20 }))) fail(bot, 'grotto (spirit 3)');
@@ -253,12 +352,14 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
             if (!(await walkOp(bot, { x: 3442, z: 9739 }, () => bot.opLoc(grotto.x, grotto.z, grotto.id, 1), () => inDialog(bot), { maxTicks: 20 }))) continue;
             await talk(bot, [], [R, R, R, R, R, R, R, R], { noOp: true, done: () => has(bot, 'druid_pouch_empty') && !inDialog(bot), maxTicks: 30, label: 'sickle' });
         }
+        if (has(bot, 'druid_pouch_empty')) await ensureBlessed();   // fix NSP2: the pouch came but the sickle stayed plain
         if (!has(bot, 'druid_pouch_empty') || !has(bot, 'silver_sickle_blessed')) fail(bot, 'no blessed sickle / pouch: stage 75 not reached');
         at('stage75');
         dismiss(bot);
     }
     if (P('pouch')) {
         // ---- 8. bloom with the sickle (80/85), 3 pears into the pouch (90) ----------------------------------------------
+        await ensureBlessed();   // fix NSP2: a resume at 'pouch' skipped the stage-75 blessing
         await outOfCamp();
         await walkOp(bot, PEAR_AT, null, () => false, { maxTicks: 300 });
         at('bloom-tile');
@@ -273,13 +374,13 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
         let kills = 0; const since = bot.tickCount;
         const killsSeen = () => { const m = msgsSince(bot, since).join(' | '); return /That's all three Ghasts/.test(m) ? 3 : /That's two Ghasts/.test(m) ? 2 : /That's one Ghast/.test(m) ? 1 : 0; };
         const g0 = bot.tickCount; let lastPouch = -99, lastAtk = -99, target = -1;
-        // session 11 fix 388 (qx288/qx305 naturespirit 'ghasts: 2/3 after 600 t', +~530 t each; slow passes qx133/139/201/235
+        // (sim runs naturespirit 'ghasts: 2/3 after 600 t', +~530 t each; slow passes a sim run
         // the same: 120-390 t parked on ONE shore tile, 3420,3343 / 3423,3348 / 3427,3356). Ghasts move LINE_OF_SIGHT
         // (moverestrict=blocked+normal, engine PathingEntity.ts:578), so they wander over swamp water (f1, ~38% of the tiles
         // around the camp; spawn 3429,3352 is in the pool, m53_52.jm2) where we can't stand. The sticky target (vis.find(target))
         // and the nearest invisible ghast never changed: OPNPC/OPNPCU 'can't reach' forever. The retry (fresh target=-1) killed
         // #3 in 19 t. Now a ghast facing us within 1 tile wins, and a target with no progress (kills, pouch, its hp, our tile)
-        // for NS_STALL t is skipped for 100 t and we step back to open ground. NS_STALL=0 reverts. TEST: NS_TEST388=1 aims the
+        // for NS_STALL t is skipped for 100 t and we step back to open ground. NS_STALL=0 reverts. TEST: NS_TEST_STALL=1 aims the
         // pouch at the invisible ghast nearest the pool spawn (provokes the stall).
         const STALL = Number(process.env.NS_STALL ?? 40), skip = new Map<number, number>(), POOL = { x: 3429, z: 3352 };
         let prog = bot.tickCount, progKey = '', cur = -1;
@@ -291,13 +392,13 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
             const lvl = levelUpOpen(bot);
             if (bot.chatModalId !== -1 && !lvl) dismiss(bot);
             if (STALL) {
-                // fix 388b (proof390 q388j: npc health is never filled headless ('tgt hp 0/0'), so an ordinary ghast fight held
+                // (proof390 q388j: npc health is never filled headless ('tgt hp 0/0'), so an ordinary ghast fight held
                 // the key ~40 t and the breaker aborted normal fights): a landed hit shows as xp instead
                 const me = bot.tile();
                 const key = `${kills}|${bot.count('druid_pouch')}|${bot.xpAll().reduce((s, v) => s + v, 0)}|${me.x},${me.z}`;
                 if (key !== progKey) { progKey = key; prog = bot.tickCount; }
                 else if (bot.tickCount - prog > STALL) {
-                    console.log(`[ns] fix388: no progress ${bot.tickCount - prog} t on ghast ${cur} at ${me.x},${me.z}: skip it, back to open ground`);
+                    console.log(`[ns] no progress ${bot.tickCount - prog} t on ghast ${cur} at ${me.x},${me.z}: skip it, back to open ground`);
                     if (cur >= 0) skip.set(cur, bot.tickCount + 100);
                     target = -1; cur = -1;
                     await walkOp(bot, { x: 3438, z: 3352 }, null, () => false, { near: 2, maxTicks: 30 });
@@ -315,11 +416,11 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
                     if (lvl) bot.resumeDialogPage();
                     bot.opNpc(tv.idx, 2); bot.queueFlush(); target = tv.idx; lastAtk = bot.tickCount;
                 }
-                cur = tv.idx;   // session 11 fix 388
+                cur = tv.idx;
             } else if (bot.count('druid_pouch') > 0 && bot.tickCount - lastPouch >= 4) {
-                // session 11 fix 388: skip stalled ones; TEST NS_TEST388=1 picks the one nearest the in-pool spawn
+                // skip stalled ones; TEST NS_TEST_STALL=1 picks the one nearest the in-pool spawn
                 const invs = npcsOf(bot, GHAST_INV).filter(ok);
-                const inv = process.env.NS_TEST388 === '1' ? invs.sort((a, b) => cheb(a, POOL) - cheb(b, POOL))[0] : invs[0];
+                const inv = process.env.NS_TEST_STALL === '1' ? invs.sort((a, b) => cheb(a, POOL) - cheb(b, POOL))[0] : invs[0];
                 if (inv) { cur = inv.idx; routeNextTo(bot, inv); bot.useItemOnNpc(inv.idx, objId('druid_pouch'), bot.slot('druid_pouch')); bot.queueFlush(); lastPouch = bot.tickCount; }
                 else await walkOp(bot, { x: 3438, z: 3352 }, null, () => npcsOf(bot, [GHAST_INV, GHAST_VIS]).length > 0, { near: 3, maxTicks: 30 });
             }
@@ -334,7 +435,7 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
     // ---- 10. the nature spirit -> complete (110) --------------------------------------------------------------------
     if (!inGrotto(bot)) {
         await intoCamp();
-        if (!(await opUntil(bot, door, 1, { x: 3440, z: 3338 }, () => inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'into the grotto (end)');
+        if (!(await opUntil(bot, door, 1, DOOR_STAND(), () => inGrotto(bot), { maxTicks: 30 }))) fail(bot, 'into the grotto (end)');
     }
     const t1 = bot.tickCount;
     for (let k = 0; k < 3 && !seenText(bot, /completed the 'Nature Spirit'|Nature Spirit' Quest/); k++) {
@@ -343,6 +444,14 @@ async function body(bot: SpeedBot, o: NsOpts, at: (k: string) => void, t0: numbe
         await waitText(bot, /Nature Spirit' Quest/, 12);
     }
     at('complete');
+    // END OUTSIDE (LIVE: Nature Spirit DONE in the grotto (3442,9739), then the monks leg's bank step:
+    // 'no walk route to (3094,3492) from (3442,9739,L1)' -> 'no reachable bank' STOPPED; the grotto exit + the camp jump are scripted
+    // locs the route walker does not drive): leave the grotto and the camp here, as the trips out do (outOfCamp). A failure is logged,
+    // the quest stays done. NS_END_EXIT=0 = end in the grotto as before.
+    if (process.env.NS_END_EXIT !== '0' && seenText(bot, /Nature Spirit' Quest/) && (inGrotto(bot) || inCamp(bot))) {
+        await bot.tick(2);
+        try { await outOfCamp(); at('out of the grotto + camp'); } catch (e) { at(`end exit failed: ${String((e as Error)?.message ?? e).slice(0, 120)}`); }
+    }
     void t1; void t0;
     return seenText(bot, /Nature Spirit' Quest/);
 }

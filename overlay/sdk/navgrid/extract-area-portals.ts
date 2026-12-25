@@ -5,7 +5,7 @@
 // `movecoord(coord(), ...)` default branches. Every OTHER "op this loc -> you are somewhere else" handler lives in an AREA
 // or QUEST script and was invisible to the planner: Brimstail's cave (area_gnome/scripts/brimstail_cave.rs2:1-2), Rantz's
 // cave (quest_chompybird/scripts/quest_chompybird.rs2:1-11), Saba's cave (quest_death/scripts/quest_death.rs2:1-7), the
-// Crandor rope (quest_dragon/scripts/crandor.rs2:7-9), ... The phase-2 clue audit found 3 medium clue npcs behind them.
+// Crandor rope (quest_dragon/scripts/crandor.rs2:7-9), ... The phase-2 audit found 3 npcs behind them.
 //
 // WHAT COUNTS (deliberately strict — a wrong edge is worse than a missing one):
 //   * an [oplocN,<name>] handler (no categories: `_name` handlers are skipped) whose body makes EXACTLY ONE move call:

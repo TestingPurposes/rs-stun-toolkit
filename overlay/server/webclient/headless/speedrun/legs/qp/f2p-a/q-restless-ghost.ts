@@ -109,7 +109,7 @@ async function body(bot: SpeedBot, L: (s: string) => void, t0: number, qp0: numb
         const ok = await converse(bot, GHOST, {
             plan: [R, R, R, R, M3[0]!, R, R, R, R, R, R, R, R, R, R, R, R], near: 8, label: 'ghost', log: L, maxTicks: 80,
             answers: [/^Yep, now tell me what the problem is\.$/],
-            // already past this talk (%prieststart 3, a killed run had spoken to him; live acct25 failed it twice):
+            // already past this talk (%prieststart 3: an earlier try had spoken to him):
             // at stage 3 the ghost opens with "How are you doing finding my skull?" (restless_ghost.rs2:53-58)
             // (the planned clicks page through his 4 lines in ~1 tick and only the last text per line survives: match them all)
             done: () => textSince(bot, snap, /so dull being a ghost|How are you doing finding my skull|Keep on looking|somewhere in the tower south west/),

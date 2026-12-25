@@ -1,8 +1,8 @@
 diff --git a/sdk/pathfinding.ts b/sdk/pathfinding.ts
-index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e27b2b458 100644
+index fd12b713096ba7a91b8d245ecbd0978d671a5c3a..0d1deae209278d7751a69e8f61c0995ce8145338 100644
 --- a/sdk/pathfinding.ts
 +++ b/sdk/pathfinding.ts
-@@ -1,16 +1,16 @@
+@@ -1,15 +1,19 @@
  // Local pathfinding using bundled collision data
  import * as rsmod from '../server/vendor/rsmod-pathfinder';
  import { CollisionType, CollisionFlag } from '../server/vendor/rsmod-pathfinder';
@@ -14,19 +14,22 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
 +import unopenableDoors from './navgrid/unopenable-doors.json';
 +import questGatedDoors from './navgrid/quest-gated-doors.json';   // hand-kept: doors a quest script locks/keys (not in the generated set)
 +import { reapplyDirectedBlocks } from './navgrid/edge-blocks';   // directed blocked-tiles.ts edges (blocked-edges.applyBlockedEdges)
++import { applyUpperAirMask } from './navgrid/upper-air';   // planes 1-3: floor-less AIR is blocked
  
  let initialized = false;
- 
+-
 -interface CollisionData {
 -    tiles: Array<[number, number, number, number]>;
 -    zones: Array<[number, number, number]>;
 -    doors?: Array<[number, number, number, number, number, number]>; // [level, x, z, shape, angle, blockrange]
 -}
--
++/** called once, right before the first initPathfinding (lazy start: speedrun/core.ts armLazyNav builds the whole planner then) */
++let lazyInitHook: (() => void) | null = null;
++export function setLazyInitHook(h: (() => void) | null): void { lazyInitHook = h; }
+ 
  export interface DoorInfo {
      level: number;
-     x: number;
-@@ -29,7 +29,11 @@ interface TemporaryDoorBlock {
+@@ -29,7 +33,11 @@ interface TemporaryDoorBlock {
   * Session-owned evidence that a door is temporarily impassable.
   *
   * Entries expire automatically so a transient route failure cannot poison the
@@ -39,12 +42,13 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
   */
  export class TemporaryDoorBlocklist {
      private entries = new Map<string, TemporaryDoorBlock>();
-@@ -84,45 +88,162 @@ function doorKey(level: number, x: number, z: number): string {
+@@ -107,45 +115,164 @@ function doorKey(level: number, x: number, z: number): string {
  
  export function initPathfinding(): void {
      if (initialized) return;
 -
 -    const data = collisionData as CollisionData;
++    if (lazyInitHook) { const h = lazyInitHook; lazyInitHook = null; h(); if (initialized) return; }
      const start = Date.now();
 +    const { tiles, zones, source, doorCount, diagCount, skippedOneWay, deadSkipped } = loadBaseCollision(false);
 +    initialized = true;
@@ -58,7 +62,7 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
 +// =====================================================================================================
 +// ⛔ WASM TRAP RECOVERY. LIVE: a bot threw
 +// "RuntimeError: Out of bounds memory access (wasm.findLongPath ...)" 5,500 times and went BRAIN-SILENT, with the
-+// test host's commit memory at 0.6 GB free. Proven offline: the FIRST findLongPath of a process allocates a ~40 MB search
++// 's commit memory at 0.6 GB free. Proven offline: the FIRST findLongPath of a process allocates a ~40 MB search
 +// buffer (memory.grow); when that grow fails the call traps ("Unreachable code"), and a wasm trap never restores the
 +// shadow-stack pointer (~240 B leaked per trap). After ~4,370 traps the 1 MB stack is gone and EVERY call (any export)
 +// is "Out of bounds memory access" forever, even after memory frees up. So:
@@ -110,6 +114,7 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
 +        (rsmod as any).__reinstantiate();
 +        loadBaseCollision(true);
 +        if (journal) for (const [name, args] of journal.values()) g.raw[name]!(...args);
++        applyUpperAirMask();   // the replayed navgrid.init __set rows cleared it on air tiles that carry flags
 +        reapplyDirectedBlocks();
 +    } catch (e) {
 +        g.poisoned = true;
@@ -206,8 +211,10 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
  
      // Remove wall collision at door/gate positions so the pathfinder
      // routes through doorways while still respecting permanent walls.
-     // Uses rsmod.changeWall(add=false) — the same method the server uses
-     // when doors are opened at runtime.
+-    // Uses rsmod.changeWall/changeLoc(add=false) — the same methods the server
+-    // uses when doors are opened at runtime.
++    // Uses rsmod.changeWall(add=false) — the same method the server uses
++    // when doors are opened at runtime.
 +    // SCRIPTLESS "openable" doors: op says Open but no oploc handler exists (direct or via category),
 +    // so OPLOC does nothing live — leave them WALLED (the engine export unmasks all open-op wall locs,
 +    // which would otherwise let offline routes cross an edge that never opens live). Derived offline by
@@ -224,18 +231,20 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
              const key = doorKey(level, x, z);
  
              // Skip one-way doors — keep their wall collision so the pathfinder
-@@ -131,17 +252,48 @@ export function initPathfinding(): void {
+@@ -154,16 +281,52 @@ export function initPathfinding(): void {
                  skippedOneWay++;
                  continue;
              }
 +            if (deadDoors.has(key)) { deadSkipped++; continue; }   // scriptless: never opens live
  
-             rsmod.changeWall(x, z, level, angle, shape, !!blockrange, false, false);
--            doorIndex.set(key, {
+-            const door: DoorInfo = { level, x, z, shape, angle, blockrange: !!blockrange };
+-            setDoorCollision(door, false);
+-            doorIndex.set(key, door);
++            setDoorCollision({ level, x, z, shape, angle, blockrange: !!blockrange }, false);   // diagonal doors (shape 9) too: upstream exports them now
 +            // rebuild: keep the index as it is (blockDoor() removed its doors from it; the journal re-walls them)
 +            if (!rebuild) doorIndex.set(key, {
-                 level, x, z, shape, angle, blockrange: !!blockrange
-             });
++                level, x, z, shape, angle, blockrange: !!blockrange
++            });
              doorCount++;
          }
      }
@@ -263,6 +272,10 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
 +        diagCount++;
 +    }
 +
++    // UPPER-PLANE AIR: floor-less tiles on planes 1-3 are blocked, or every upstairs
++    // room joins every other over open air (live: Ardougne stairs -> 190 tiles on L1 over the sea -> Brimhaven stairs).
++    applyUpperAirMask();
++
 +    // The __set above rewrote every tile: put back any DIRECTED edge blocks registered before this init ran
 +    // (applyBlockedEdges may run before a lazy initPathfinding; order must not matter). No-op if none.
 +    reapplyDirectedBlocks();
@@ -276,7 +289,7 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
  }
  
  // Check if a zone has collision data
-@@ -166,17 +318,16 @@ export function findLongPath(
+@@ -188,13 +351,16 @@ export function findLongPath(
          initPathfinding();
      }
  
@@ -291,31 +304,23 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
      const applied: DoorInfo[] = [];
      try {
          for (const door of blockedDoors) {
--            rsmod.changeWall(
--                door.x, door.z, door.level,
--                door.angle, door.shape, door.blockrange,
--                false, true
--            );
+-            setDoorCollision(door, true);
 +            if (!doorIndex.has(doorKey(door.level, door.x, door.z))) continue;
 +            setDoorClosed(door, true);
              applied.push(door);
          }
  
-@@ -188,15 +339,73 @@ export function findLongPath(
+@@ -206,11 +372,73 @@ export function findLongPath(
          return unpackWaypoints(waypointsRaw);
      } finally {
          for (const door of applied) {
--            rsmod.changeWall(
--                door.x, door.z, door.level,
--                door.angle, door.shape, door.blockrange,
--                false, false
--            );
+-            setDoorCollision(door, false);
 +            setDoorClosed(door, false);
          }
      }
  }
  
-+// session 11 fix 389 (rotate once): SR_NAV_ROT1=0 = the OLD odd-angle width/length pre-swap (rsmod then rotates twice). Default off.
++// rotate once: SR_NAV_ROT1=0 = the OLD odd-angle width/length pre-swap (rsmod then rotates twice). Default off.
 +const NAV_PRESWAP = (globalThis as any).process?.env?.SR_NAV_ROT1 === '0';
 +
 +/**
@@ -331,7 +336,7 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
 +    maxWaypoints: number = 500, blockAccess: number = 0
 +): Array<{ x: number; z: number; level: number }> {
 +    if (!initialized) initPathfinding();
-+    // session 11 fix 389 (rotate once): pass the UNROTATED width/length, exactly as the engine does (PathingEntity.ts:475 hands
++    // rotate once: pass the UNROTATED width/length, exactly as the engine does (PathingEntity.ts:475 hands
 +    // target.width/length raw; rsmod's reach strategy rotates them by angle). The old odd-angle pre-swap here made rsmod rotate a
 +    // SECOND time: every non-square loc at angle 1/3 got a wrong footprint (TT escape cart 2682 at (3287,3023): op from (3286,3025)
 +    // judged in reach, engine says diagonal -> "I can't reach that!"). SR_NAV_ROT1=0 restores the old pre-swap.
@@ -365,14 +370,14 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
 +    finally { for (const t of masked) rsmod.changeLoc(t.x, t.z, level, 1, 1, false, false, false); }
 +}
 +
-+/** The engine's own "can I interact from here" test (rsmod.reached; UNROTATED dims, rsmod rotates them: fix 389 above). */
++/** The engine's own "can I interact from here" test (rsmod.reached; UNROTATED dims, rsmod rotates them: see above). */
 +export function reachedLoc(
 +    level: number, srcX: number, srcZ: number,
 +    locX: number, locZ: number, width: number, height: number, angle: number, shape: number,
 +    blockAccess: number = 0   // the loc's FORCEAPPROACH byte (locmeta.locForceApproach) — the engine passes it too (Player.ts:1167)
 +): boolean {
 +    if (!initialized) initPathfinding();
-+    const w = NAV_PRESWAP && (angle & 1) === 1 ? height : width;   // session 11 fix 389 (rotate once)
++    const w = NAV_PRESWAP && (angle & 1) === 1 ? height : width;   // rotate once
 +    const h = NAV_PRESWAP && (angle & 1) === 1 ? width : height;
 +    return rsmod.reached(level, srcX, srcZ, locX, locZ, w, h, 1, angle, shape, blockAccess);
 +}
@@ -380,7 +385,7 @@ index 3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb..aee95c6566a2555235f4b35565cdf25e
  // ═══════════════════════════════════════════════════════════════════════════════
  //  UTILITIES
  // ═══════════════════════════════════════════════════════════════════════════════
-@@ -260,10 +469,77 @@ export function findDoorsAlongPath(
+@@ -274,10 +502,77 @@ export function findDoorsAlongPath(
  
  /** Look up a door at an exact position. */
  export function getDoorAt(level: number, x: number, z: number): DoorInfo | undefined {

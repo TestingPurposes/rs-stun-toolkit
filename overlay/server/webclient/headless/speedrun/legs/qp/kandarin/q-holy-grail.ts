@@ -71,7 +71,7 @@ const WHISTLE_ZONE = { x: 2741, z: 3235 };   // 0_42_50_52_34 .. 0_42_50_55_37
 const inZone = (t: { x: number; z: number }) => t.x >= 2740 && t.x <= 2743 && t.z >= 3234 && t.z <= 3237;
 const inRealm = (t: { x: number; z: number }) => t.x >= 2624 && t.x <= 2815 && t.z >= 4672 && t.z <= 4735;
 
-/** session 10 resume: the quest JOURNAL (quest_grail/scripts/grail_journal.rs2) -> %grail, first match wins (latest first) */
+/** resume: the quest JOURNAL (quest_grail/scripts/grail_journal.rs2) -> %grail, first match wins (latest first) */
 const GR_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 10], [/Now I have the\s+Grail|follow him to the\s+Castle/i, 9], [/find his\s+son\s+Sir Percival/i, 8],
     [/find a\s+weapon\s+that can defeat him/i, 7], [/Six Heads/i, 4], [/Speak to\s+Galahad/i, 3], [/start my quest by speaking to\s+Merlin/i, 2],
@@ -88,7 +88,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
     return runQuest(bot, QUEST, async st0 => {
         await nav();
         const st = { ...st0, at: (k: string) => { st0.at(k); failHook(`grail:${k}`); } };
-        // session 10: on a retry, resume at the stage the journal shows (GRAIL_RESUME=0 = always from the top); inside a
+        // on a retry, resume at the stage the journal shows (GRAIL_RESUME=0 = always from the top); inside a
         // stage by observables (napkin, whistles, realm/castle position, the Grail held)
         let gs = 0;
         if (isResuming(bot) && process.env.GRAIL_RESUME !== '0') {
@@ -99,17 +99,17 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         }
         const R = gs > 0;
         const hasExcal = () => bot.count('excalibur') > 0 || bot.isWorn(objId('excalibur'));
-        // session 11 fix 384b TEST (GRAIL_TEST_384B=1, first attempt only): drop Excalibur and fail -> the retry must re-buy it
-        if (process.env.GRAIL_TEST_384B === '1' && !isResuming(bot) && bot.slot('excalibur') >= 0) {
+        // TEST (GRAIL_TEST_REBUY=1, first attempt only): drop Excalibur and fail -> the retry must re-buy it
+        if (process.env.GRAIL_TEST_REBUY === '1' && !isResuming(bot) && bot.slot('excalibur') >= 0) {
             qOpHeld(bot, 'excalibur', 5); bot.queueFlush(); await bot.until(() => bot.count('excalibur') === 0, 5);
-            fail(bot, '384b TEST: dropped Excalibur (the retry must buy it back)');
+            fail(bot, 'TEST: dropped Excalibur (the retry must buy it back)');
         }
-        // session 11 fix 384b (qx299m: a Titan death left Excalibur on the Fisher-realm floor (death.rs2:134; cost 200, not
+        // (a Titan death left Excalibur on the Fisher-realm floor (death.rs2:134; cost 200, not
         // among the 3 kept) and both retries failed here in 3 t -> ROUTE STOPPED). Buy it back: Lady of the Lake (250,
         // 2924,3405) option 3 when ~obj_gettotal(excalibur) = 0 (inv+bank+worn), 500 coins in the pack since %arthur >
         // excalibur_bound (area_taverly/scripts/lady_of_the_lake.rs2:4-35). Falador west bank on the way: a banked
-        // Excalibur, or coins. Then back to Camelot. GRAIL_384B=0 reverts.
-        if (gs <= 7 && !hasExcal() && process.env.GRAIL_384B !== '0') {
+        // Excalibur, or coins. Then back to Camelot. GRAIL_REBUY=0 reverts.
+        if (gs <= 7 && !hasExcal() && process.env.GRAIL_REBUY !== '0') {
             if (!(await tele(bot, 'falador_teleport')).ok) fail(bot, 'falador teleport (Excalibur re-buy)');
             await walk(bot, { x: 2946, z: 3369 }, null, () => dead(bot), { near: 2, maxTicks: 60 });
             for (let k = 0; k < 3 && !bot.bankOpen(); k++) await bot.openBank({ radius: 12 });
@@ -124,7 +124,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
             }
             if (!hasExcal() && bot.count('coins') >= 500)
                 await talkNpc(bot, LADY, { x: 2924, z: 3405 }, [/^I seek the sword Excalibur/], () => bot.count('excalibur') > 0, { label: 'lady-rebuy' });
-            console.log(`[grail] 384b Excalibur re-buy: ${hasExcal() ? 'got it' : 'FAILED'} (coins ${bot.count('coins')})`);
+            console.log(`[grail] Excalibur re-buy: ${hasExcal() ? 'got it' : 'FAILED'} (coins ${bot.count('coins')})`);
             if (hasExcal() && !(await tele(bot, 'camelot_teleport')).ok) fail(bot, 'camelot teleport (after the re-buy)');
         }
         if (gs <= 7 && !hasExcal()) fail(bot, "no Excalibur (Merlin's Crystal reward; 500 gp at the Lady of the Lake)");
@@ -177,14 +177,14 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         if (!bot.bankOpen()) fail(bot, 'Seers bank');
         const back = [objId('excalibur'), ...FIGHT_WEAPONS.map(n => objId(n)), ...wornBanked];
         for (const id of [...new Set(back)]) if (bot.bankCount(id) > 0 && bot.count(id) === 0) await bot.withdraw(id, 1);
-        // session 11 fix 384a (qx299m Titan death: Grand Tree leaves ~10 prayer points): one restore for Protect from Melee
-        if (process.env.GRAIL_384A !== '0' && !bot.inv().some(s => /^[1234]doseprayerrestore$/.test(objDebugName(s.obj)))) {
+        // (a sim run Titan death: Grand Tree leaves ~10 prayer points): one restore for Protect from Melee
+        if (process.env.GRAIL_TITAN_WAIT !== '0' && !bot.inv().some(s => /^[1234]doseprayerrestore$/.test(objDebugName(s.obj)))) {
             const pot = ['4doseprayerrestore', '3doseprayerrestore', '2doseprayerrestore'].find(n => bot.bankCount(n) > 0);
             if (pot) await bot.withdraw(pot, 1);
         }
-        // session 11 fix 384b (qx299m: the Titan death dropped 3330 coins on the realm floor, leaving 260 < the 500-gp
+        // (the Titan death dropped 3330 coins on the realm floor, leaving 260 < the 500-gp
         // Excalibur re-buy): bank the coins above 60 before the realm (Barnaby needs >= 30)
-        if (process.env.GRAIL_384B !== '0' && bot.count('coins') > 560) {
+        if (process.env.GRAIL_REBUY !== '0' && bot.count('coins') > 560) {
             await bot.depositAll(bot.inv().map(s => objDebugName(s.obj)).filter(n => n !== 'coins'));
             await bot.withdraw('coins', 60);
         }
@@ -261,9 +261,9 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         // 7. Titan first: the fisherman (2802,4706) and the castle are across the river; the Titan's death is the crossing
         const weapon = FIGHT_WEAPONS.find(n => bot.count(n) > 0 || bot.isWorn(objId(n)));
         if (weapon && !bot.isWorn(objId(weapon))) await wield(bot, [weapon]);
-        // session 11 fix 384a (qx299m DIED, 7 sharks, Protect never on: this gate compared prayer POINTS to the level-43
-        // requirement; the Grand Tree demon leaves ~10). Gate on level + points > 0; drink a restore below 10. GRAIL_384A=0 reverts.
-        const fix384a = process.env.GRAIL_384A !== '0';
+        // (a sim run DIED, 7 sharks, Protect never on: this gate compared prayer POINTS to the level-43
+        // requirement; the Grand Tree demon leaves ~10). Gate on level + points > 0; drink a restore below 10. GRAIL_TITAN_WAIT=0 reverts.
+        const fix384a = process.env.GRAIL_TITAN_WAIT !== '0';
         const prayOk = () => fix384a ? bot.stat('prayer').level >= 43 && bot.stat('prayer').cur > 0 : bot.stat('prayer').cur >= 43;
         if (prayOk() && !bot.isPrayerActive('protectfrommelee')) { bot.activatePrayer('protectfrommelee'); bot.queueFlush(); }
         // swap to Excalibur once the Titan's hp (hitsplat) is within one max hit of the fight weapon (20 for a dragon
@@ -278,7 +278,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         const tf0 = bot.tickCount, sh0 = bot.count('shark');
         const okTitan = await fight(bot, TITAN, () => {
             if (fix384a) {
-                // session 11 fix 384a: resend the Excalibur wield every 3 t until it is worn (an OPHELD sent while eat-delayed is
+                // resend the Excalibur wield every 3 t until it is worn (an OPHELD sent while eat-delayed is
                 // dropped, OpHeldHandler.ts:16, and a Titan killed without it heals to full, black_knight_titan.rs2:30-37);
                 // fight() is the only eater (the second eatIfLow here was the ACK-NOACK-EAT-FOOD every run shows)
                 if (titanHp() <= SWAP_AT && !bot.isWorn(objId('excalibur')) && bot.slot('excalibur') >= 0 && bot.tickCount - swapSent >= 3) { bot.opHeld2(objId('excalibur'), bot.slot('excalibur')); bot.queueFlush(); swapSent = bot.tickCount; swapped = true; }
@@ -290,7 +290,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
             if (bot.stat('prayer').cur === 0 || !bot.isPrayerActive('protectfrommelee')) eatIfLow(bot);
             return crossed();
         }, { maxTicks: 400, reAttack: 8, label: 'titan', ...(fix384a ? { eatReAttack: 2 } : {}) });
-        console.log(`[grail] 384a titan: ${bot.tickCount - tf0} t, sharks ${sh0}->${bot.count('shark')}, hp ${bot.stat('hitpoints').cur}, prayer ${bot.stat('prayer').cur}, protect ${bot.isPrayerActive('protectfrommelee')}, excal worn ${bot.isWorn(objId('excalibur'))}`);
+        console.log(`[grail] titan: ${bot.tickCount - tf0} t, sharks ${sh0}->${bot.count('shark')}, hp ${bot.stat('hitpoints').cur}, prayer ${bot.stat('prayer').cur}, protect ${bot.isPrayerActive('protectfrommelee')}, excal worn ${bot.isWorn(objId('excalibur'))}`);
         if (!okTitan) fail(bot, `Titan (hp ${titanHp()}, Excalibur worn ${bot.isWorn(objId('excalibur'))})`);
         if (bot.isPrayerActive('protectfrommelee')) { bot.deactivatePrayer('protectfrommelee'); bot.queueFlush(); }
         st.at('titan');
@@ -307,7 +307,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         }
         const inCastle = () => heard(bot, /Somehow you are now inside the castle/, t);
         t = bot.tickCount;
-        // session 8 (allchaos qt39m 'bell ring': the maiden stood inside the castle walls, the walk to her tile had no route
+        // (a chaos run 'bell ring': the maiden stood inside the castle walls, the walk to her tile had no route
         // and wedged on (2758,4692) for 500 t): npc_find only needs her within 4 tiles, walls or not. Wait by the bell spot
         // (2762,4694) ringing whenever one is within 4, up to 150 t, before the old walk-to-maiden loop. GRAIL_BELL_WAIT=0 reverts.
         if (process.env.GRAIL_BELL_WAIT !== '0') {

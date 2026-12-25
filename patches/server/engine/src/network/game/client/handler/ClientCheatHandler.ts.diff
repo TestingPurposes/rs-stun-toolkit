@@ -1,5 +1,5 @@
 diff --git a/server/engine/src/network/game/client/handler/ClientCheatHandler.ts b/server/engine/src/network/game/client/handler/ClientCheatHandler.ts
-index e1debea5921ec5ad1018f9a4411850218fde9123..5b7727b0ef0e0cf241b36d4a9306b4c617fce870 100644
+index 08b730da83f1438ab8b3a70ac1bba17535d033b6..7e485ca8594df792f081b1b94ef9eb33044eeeb3 100644
 --- a/server/engine/src/network/game/client/handler/ClientCheatHandler.ts
 +++ b/server/engine/src/network/game/client/handler/ClientCheatHandler.ts
 @@ -1,3 +1,4 @@

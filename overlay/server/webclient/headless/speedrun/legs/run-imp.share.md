@@ -26,7 +26,7 @@ Launcher: `server/webclient/headless/speedrun/legs/run-imp.ts`. The quest code i
 The launcher checks the pack before starting and stops with a list of anything missing.
 
 ## Measured
-In the lockstep sim on a clean upstream checkout (rev 289, base 2012ab67f) plus this bundle, the quest completed in **108 ticks** from Lumbridge (two runs, both 108): the top floor at 101, Mizgog's first page at 104, the reward at 108.
+In the lockstep sim on a clean upstream checkout (rev 289, the commit version 1 was built on) plus this bundle, the quest completed in **108 ticks** from Lumbridge (two runs, both 108): the top floor at 101, Mizgog's first page at 104, the reward at 108.
 
 ## Limits
 - The bot has no combat or eating logic. The route to the tower is safe.

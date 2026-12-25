@@ -14,7 +14,7 @@
 //   1 law + 1 water + 3 air... (teleport out: Falador/Camelot runes), 2 free slots (cape, staff).
 //   Start: anywhere on the way to the Ardougne lever (CLI: the Ardougne knights spot, 2655,3307).
 // EXIT STATE: Mage Arena chamber (~2508,4697), %magearena = 8, guthix staff + cape in the pack, magic 80 + fight xp.
-// SUPPLY (helper -> trainee): staff_of_fire 1387, knife 946, deathrune x120, airrune x480, prayer potion(4) x1, (Charge: bloodrune x489,
+// SUPPLY (in the pack at the start): staff_of_fire 1387, knife 946, deathrune x120, airrune x480, prayer potion(4) x1, (Charge: bloodrune x489,
 //   airrune x489, firerune x0 with the fire staff), teleport-out runes.
 //
 // Run from server/webclient:  LC_HOST=localhost:8888 bun headless/speedrun/legs/q-magearena.ts [suffix] [nocharge]
@@ -30,7 +30,7 @@ const KNIGHTS = { x: 2655, z: 3307 }, LEVER_STAND = { x: 2561, z: 3311 }, LEVER_
 const WEB1_STAND = { x: 3158, z: 3950 }, HUT_STAND = { x: 3096, z: 3957 }, LADDER_STAND = { x: 3092, z: 3957 };
 const CAPE = 2413, STAFF = 2416, KNIFE = 946;
 // 120 casts: the fight took 67-70 casts in most runs and more than 80 in LV53 (misses): the 80 ran out with Kolodion's
-// last form up, prayer hit 0 at the same time and the trainee died. Air 4 per cast. Plus 1 prayer potion (MAGEARENA_PRAYER)
+// last form up, prayer hit 0 at the same time and the account died. Air 4 per cast. Plus 1 prayer potion (MAGEARENA_PRAYER)
 export const MAGEARENA_SUPPLY = [{ name: 'staff_of_fire', n: 1 }, { name: 'knife', n: 1 }, { name: 'deathrune', n: 120 }, { name: 'airrune', n: 480 }];
 export const MAGEARENA_PRAYER = { name: '4doseprayerrestore', n: 1 };   // 4 doses ~124 points: covers the longest fight seen (LV53 drained ~85 in 440 ticks); 1 keeps T0's slot count
 
@@ -125,7 +125,7 @@ export async function magearenaLeg(bot: SpeedBot, o: { verbose?: boolean } = {})
             if (pp) { bot.opHeld1(pp.obj, pp.slot); bot.queueFlush(); lastPot = bot.tickCount; }
         }
         // out of death runes = no way to finish the fight: stop here (a resumable abort) instead of standing in the arena
-        // with nothing to cast until Kolodion kills the trainee (LV53)
+        // with nothing to cast until Kolodion kills the account (LV53)
         if (bot.count('deathrune') === 0) fail(`out of death runes after ${casts} casts (form ${f?.type})`);
         await bot.tick(1);
     }

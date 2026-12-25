@@ -2,10 +2,10 @@
 // Regenerate: bun server/webclient/headless/data/extract-quests.mjs
 //
 // QUEST / PROGRESS STATE — "has THIS bot done quest X?", the field route-feasibility could only
-// answer UNKNOWN. 68 quests, 66 of them backed by a single progress varp.
+// answer UNKNOWN. 69 quests, 67 of them backed by a single progress varp.
 //
 // =====================================================================================================
-// ⛔ THE HEADLINE: 64 OF THE 66 QUESTS WITH A PROGRESS VARIABLE HAVE ONE THE SERVER NEVER SENDS
+// ⛔ THE HEADLINE: 64 OF THE 67 QUESTS WITH A PROGRESS VARIABLE HAVE ONE THE SERVER NEVER SENDS
 // =====================================================================================================
 // A varp reaches a client only if its config declares transmit=yes (VarPlayerType.ts:98, config code
 // 6). Player.ts:515-521 dumps the whole varp array at LOGIN and Player.ts:547-553 again on RECONNECT,
@@ -13,12 +13,13 @@
 // non-transmitted varp reads 0 forever on the wire WHILE BEING TRUE SERVER-SIDE — and 0 is also the
 // real "not started" value. The two are indistinguishable.
 //
-// Of the 1001 varps in the game, 79 transmit. Exactly 2 of them is a quest progress varp:
+// Of the 1003 varps in the game, 81 transmit. Exactly 3 of them is a quest progress varp:
 //     Throne of Miscellania — %misc_quest = varp 359, complete at ^misc_complete = 100
 //     Tai Bwo Wannai Trio — %tbwt_main = varp 320, complete at ^tbwt_complete = 6
+//     Creature of Fenkenstrain — %fenk_quest = varp 399, complete at ^fenk_complete = 8
 //
 // (A further 2 quests — Digsite Quest, Clock Tower — compute progress in a
-// proc and have no single variable to read AT ALL, so 66 of 68 rows carry no id.)
+// proc and have no single variable to read AT ALL, so 66 of 69 rows carry no id.)
 //
 // ⛔ AND "%progress" IS NOT ALWAYS A VARP. `%horrorquest` is a VARBIT — bits 0..10 of the varp
 // `deephorror` — and RuneScript spells varps and varbits identically. A generator that resolved
@@ -35,7 +36,7 @@
 // signal earlier the same day and read 0 while protect-from-melee was demonstrably lit and burning points.
 //
 // =====================================================================================================
-// ⛔ THE STATE IS STILL READABLE — AS A COLOUR, FOR ALL 68 QUESTS, ON EVERY LOGIN
+// ⛔ THE STATE IS STILL READABLE — AS A COLOUR, FOR ALL 69 QUESTS, ON EVERY LOGIN
 // =====================================================================================================
 // login.rs2 -> ~initalltabs -> ~update_questlist (general/scripts/quests.rs2:254) calls
 // ~send_quest_progress_colour once per quest, unconditionally, before any interaction. That proc
@@ -59,10 +60,10 @@
 //
 // ⛔ leanbot.ts DOES NOT DECODE IF_SETCOLOUR YET (it decodes IF_SETTEXT(44) only). See the WIRING SPEC
 // at the bottom of this file. Until that lands, `journal` is always empty and every quest but
-// Throne of Miscellania, Tai Bwo Wannai Trio reports NOT_OBSERVABLE — which is the correct answer, not a bug.
+// Throne of Miscellania, Tai Bwo Wannai Trio, Creature of Fenkenstrain reports NOT_OBSERVABLE — which is the correct answer, not a bug.
 //
 // PROVENANCE (nothing below was typed in):
-//   server/content/pack/varp.pack                      frozen varp id=name (1001 ids)
+//   server/content/pack/varp.pack                      frozen varp id=name (1003 ids)
 //   server/content/pack/interface.pack                 frozen component id=name (questlist:*)
 //   server/engine/data/pack/server/varp.dat            runtime varp table + the transmit flag (code 6)
 //   server/engine/data/pack/server/interface.dat       runtime component debugnames
@@ -81,10 +82,10 @@
 //   **/*.rs2 (excluding _test/)                         the named milestone constants per varp
 //
 // CROSS-CHECK, at generation time:
-//   * all 1001 varp ids agreed between varp.pack and the runtime server varp.dat debugname table
+//   * all 1003 varp ids agreed between varp.pack and the runtime server varp.dat debugname table
 //     (0 disagreements — the generator refuses to emit on even one)
 //   * every transmit= line in the content .varp sources agreed with the runtime varp.dat flag
-//   * all 68 questlist:* component ids agreed between interface.pack and the runtime interface.dat
+//   * all 69 questlist:* component ids agreed between interface.pack and the runtime interface.dat
 //   * [proc,count_questpoints] independently re-states the quest -> varp -> complete pairing;
 //     0 quest(s) award points at a DIFFERENT value than the journal calls complete, and that
 //     is recorded in the row's `note` rather than reconciled away
@@ -92,7 +93,7 @@
 //     would invert the whole colour channel silently)
 //
 // ⛔ data/symbols/varp.sym IS NOT AUTHORITATIVE AND IS NOT USED HERE. Audited only:
-//   312 of 1001 agree, 0 diverge, 83 absent (sym holds 320 entries).
+//   312 of 1003 agree, 0 diverge, 93 absent (sym holds 320 entries).
 // It happens to be mostly-right for varps, which is exactly why it is dangerous to lean on: for
 // param.sym, 0 of 245 agree and 212 diverge. The compiler reads pack/*.pack (Compiler.ts:181).
 
@@ -163,7 +164,7 @@ export interface QuestDef {
     readonly complete: number;
     readonly completeName: string;
     /** quest points awarded, from [proc,count_questpoints]. Every quest in the table awards >= 1;
-     *  they sum to 145, which is what a fully-completed account's `qp` varp reads. */
+     *  they sum to 147, which is what a fully-completed account's `qp` varp reads. */
     readonly questPoints: number;
     /** stage constants the content compares this varp against, ascending. */
     readonly milestones: readonly QuestMilestone[];
@@ -538,7 +539,7 @@ export const QUESTS: readonly QuestDef[] = [
         varp: "mcannon", kind: "varp", transmitted: false, readVarpId: -1, bitShift: 0, bitMask: -1,
         complete: 11, completeName: "mcannon_complete", questPoints: 1, gates: 3, journalAmbiguous: false,
         milestones: [{ name: "mcannon_not_started", value: 0 }, { name: "mcannon_tasked_with_fixing_railings", value: 1 }, { name: "mcannon_tasked_with_checking_guard_tower", value: 2 }, { name: "mcannon_tasked_with_finding_goblin_cave", value: 3 }, { name: "mcannon_tasked_with_finding_gilobs_son", value: 4 }, { name: "mcannon_return_to_dwarf_commander", value: 5 }, { name: "mcannon_tasked_with_fixing_cannon", value: 6 }, { name: "mcannon_inspected_cannon_first_time", value: 7 }, { name: "mcannon_has_repaired_cannon", value: 8 }, { name: "mcannon_tasked_with_speaking_to_nulodion", value: 9 }, { name: "mcannon_return_to_dwarf_commander_with_notes", value: 10 }, { name: "mcannon_complete", value: 11 }],
-        aux: [{ name: "dropcannon", transmitted: false, gates: 0 }, { name: "mcannonmulti", transmitted: false, gates: 0 }, { name: "ownedmcannon", transmitted: false, gates: 0 }, { name: "rockthrower", transmitted: false, gates: 0 }],
+        aux: [{ name: "cannon_boot", transmitted: false, gates: 0 }, { name: "cannon_expiry", transmitted: false, gates: 0 }, { name: "dropcannon", transmitted: false, gates: 0 }, { name: "mcannonmulti", transmitted: false, gates: 0 }, { name: "ownedmcannon", transmitted: false, gates: 0 }, { name: "rockthrower", transmitted: false, gates: 0 }],
         note: null,
     },
     {
@@ -568,7 +569,7 @@ export const QUESTS: readonly QuestDef[] = [
     {
         key: "zombiequeen", name: "Shilo Village", component: 7376,
         varp: "zombiequeen", kind: "varp", transmitted: false, readVarpId: -1, bitShift: 0, bitMask: -1,
-        complete: 15, completeName: "zombiequeen_complete", questPoints: 2, gates: 42, journalAmbiguous: false,
+        complete: 15, completeName: "zombiequeen_complete", questPoints: 2, gates: 43, journalAmbiguous: false,
         milestones: [{ name: "zombiequeen_not_started", value: 0 }, { name: "zombiequeen_started", value: 1 }, { name: "zombiequeen_found_mound", value: 2 }, { name: "zombiequeen_searched_mound", value: 3 }, { name: "zombiequeen_dug_mound", value: 4 }, { name: "zombiequeen_lit_mound", value: 5 }, { name: "zombiequeen_roped_mound", value: 6 }, { name: "zombiequeen_entered_ah_za_rhoon", value: 7 }, { name: "zombiequeen_left_ah_za_rhoon", value: 8 }, { name: "zombiequeen_entered_tomb_bervirius", value: 9 }, { name: "zombiequeen_unlocked_rashliyia_tomb", value: 10 }, { name: "zombiequeen_entered_with_beads", value: 11 }, { name: "zombiequeen_unlocked_tombdoor", value: 12 }, { name: "zombiequeen_retrieved_corpse", value: 14 }, { name: "zombiequeen_complete", value: 15 }, { name: "zombiequeen_complete_spoken_trufitus1", value: 16 }, { name: "zombiequeen_complete_spoken_trufitus2", value: 17 }],
         aux: [],
         note: null,
@@ -625,7 +626,7 @@ export const QUESTS: readonly QuestDef[] = [
         key: "druidspirit", name: "Nature Spirit", component: 8137,
         varp: "druidspirit", kind: "varp", transmitted: false, readVarpId: -1, bitShift: 0, bitMask: -1,
         complete: 110, completeName: "druidspirit_complete", questPoints: 2, gates: 7, journalAmbiguous: false,
-        milestones: [{ name: "druidspirit_not_started", value: 0 }, { name: "druid_complete", value: 4 }, { name: "druidspirit_started", value: 5 }, { name: "druidspirit_entered_swamp", value: 10 }, { name: "druidspirit_failed_talk", value: 15 }, { name: "druidspirit_spoken_filliman", value: 20 }, { name: "druidspirit_shown_mirror", value: 25 }, { name: "druidspirit_given_journal", value: 30 }, { name: "druidspirit_received_spell", value: 35 }, { name: "druidspirit_blessed", value: 40 }, { name: "druidspirit_casted_spell", value: 45 }, { name: "druidspirit_picked_fungi", value: 50 }, { name: "druidspirit_spoken_filliman2", value: 55 }, { name: "druidspirit_performed_ritual", value: 60 }, { name: "druidspirit_entered_grotto", value: 65 }, { name: "druidspirit_full_transform", value: 70 }, { name: "druidspirit_blessed_sickle", value: 75 }, { name: "druidspirit_casted_sickle_bloom", value: 80 }, { name: "druidspirit_picked_sickle", value: 85 }, { name: "druidspirit_added_pouch", value: 90 }, { name: "druidspirit_killed_ghast1", value: 95 }, { name: "druidspirit_killed_ghast2", value: 100 }, { name: "druidspirit_killed_ghast3", value: 105 }, { name: "druidspirit_complete", value: 110 }],
+        milestones: [{ name: "druidspirit_not_started", value: 0 }, { name: "druidspirit_started", value: 5 }, { name: "druidspirit_entered_swamp", value: 10 }, { name: "druidspirit_failed_talk", value: 15 }, { name: "druidspirit_spoken_filliman", value: 20 }, { name: "druidspirit_shown_mirror", value: 25 }, { name: "druidspirit_given_journal", value: 30 }, { name: "druidspirit_received_spell", value: 35 }, { name: "druidspirit_blessed", value: 40 }, { name: "druidspirit_casted_spell", value: 45 }, { name: "druidspirit_picked_fungi", value: 50 }, { name: "druidspirit_spoken_filliman2", value: 55 }, { name: "druidspirit_performed_ritual", value: 60 }, { name: "druidspirit_entered_grotto", value: 65 }, { name: "druidspirit_full_transform", value: 70 }, { name: "druidspirit_blessed_sickle", value: 75 }, { name: "druidspirit_casted_sickle_bloom", value: 80 }, { name: "druidspirit_picked_sickle", value: 85 }, { name: "druidspirit_added_pouch", value: 90 }, { name: "druidspirit_killed_ghast1", value: 95 }, { name: "druidspirit_killed_ghast2", value: 100 }, { name: "druidspirit_killed_ghast3", value: 105 }, { name: "druidspirit_complete", value: 110 }],
         aux: [{ name: "druidspirit_bits", transmitted: false, gates: 0 }, { name: "ghast_delay", transmitted: false, gates: 0 }, { name: "mortmyre", transmitted: false, gates: 0 }],
         note: null,
     },
@@ -694,6 +695,14 @@ export const QUESTS: readonly QuestDef[] = [
         note: "%horrorquest is a VARBIT: bits 0..10 of varp deephorror",
     },
     {
+        key: "creatureoffenkenstrain", name: "Creature of Fenkenstrain", component: 12129,
+        varp: "fenk_quest", kind: "varp", transmitted: true, readVarpId: 399, bitShift: 0, bitMask: -1,
+        complete: 8, completeName: "fenk_complete", questPoints: 2, gates: 5, journalAmbiguous: false,
+        milestones: [{ name: "fenk_not_started", value: 0 }, { name: "fenk_find_parts", value: 1 }, { name: "fenk_find_needle", value: 2 }, { name: "fenk_conductor_fixed", value: 4 }, { name: "fenk_creature_loose", value: 5 }, { name: "fenk_creature_convinced", value: 6 }, { name: "fenk_complete", value: 8 }],
+        aux: [{ name: "fenk_flags", transmitted: true, gates: 0 }],
+        note: null,
+    },
+    {
         key: "eadgar", name: "Eadgar's Ruse", component: 8679,
         varp: "eadgar_quest", kind: "varp", transmitted: false, readVarpId: -1, bitShift: 0, bitMask: -1,
         complete: 110, completeName: "eadgar_complete", questPoints: 1, gates: 2, journalAmbiguous: false,
@@ -736,19 +745,19 @@ export const QUEST_BY_VARP: ReadonlyMap<string, QuestDef> =
 /** Quest points. THE ONE AGGREGATE THAT TRANSMITS — varp 101, dumped at login like any other. */
 export const QUEST_POINTS_VARP = 101;
 /** Sum of every quest's award, from [proc,count_questpoints]. */
-export const TOTAL_QUEST_POINTS = 145;
+export const TOTAL_QUEST_POINTS = 147;
 
 /**
- * ⛔ qp IS A WEAKER SIGNAL THAN IT LOOKS. 53 of the 68 awards in [proc,count_questpoints] fire on
+ * ⛔ qp IS A WEAKER SIGNAL THAN IT LOOKS. 54 of the 69 awards in [proc,count_questpoints] fire on
  * `%varp = ^complete` — EQUALITY, not `>=` — so `qp === 0` proves only that no quest sits exactly on
  * its complete value. It does NOT prove a quest is unstarted, and it specifically does NOT decide
  * the Al Kharid toll: ^prince_saved (100) is a real reachable stage BELOW ^prince_complete
  * (110), so a bot can have the toll waived while contributing 0 quest points. Use qp as a
  * cheap sanity check, never as a gate.
  */
-export const QUEST_POINTS_EQUALITY_AWARDS = 53;
+export const QUEST_POINTS_EQUALITY_AWARDS = 54;
 /** Total awards in [proc,count_questpoints], one per quest that pays out. */
-export const QUEST_POINTS_AWARDS = 68;
+export const QUEST_POINTS_AWARDS = 69;
 
 /** IF_SETCOLOUR — ServerGameProt.ts:13. Payload: `p2(component) p2(colour)`. */
 export const IF_SETCOLOUR_PROT = { id: 160, size: 4 } as const;
@@ -769,18 +778,18 @@ export const QUEST_BY_COMPONENT: ReadonlyMap<number, string> =
 
 /**
  * Every varp name a `route-feasibility` quest gate can look up (from obstacles.json), sorted.
- * 40 of them across 137 loc types.
+ * 41 of them across 143 loc types.
  */
-export const GATING_VARPS: readonly string[] = ["arenaquest", "ballquest", "barcrawl", "biohazard", "blackarmgang", "chompybird", "crestquest", "death_equiproom", "desertrescue", "dragon_ned_hired", "dragon_oracle", "dragonquest", "druidspirit", "eadgar_quest", "fishingcompo", "grail", "grandtree", "gutanoth_gold", "hauntedmine", "heroquest", "ikov", "itwatchtower", "legendsquest", "mcannon", "mm_main", "phoenixgang", "priestperil", "prieststart", "princequest", "regicide_quest", "routequest", "seaslugquest", "sheepherderquest", "tbwt_main", "treequest", "troll_quest", "upass", "vampire", "viking", "zombiequeen"];
+export const GATING_VARPS: readonly string[] = ["arenaquest", "ballquest", "barcrawl", "biohazard", "blackarmgang", "chompybird", "crestquest", "death_equiproom", "desertrescue", "dragon_ned_hired", "dragon_oracle", "dragonquest", "druidspirit", "eadgar_quest", "fenk_quest", "fishingcompo", "grail", "grandtree", "gutanoth_gold", "hauntedmine", "heroquest", "ikov", "itwatchtower", "legendsquest", "mcannon", "mm_main", "phoenixgang", "priestperil", "prieststart", "princequest", "regicide_quest", "routequest", "seaslugquest", "sheepherderquest", "tbwt_main", "treequest", "troll_quest", "upass", "vampire", "viking", "zombiequeen"];
 
 /**
  * The 32 gating varps the JOURNAL COLOUR can pin (they are an unambiguous quest's progress varp),
- * once IF_SETCOLOUR is decoded. 1 more (tbwt_main) are readable straight from getVarp.
+ * once IF_SETCOLOUR is decoded. 2 more (fenk_quest, tbwt_main) are readable straight from getVarp.
  */
 export const JOURNAL_OBSERVABLE_GATING_VARPS: readonly string[] = ["arenaquest", "ballquest", "biohazard", "chompybird", "crestquest", "death_equiproom", "desertrescue", "dragonquest", "druidspirit", "eadgar_quest", "fishingcompo", "grail", "grandtree", "hauntedmine", "heroquest", "ikov", "itwatchtower", "legendsquest", "mcannon", "mm_main", "priestperil", "prieststart", "princequest", "regicide_quest", "routequest", "seaslugquest", "sheepherderquest", "treequest", "troll_quest", "vampire", "viking", "zombiequeen"];
 
 /**
- * ⛔ THE RESIDUE NEITHER CHANNEL REACHES — 7 gating varps, 32 of the 253 gate tests. Three kinds:
+ * ⛔ THE RESIDUE NEITHER CHANNEL REACHES — 7 gating varps, 32 of the 259 gate tests. Three kinds:
  *   barcrawl                4 test(s)  a miniquest with no questlist row, so no colour is ever sent
  *   blackarmgang            3 test(s)  progress of blackarmgang, but its journal row is CONDITIONAL
  *   dragon_ned_hired        1 test(s)  sub-state of dragon
@@ -798,7 +807,7 @@ export const UNOBSERVABLE_GATING_VARPS: readonly string[] = ["barcrawl", "blacka
 /**
  * How real quest gates compare. Counted from obstacles.json, and it is why a "green means complete,
  * so write the complete value into the profile" shortcut is NOT the default:
- * 100 of 253 gate tests are `>=`/`>` (a lower bound answers them); the other 153 are
+ * 104 of 259 gate tests are `>=`/`>` (a lower bound answers them); the other 155 are
  * `=`/`<`/`<=`/`!`/switch, which a lower bound answers WRONGLY.
  *
  * ⛔ THESE ARE THE OPERATORS THE **BOT** MUST SATISFY, NOT THE ONES THE SCRIPT WROTE.
@@ -811,9 +820,9 @@ export const UNOBSERVABLE_GATING_VARPS: readonly string[] = ["barcrawl", "blacka
  * carried separately as `waive:<op>`, which IS the script's own operator.
  */
 export const QUEST_GATE_OPS: Readonly<Record<string, number>> = {
-    ">=": 86,
+    ">=": 90,
     "=": 61,
-    "<": 47,
+    "<": 49,
     "!": 33,
     ">": 12,
     "switch": 12,
@@ -822,27 +831,27 @@ export const QUEST_GATE_OPS: Readonly<Record<string, number>> = {
 
 export const QUEST_TABLE_STATS = {
     /** quests in [proc,update_questlist]. */
-    quests: 68,
+    quests: 69,
     /** ...of which have a single progress varp/varbit (the rest compute progress in a proc). */
-    withProgressVarp: 66,
+    withProgressVarp: 67,
     /** ...of which compute progress in a proc and so have NO single variable to read at all. */
     progressComputedByProc: 2,
     /** ...of which that variable transmits and is therefore readable via getVarp. THE HONEST LIMIT. */
-    varpReadable: 2,
+    varpReadable: 3,
     /** ...of which have a progress variable that does NOT transmit: readable only via the journal. */
     varpDark: 64,
     /** quests with no varp-readable state at all (varpDark + progressComputedByProc). */
     notVarpReadable: 66,
     /** varps in the game, and how many of those transmit at all. */
-    varpsTotal: 1001,
-    varpsTransmitted: 79,
+    varpsTotal: 1003,
+    varpsTransmitted: 81,
     /** distinct varps that gate a loc, split by the channel that can observe each. */
-    gatingVarps: 40,
-    gatingVarpsViaVarp: 1,
+    gatingVarps: 41,
+    gatingVarpsViaVarp: 2,
     gatingVarpsViaJournal: 32,
     gatingVarpsUnobservable: 7,
     /** individual gate TESTS across obstacles.json, and how many sit on an unobservable varp. */
-    gateTests: 253,
+    gateTests: 259,
     gateTestsUnobservable: 32,
     /** quests whose journal row is coloured from a different variable on one branch. */
     journalAmbiguousQuests: 2,
@@ -1044,7 +1053,7 @@ export interface QuestProfileOptions {
      * Write a journal-GREEN quest into the map as its `complete` value, which is only a LOWER BOUND.
      *
      * ⛔ OFF BY DEFAULT AND IT SHOULD USUALLY STAY OFF. `route-feasibility` treats a supplied map as
-     * exact, and 153 of the 253 real gate tests are `=`/`<`/`<=`/`!` (see QUEST_GATE_OPS),
+     * exact, and 155 of the 259 real gate tests are `=`/`<`/`<=`/`!` (see QUEST_GATE_OPS),
      * which a lower bound answers WRONGLY — and answering wrongly in the passable direction is the
      * failure mode that cost five days. Turn it on only when the route's gates are known to be `>=`.
      */
@@ -1109,7 +1118,7 @@ export function questProfile(getVarp: VarpSource, opts: QuestProfileOptions = {}
 // =====================================================================================================
 // WIRING SPEC — what has to happen for this to answer anything
 // =====================================================================================================
-// Nothing imports this file yet, and on today's client it answers NOT_OBSERVABLE for 66 of 68
+// Nothing imports this file yet, and on today's client it answers NOT_OBSERVABLE for 66 of 69
 // quests. That is correct, not broken: leanbot decodes VARP_SMALL/VARP_LARGE/VARP_SYNC but the quest
 // progress varps do not transmit, and it does not decode IF_SETCOLOUR yet.
 //
@@ -1135,7 +1144,7 @@ export function questProfile(getVarp: VarpSource, opts: QuestProfileOptions = {}
 //   to UNKNOWN rather than being guessed. Narrow `requiredVarps` to the gates a given route actually
 //   contains to get a definite answer far more often.
 //
-// STEP 4 — the residue. 7 of the 40 gating varps (32 of 253 gate tests) reach neither channel —
+// STEP 4 — the residue. 7 of the 41 gating varps (32 of 259 gate tests) reach neither channel —
 //   see UNOBSERVABLE_GATING_VARPS for the per-varp reason. Gates on those stay UNKNOWN. Closing that
 //   needs either a content change (transmit=yes) or a live behavioural probe — both out of scope here,
 //   and neither should be faked with a default.
@@ -1144,7 +1153,7 @@ export function questProfile(getVarp: VarpSource, opts: QuestProfileOptions = {}
 //   quest-runner.ts advances a step on an OBSERVABLE (an item gained or consumed) and says so in its
 //   header: "never the server varp (the client may not even decode it)". That caution turns out to be
 //   RIGHT ON THE FACTS, not merely conservative — the client now decodes varps and it still cannot see
-//   64 of the 66 quest progress variables, including `%runemysteries`, the one quest the runner
+//   64 of the 67 quest progress variables, including `%runemysteries`, the one quest the runner
 //   actually ships a step list for. Re-gating its steps on a varp would replace a working item check
 //   with a permanent 0.
 //

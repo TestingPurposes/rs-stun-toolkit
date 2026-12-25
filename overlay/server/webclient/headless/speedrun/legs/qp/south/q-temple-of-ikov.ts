@@ -85,7 +85,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
     trace(bot, t0);
     const L = (s: string) => { if (o.log !== false) qlog(bot, t0, `${s} | hp ${bot.stat('hitpoints').cur} ice ${bot.count(O.ice) + wornCount(bot, O.ice)}`); failHook(s); };
     const guard = () => { if (dead(bot)) fail(bot, 'died'); eatIfLow(bot); };
-    // session 10: on a retry / resume, the section the quest JOURNAL (ikov_journal.rs2) shows; the supply checks (candle, knife,
+    // on a retry / resume, the section the quest JOURNAL (ikov_journal.rs2) shows; the supply checks (candle, knife,
     // 20 roots, free slots) only apply to the sections that still use them. 0 = from the top (a fresh attempt). IKOV_RESUME=0 reverts.
     // sections: 0 pendant .. 5 trap lever, 6 Fire Warrior, 7 Winelda, 8 Guardian, 9 Lucien
     let from = 0;
@@ -100,6 +100,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
         L(`[journal] ikov: ${j.ok ? `section ${from} | open '${j.open.slice(0, 120)}'` : 'UNREADABLE'} (${j.ticks} t)`);
     }
     const S = (n: number) => from <= n;
+    const back = from >= 8 && process.env.IKOV_RESUME_KIT !== '0';   // ikov-resume: a death past the lava: back in with Lucien's pendant and own gear
     try {
         // ---- 0. pack: drop what the quest will not use (weight: the lava bridge needs < 0 with the boots on)
         const ids = (names: string[]) => names.flatMap(n => { try { return [objId(n)]; } catch { return []; } });
@@ -107,11 +108,11 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
             ...ids(['amulet_of_glory_1', 'amulet_of_glory_2', 'amulet_of_glory_3', ...FOODS]),
             ...ids(['lawrune', 'airrune', 'waterrune', 'earthrune', 'firerune', 'coins', 'amulet_of_glory_1', 'amulet_of_glory_2', 'amulet_of_glory_3', 'amulet_of_glory_4'])]);   // route runner: keep the travel kit
         const junk = [...new Set(bot.inv().filter(s => !keep.has(s.obj)).map(s => s.obj))];
-        if (junk.length) { L(`dropping ${junk.map(objDebugName).join(',')}`); await bot.dropAll(junk); }
-        for (const need of S(1) ? ['yew_shortbow', 'lit_candle', 'knife'] : ['yew_shortbow']) if (bot.count(need) === 0 && !bot.isWorn(objId(need))) fail(bot, `missing ${need}`);
+        if (junk.length && !back) { L(`dropping ${junk.map(objDebugName).join(',')}`); await bot.dropAll(junk); }
+        for (const need of back ? [] : S(1) ? ['yew_shortbow', 'lit_candle', 'knife'] : ['yew_shortbow']) if (bot.count(need) === 0 && !bot.isWorn(objId(need))) fail(bot, `missing ${need}`);
         if (S(7) && bot.count(O.root) < 20) fail(bot, `need 20 limpwurt roots (have ${bot.count(O.root)})`);
         // the pack is tight (20 unnoted roots: Winelda counts inv_total(inv, limpwurt_root), winelda.rs2:4): wield the bow now
-        if (!(await wear(bot, ['yew_shortbow']))) fail(bot, 'wield the yew shortbow (ranged 40?)');
+        if (!back && !(await wear(bot, ['yew_shortbow']))) fail(bot, 'wield the yew shortbow (ranged 40?)');
         if (S(0) && bot.free() < 2) fail(bot, `need 2 free slots (pendant, boots), have ${bot.free()}`);
         if (S(5)) {
 
@@ -196,11 +197,11 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
         for (let k = 0; k < 4 && bot.tile().z < 9871; k++) {
             try {
                 await fireWarrior(bot, L);
-                // fix 355 TEST (IK_FW_DEAD_TEST=1): call it again after the kill = the qx161m/qx163m state (%ikov 40, no warrior)
-                if (process.env.IK_FW_DEAD_TEST === '1' && bot.tile().z < 9871) { L('355 TEST: fireWarrior again after the kill'); await fireWarrior(bot, L); }
+                // TEST (IK_FW_DEAD_TEST=1): call it again after the kill = the sim runs state (%ikov 40, no warrior)
+                if (process.env.IK_FW_DEAD_TEST === '1' && bot.tile().z < 9871) { L('TEST: fireWarrior again after the kill'); await fireWarrior(bot, L); }
             }
             catch (e) {
-                if (!/out of ice arrows/.test((e as Error).message) || k >= 2) throw e;
+                if (!/out of ice arrows|yew shortbow \+ ice arrows/.test((e as Error).message) || k >= 2) throw e;   // max-qp-tail: a resume at his door without an arrow left
                 L('out of ice arrows: back to the chests');
                 await refillArrows(bot, 6, L);
                 continue;
@@ -219,6 +220,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
         if (!w2.ok) fail(bot, 'Winelda did not teleport us');
         L('over the lava');
         }
+        if (back && (S(8) || (!bot.isWorn(O.pendantA) && bot.count(O.pendantA) === 0))) await backIn(bot, L, guard);
         if (S(8)) {
         // ---- 9. Guardian of Armadyl (Lucien's pendant off first)
         // (Winelda's teleport ends in p_delays that drop an IF click: unwear() re-sends until it is off)
@@ -232,9 +234,20 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
         dismiss(bot);
         if (!(await wear(bot, ['ikov_pendantofarmardyl']))) fail(bot, 'wear the Armadyl pendant');
         }
+        // ikov-resume: section 9 without the Armadyl pendant: the guardian gives another one (guardian_of_armadyl.rs2:2-11)
+        if (back && !S(8) && !bot.isWorn(O.pendantA) && bot.count(O.pendantA) === 0) {
+            if (bot.isWorn(O.pendantL) && !(await unwear(bot, O.pendantL))) fail(bot, 'could not take off the Pendant of Lucien');
+            if (bot.free() < 1) fail(bot, 'no free slot for the Armadyl pendant');
+            const wall = locHere(1586, 2643, 9892);
+            if (!(await walkOp(bot, T.secretS, () => bot.opLoc(wall.x, wall.z, wall.id, 1), () => bot.tile().z >= 9893, { maxTicks: 80 }))) fail(bot, 'secret door (second visit)');
+            for (let k = 0; k < 3 && bot.count(O.pendantA) === 0; k++) { guard(); await talk(bot, NPC.guardians, [R, R, R, R], { done: () => bot.count(O.pendantA) > 0, maxTicks: 40, label: 'guardian again' }); }
+            if (bot.count(O.pendantA) === 0) fail(bot, 'the guardian gave no second Armadyl pendant');
+            L('second armadyl pendant');
+            dismiss(bot);
+        }
         if (!S(8) && !bot.isWorn(O.pendantA) && bot.count(O.pendantA) > 0 && !(await wear(bot, ['ikov_pendantofarmardyl']))) fail(bot, 'wear the Armadyl pendant (resume)');
         // ---- 10. out: glory to Edgeville, Lucien's house, kill Lucien (a resume already north of Varrock walks)
-        if (!(from === 9 && bot.tile().z < 6400 && cheb(bot.tile(), { x: 3176, z: 3490 }) <= 60) && !(await glory(bot, 1))) fail(bot, 'glory teleport');
+        if (!(from === 9 && bot.tile().z < 6400 && cheb(bot.tile(), { x: 3176, z: 3490 }) <= 60) && !(await leaveTemple(bot, L, guard))) fail(bot, 'glory teleport');
         L('edgeville');
         const lDoor = locHere(102, 3176, 3481);
         // the Edgeville -> Lucien route crosses z 3512-3515 (a fence line closes the way further south), where the engine
@@ -247,7 +260,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
         }
         if (bot.tile().z > 3480) fail(bot, 'Lucien door');
         L('in Lucien\'s house');
-        // session 11 fix 273 IKOV_LUCIEN_FISTS (qx28m, CONFIRMED from the log: the Fire Warrior left 2 ice arrows ('ice 2' at
+        // IKOV_LUCIEN_FISTS (CONFIRMED from the log: the Fire Warrior left 2 ice arrows ('ice 2' at
         // the house), they did not kill Lucien (17 hp), then the yew shortbow had no ammo and every attack was refused for the
         // rest of the 150 t; the retry came back with 0 arrows and failed the same way, ROUTE STOPPED at qp 90). Any weapon
         // kills him once the Armadyl pendant is worn (quest_ikov.rs2 lucien_attack): with no ice arrow worn, held or on the
@@ -256,14 +269,17 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
         const fix273 = process.env.IKOV_LUCIEN_FISTS !== '0';
         if (fix273 && !bot.isWorn(O.pendantA) && bot.count(O.pendantA) > 0) await wear(bot, ['ikov_pendantofarmardyl']);
         let fists = fix273 && process.env.IKOV_FISTS_TEST === '1';
+        const goHand = async () => { fists = true; if (bot.isWorn(O.bow) && bot.free() > 0) await unwear(bot, O.bow); L(`Lucien with ${bot.isWorn(O.bow) ? 'a bow STILL WORN' : 'the weapon in hand'}`); };
+        // ikov-resume: no ice arrows on a second visit: the weapon in hand does it (any weapon hurts him with the pendant on)
+        if (back && fix273 && bot.count(O.ice) + wornCount(bot, O.ice) === 0) await goHand();
         if (!fists) await wear(bot, ['yew_shortbow', 'ice_arrow']);
         const goFists = async (why: string) => {
             fists = true;
             const bow = objId('yew_shortbow');
             if (bot.isWorn(bow) && bot.free() > 0) await unwear(bot, bow);
-            L(`fix 273: Lucien with fists (${why}; bow ${bot.isWorn(bow) ? 'STILL WORN' : 'off'})`);
+            L(`Lucien with fists (${why}; bow ${bot.isWorn(bow) ? 'STILL WORN' : 'off'})`);
         };
-        if (fists) await goFists('IKOV_FISTS_TEST');
+        if (fists && !back) await goFists('IKOV_FISTS_TEST');
         const t1 = bot.tickCount;
         let lastAtk = -100;
         while (qp(bot) < qp0 + QUEST.qp && bot.tickCount - t1 < (fix273 ? 300 : 150)) {
@@ -280,6 +296,110 @@ export async function run(bot: SpeedBot, o: { log?: boolean; arrows?: number } =
     } catch (e) {
         return { ok: false, ticks: bot.tickCount - t0, msg: (e as Error).message };
     }
+}
+
+/** ikov-exit: the glory when one is held; else any other teleport in the pack; else out on foot (key, ladder, hut door) to Seers' bank. Every step looks at
+ *  where the bot stands: a reconnect or a retry goes on from there. A step that does not work fails with its own reason. */
+const KEY = { id: 'ikov_shinykey', at: { x: 2628, z: 9859 } }, HUT_DOOR = { x: 2657, z: 3496 }, SEERS = { x: 2725, z: 3491 };
+const inHut = (t: Tile) => t.z >= 3485 && t.z <= 3496 && Math.abs(t.x - 2657) <= 6;
+async function leaveTemple(bot: SpeedBot, L: (s: string) => void, guard: () => void): Promise<boolean> {
+    const held = () => ['amulet_of_glory_1', 'amulet_of_glory_2', 'amulet_of_glory_3', 'amulet_of_glory_4'].some(n => bot.count(n) > 0);
+    if (process.env.IKOV_EXIT === '0' || held()) return rubHeld(bot);
+    const { TELES, canTele, travelTo, DONE_OF } = await import('../route/route-lib.js'), { openBankNear } = await import('../route/bank-near.js');
+    const done = DONE_OF.get(bot) ?? new Set<string>(), tag = `${bot.loginUser}:ikov-exit`;
+    if (TELES.some(t => canTele(bot, t, done))) L('no charged glory: another teleport is in the pack');
+    else {
+        if (bot.tile().z > 6400) {
+            L('no charged glory and no other teleport: out on foot');
+            const wall = locHere(1586, 2643, 9892);
+            for (let k = 0; k < 4 && bot.tile().z >= 9893; k++) { guard(); dismiss(bot); await walkOp(bot, { x: 2643, z: 9893 }, () => bot.opLoc(wall.x, wall.z, wall.id, 1), () => bot.tile().z <= 9892, { maxTicks: 60 }); }
+            if (bot.tile().z >= 9893) fail(bot, 'way out: the secret wall did not open');
+            const t0 = bot.tickCount; let said = false, last = -100;
+            while (bot.count(KEY.id) === 0) {   // it lies there again 100 t (fewer on a full world) after somebody took it
+                guard();
+                if (bot.tickCount - t0 > 500) fail(bot, 'way out: no shiny key at 2628,9859 in 500 t');
+                if (cheb(bot.tile(), KEY.at) > 1) { await walkOp(bot, KEY.at, null, () => bot.count(KEY.id) > 0, { near: 1, maxTicks: 120 }); await bot.tick(1); }
+                if (bot.free() === 0) { const f = bot.inv().map(s => objDebugName(s.obj)).find(n => FOODS.includes(n)); if (!f) fail(bot, 'way out: no free slot for the shiny key'); bot.dropItem(objId(f!), bot.slot(objId(f!))); bot.queueFlush(); await bot.tick(1); }
+                if (groundOf(bot, KEY.id, 2)) { if (bot.tickCount - last >= 4) { pickupGo(bot, KEY.id, KEY.at); bot.queueFlush(); last = bot.tickCount; } }
+                else if (!said && cheb(bot.tile(), KEY.at) <= 2) { said = true; L('the shiny key is not there: waiting for it'); }
+                await bot.tick(1);
+            }
+            L('shiny key');
+            const up = locHere(1755, 2659, 9892);
+            for (let k = 0; k < 4 && bot.tile().z > 6400; k++) { guard(); await walkOp(bot, { x: 2658, z: 9892 }, () => bot.opLoc(up.x, up.z, up.id, 1), () => bot.tile().z < 6400, { maxTicks: 120 }); }
+            if (bot.tile().z > 6400) fail(bot, 'way out: the ladder up to the hut');
+            L('in the hut');
+        }
+        if (inHut(bot.tile())) {
+            if (bot.count(KEY.id) === 0) fail(bot, 'way out: in the hut without the shiny key');
+            const door = locHere(99, HUT_DOOR.x, HUT_DOOR.z);
+            for (let k = 0; k < 4 && inHut(bot.tile()); k++) { guard(); await walkOp(bot, HUT_DOOR, () => bot.opLoc(door.x, door.z, door.id, 1), () => !inHut(bot.tile()), { maxTicks: 60 }); }
+            if (inHut(bot.tile())) fail(bot, 'way out: the hut door did not open');
+            L("outside, McGrubor's Wood");
+        }
+    }
+    const r = await travelTo(bot, { ...SEERS, level: 0 } as any, done, { near: 4, tag, maxTicks: 600 });
+    if (!r.ok) fail(bot, `way out: no way to Seers' bank (${r.how})`);
+    if (!(await openBankNear(bot, done, tag))) fail(bot, "way out: Seers' bank did not open");
+    const g = [4, 3, 2, 1].map(n => `amulet_of_glory_${n}`).find(n => bot.bankCount(n) > 0), f = FOODS.find(n => bot.bankCount(n) > 0);
+    if (g) await bot.withdraw(g, 1);
+    if (f && bot.free() > 6) await bot.withdraw(f, 5);
+    await bot.tick(1); bot.closeBank(); await bot.tick(1);
+    L(`Seers' bank: glory ${g ?? 'NONE in the bank'}, food ${f ?? '-'}`);
+    if (held()) return rubHeld(bot);
+    const w = await travelTo(bot, { x: 3176, z: 3486, level: 0 } as any, done, { near: 3, tag, maxTicks: 1500 });
+    if (!w.ok) fail(bot, `way out: no way to Lucien's house without a glory (${w.how})`);
+    return true;
+}
+/** ikov-resume: a HELD charged glory is rubbed also while the process is glory-free (a new start that saw no bank yet) */
+async function rubHeld(bot: SpeedBot): Promise<boolean> {
+    if (process.env.SR_NO_GLORY !== '1' || !['amulet_of_glory_1', 'amulet_of_glory_2', 'amulet_of_glory_3', 'amulet_of_glory_4'].some(n => bot.count(n) > 0)) return glory(bot, 1);
+    process.env.SR_NO_GLORY = '0'; let p: Promise<boolean>;
+    try { p = glory(bot, 1); } finally { process.env.SR_NO_GLORY = '1'; }   // glory() reads the switch before its first await
+    return p;
+}
+/** a walk from here to `to` without a teleport (the lava and the secret wall are walls to it) */
+async function canWalk(bot: SpeedBot, to: Tile): Promise<boolean> {
+    const me = bot.tile(); if (cheb(me, to) <= 1) return true;
+    let p: Tile[] = []; try { p = (await nav() as any).findLongPath(0, me.x, me.z, to.x, to.z, 500, []); } catch { /* none */ }
+    return !!p.length && cheb(p[p.length - 1]!, to) === 0;
+}
+/** ikov-resume: from anywhere to Winelda's far side, second visit: Lucien's pendant (he gives another), cellar, door of fear, two open doors, Winelda.
+ *  Every step looks at where the bot stands, so a reconnect or a retry goes on from there. */
+async function backIn(bot: SpeedBot, L: (s: string) => void, guard: () => void): Promise<void> {
+    const over = async () => bot.tile().z > 6400 && ((await canWalk(bot, T.landing)) || bot.tile().z >= 9893 && (await canWalk(bot, { x: 2643, z: 9893 })));
+    if (await over()) return;
+    const hasL = () => bot.count(O.pendantL) > 0 || bot.isWorn(O.pendantL);
+    if (bot.tile().z < 6400) {
+        if (!hasL()) {
+            await talkTo(bot, NPC.lucien1, [R, R, R, R], { done: () => bot.count(O.pendantL) > 0, maxTicks: 30, label: 'lucien1 again', tries: 4 });
+            if (!hasL()) fail(bot, "no second Pendant of Lucien (banked, or he is not here)");
+            L('second pendant of Lucien');
+        }
+        const ladder = locHere(1754, 2677, 3405);
+        dismiss(bot);
+        if (!(await walkOp(bot, T.ladderStand, () => bot.opLoc(ladder.x, ladder.z, ladder.id, 1), () => bot.tile().z > 6400, { maxTicks: 400 }))) fail(bot, 'cellar ladder (second visit)');
+        L('cellar (second visit)');
+    }
+    guard();
+    if (bot.tile().z < 9858) {
+        if (!northSide(bot.tile())) {
+            if (!hasL()) fail(bot, "second visit: no Pendant of Lucien for the door of fear");
+            if (!bot.isWorn(O.pendantL) && !(await wear(bot, ['ikov_pendantoflucien']))) fail(bot, 'wear the Pendant of Lucien (second visit)');
+            await passGate(bot, 95, 2661, 9815, () => northSide(bot.tile()), T.fearS, 'door of fear north (second visit)');
+        }
+        guard();
+        const tDoor = locHere(92, 2648, 9857);
+        for (let k = 0; k < 4 && bot.tile().z < 9858; k++) { await walkOp(bot, T.trapDoorS, () => bot.opLoc(tDoor.x, tDoor.z, tDoor.id, 1), () => bot.tile().z >= 9858, { maxTicks: 100 }); guard(); }
+        if (bot.tile().z < 9858) fail(bot, 'trap lever door (second visit)');
+        L('past the trap door (second visit)');
+    }
+    const fwDoor = locHere(93, 2646, 9870);
+    for (let k = 0; k < 4 && bot.tile().z < 9871; k++) { await walkOp(bot, T.fwDoorS, () => bot.opLoc(fwDoor.x, fwDoor.z, fwDoor.id, 1), () => bot.tile().z >= 9871, { maxTicks: 60 }); guard(); }
+    if (bot.tile().z < 9871) fail(bot, 'fire warrior door (second visit)');
+    for (let k = 0; k < 4 && cheb(bot.tile(), T.landing) > 2; k++) { guard(); await talk(bot, NPC.winelda, [R, R, R], { done: () => cheb(bot.tile(), T.landing) <= 2, maxTicks: 40, label: 'winelda again' }); }
+    if (!(await over())) fail(bot, 'Winelda did not teleport us (second visit)');
+    L('over the lava (second visit)');
 }
 
 function wornCount(bot: SpeedBot, obj: number): number {
@@ -418,7 +538,7 @@ export async function fireWarrior(bot: SpeedBot, L: (s: string) => void): Promis
     const fwDoor = locHere(93, 2646, 9870);
     const t0 = bot.tickCount;
     // the door op spawns him (if none within 5 tiles) and pushes us back south (ikov_dungeon.rs2:186-219)
-    // session 11 fix 355 (qx161m + qx163m 'Fire Warrior did not appear @ (2646,9871)', both retried OK from journal section 7): the
+    // ('Fire Warrior did not appear @ (2646,9871)', both retried OK from journal section 7): the
     // 1st fight threw 'out of ice arrows' while the LAST arrow was still in flight (worn 0, nothing on the floor yet) and it killed
     // him -> %ikov 40 (fire_warrior_of_leskarus.rs2 queue_defeat_fire_warrior). After a ~300 t chest trip his door no longer spawns
     // him: at %ikov >= 40 it just lets us through (ikov_dungeon.rs2:177-181) and we waited at (2646,9871) for nobody. 355a: the
@@ -426,7 +546,7 @@ export async function fireWarrior(bot: SpeedBot, L: (s: string) => void): Promis
     // IK_FW_DEAD=0 reverts both.
     const fwDead = process.env.IK_FW_DEAD !== '0';
     if (!npc(bot, NPC.warrior)) await walkOp(bot, T.fwDoorS, () => bot.opLoc(fwDoor.x, fwDoor.z, fwDoor.id, 1), () => !!npc(bot, NPC.warrior) || (fwDead && bot.tile().z >= 9871), { maxTicks: 60 });
-    if (fwDead && !npc(bot, NPC.warrior) && bot.tile().z >= 9871) { L('fix 355: his door let us through (%ikov >= 40): the Fire Warrior is already dead'); return; }
+    if (fwDead && !npc(bot, NPC.warrior) && bot.tile().z >= 9871) { L('his door let us through (%ikov >= 40): the Fire Warrior is already dead'); return; }
     if (!npc(bot, NPC.warrior)) fail(bot, 'Fire Warrior did not appear');
     await bot.tick(3);
     const prayOk = bot.stat('prayer').cur > 0 && bot.stat('prayer').level >= 37;
@@ -440,7 +560,7 @@ export async function fireWarrior(bot: SpeedBot, L: (s: string) => void): Promis
         const w = npc(bot, NPC.warrior);
         if (!w) { killed = true; break; }
         if (wornCount(bot, O.ice) === 0) {
-            // fix 355b: the last arrow may still be in flight - let it land (he dies, or arrows drop under him) before giving up
+            // the last arrow may still be in flight - let it land (he dies, or arrows drop under him) before giving up
             if (fwDead && !bot.count(O.ice) && !groundOf(bot, O.ice, 8)) await bot.until(() => !npc(bot, NPC.warrior) || !!groundOf(bot, O.ice, 8), 10);
             if (fwDead && !npc(bot, NPC.warrior)) { killed = true; break; }
             if (!(await rearm(bot, 8))) fail(bot, `out of ice arrows (none worn, none on the floor) after ${bot.tickCount - t0} t`);

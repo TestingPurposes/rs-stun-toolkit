@@ -23,7 +23,7 @@ import { M2, M3, R, locAt, opLocGo, inDialog, nav, npc, tele, type Tile } from '
 import { openNpc, converse, chat, go, guard, fail, mkLog, completeCheck, answerUntil, glory, syncLeaves, packStr, setRetaliate, GLORIES, type Item } from './fb-lib.js';
 import { mkLogE, climb } from './fk-lib.js';
 import { isResuming, journalStage, failHook } from '../journal.js';
-/** session 10 resume: the quest JOURNAL (quest_squire/scripts/squire_journal.rs2) -> %squire, first match wins (latest first) */
+/** resume: the quest JOURNAL (quest_squire/scripts/squire_journal.rs2) -> %squire, first match wins (latest first) */
 const KS_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 7], [/smithed me a replica|need\s+two\s+Iron Bars/i, 6], [/portrait\s+of Sir Vyvin's father/i, 5],
     [/needs a\s+picture of the sword/i, 4], [/gained his trust through\s+pie/i, 3], [/LOVE\s+redberry pies/i, 2], [/speak to\s+Reldo/i, 1],
@@ -82,12 +82,12 @@ export async function getPortrait(bot: SpeedBot): Promise<void> {
     const shut = locAt(CUPBOARD.shut, CUPBOARD.x, CUPBOARD.z, 2);
     const isOpen = () => bot.liveLocs.get(`2,${CUPBOARD.x},${CUPBOARD.z}`) === CUPBOARD.open;
     const t4 = bot.tickCount; let last = -100;
-    // fix 327 (qx101m 'cupboard: no portrait': Vyvin stood within 1 of both stand tiles for the whole 600 t, hp unchanged;
+    // ('cupboard: no portrait': Vyvin stood within 1 of both stand tiles for the whole 600 t, hp unchanged;
     // the leg retry's glory out + back moved him): blocked 60 t -> stairstop 1723 (2984,3338 L2) down (lands 2984,3336 L1,
     // stairs.rs2:50), stairs 1722 back up, so he wanders off the cupboard; max 2 hops. FK_VYVIN_HOP=0 reverts.
     let blocked = -1, hops = 0;
     while (!has('knights_portrait')) {
-        // route runner: Sir Vyvin parked next to both stand tiles for the whole 200 t (sim qrf5m): wait longer
+        // route runner: Sir Vyvin parked next to both stand tiles for the whole 200 t (sim a sim run): wait longer
         if (bot.tickCount - t4 > 600) fail(bot, 'cupboard: no portrait');
         if (bot.chatModalId !== -1) { bot.resumeDialogPage(); bot.queueFlush(); }
         else if (bot.tickCount - last >= 4) {
@@ -102,12 +102,12 @@ export async function getPortrait(bot: SpeedBot): Promise<void> {
             if (stands.length) blocked = -1; else if (blocked < 0) blocked = bot.tickCount;
             if (!stands.length && blocked >= 0 && bot.tickCount - blocked >= 60 && hops < 2 && process.env.FK_VYVIN_HOP !== '0') {
                 hops++; blocked = -1;
-                console.log(`[sword] 327: Vyvin ${v!.x},${v!.z} blocks the cupboard: stairs down + up (hop ${hops})`);
+                console.log(`[sword] Vyvin ${v!.x},${v!.z} blocks the cupboard: stairs down + up (hop ${hops})`);
                 try {
                     await climb(bot, { id: 1723, x: 2984, z: 3338, level: 2 }, { x: 2984, z: 3337 }, 'castle L2->L1');
                     await bot.tick(6);
                     if (bot.minusedlevel === 1) await climb(bot, { id: 1722, x: 2984, z: 3337, level: 1 }, { x: 2984, z: 3336 }, 'castle L1->L2');
-                } catch (e) { console.log(`[sword] 327: hop failed: ${(e as Error).message}`); }
+                } catch (e) { console.log(`[sword] hop failed: ${(e as Error).message}`); }
                 if (bot.minusedlevel !== 2) await go(bot, { x: 2985, z: 3335 }, 1, 'castle L2', 200, 2).catch(() => undefined);
                 last = bot.tickCount; continue;
             }
@@ -126,7 +126,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
     const log0 = mkLogE(bot, 'sword', o.log !== false);
     const log = { ...log0, split: (k: string) => { log0.split(k); failHook(`knight:${k}`); } } as typeof log0;
     const qp0 = bot.getVarp(101), done = completeCheck(bot, qp0, QUEST.qp);
-    // session 11 fix 345 (qx142m 'knight FAILED ... cb 67 | died at 2966,3380': a 10-hp account; an ice warrior (cb 57, str 47 =
+    // ('knight FAILED ... cb 67 | died at 2966,3380': a 10-hp account; an ice warrior (cb 57, str 47 =
     // max hit 6, npc_combat_melee.rs2:2-8) hit it to hp 4 while mining and guard() ate only below 50% (< 5): one more max hit
     // kills). Eat at <= 7 hp (max hit + 1) on a low-hp account; >= 15 hp accounts keep 0.5. FK_EAT_MAXHIT=0 reverts.
     const g = guard(bot, undefined, process.env.FK_EAT_MAXHIT === '0' ? 0.5 : Math.max(0.5, 7.5 / Math.max(1, bot.stat('hitpoints').level)));
@@ -135,7 +135,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
     try {
         const late = () => has('knights_portrait') || has('faladian_sword');
         const st = { started: false, reldo: false, pie: !has('redberry_pie'), sword: false };
-        // session 10: on a retry, the journal stage gates each talk (KS_RESUME=0 = the item checks only, as before)
+        // on a retry, the journal stage gates each talk (KS_RESUME=0 = the item checks only, as before)
         let ks = -1;
         if (isResuming(bot) && process.env.KS_RESUME !== '0') {
             if (inDialog(bot)) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
@@ -200,13 +200,13 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Res
                 await bot.until(() => has('blurite_ore') || !bot.locAlive(rock.l), 12);
             }
             log.split('blurite');
-            // session 11 fix 345b (qx142m: '[eat knight] lobster NOT eaten (hp 4)' then hp 0 on the Falador tile, 4 t after the
+            // ('[eat knight] lobster NOT eaten (hp 4)' then hp 0 on the Falador tile, 4 t after the
             // blurite): Falador Teleport is p_delay(1)+p_delay(0) (teleport.rs2:59-64). An eat sent then is dropped, and hits queued
             // meanwhile (queue(combat_damage_player), npc_combat_melee.rs2:47) land after the jump. So top up BEFORE casting while one
             // max hit (6) could kill. FK_PRETELE_EAT=0 reverts; FK_PRETELE_TEST=1 eats here at any hp (proves the path).
             if (process.env.FK_PRETELE_EAT !== '0' && bot.stat('hitpoints').cur > 0 && (bot.stat('hitpoints').cur <= 7 || process.env.FK_PRETELE_TEST === '1')) {
                 const f = ['lobster', 'shark', 'swordfish', 'tuna', 'salmon', 'trout', 'bread', 'cake'].find(has);
-                if (f) { const n0 = bot.count(f), hp0 = bot.stat('hitpoints').cur; bot.opHeld1(objId(f), bot.slot(objId(f))); bot.queueFlush(); await bot.until(() => bot.count(f) < n0, 3); console.log(`[sword] pre-tele eat ${f} hp ${hp0} -> ${bot.stat('hitpoints').cur} (fix 345)`); }
+                if (f) { const n0 = bot.count(f), hp0 = bot.stat('hitpoints').cur; bot.opHeld1(objId(f), bot.slot(objId(f))); bot.queueFlush(); await bot.until(() => bot.count(f) < n0, 3); console.log(`[sword] pre-tele eat ${f} hp ${hp0} -> ${bot.stat('hitpoints').cur}`); }
             }
             // A/B: Falador Teleport straight out of the dungeon (fk2: walking back to the ladder = 53 t)
             await toFalador(bot, log);

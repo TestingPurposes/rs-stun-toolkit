@@ -293,24 +293,24 @@ export async function harvestPears(bot: SpeedBot): Promise<void> {
     if (cheb(bot.tile(), PEAR_AT) > 0) await walkOp(bot, PEAR_AT, null, () => false, { maxTicks: 300 });
     const enough = () => bot.count('mortmyrepear') >= 3 || (bot.count('mortmyrepear') >= 2 && bot.count('mortmyrebuddingstem') >= 1);
     const pearUp = () => bloomedNear(bot, PEAR_AT).some(l => l.id === 3513);
-    // session 11 fix 395a TEST (NS_TEST395=1, sim): cast the sickle until prayer is 0 first; the sip below must recover
-    if (process.env.NS_TEST395 === '1') { for (let k = 0; k < 40 && bot.stat('prayer').cur > 0; k++) { dismiss(bot); opHeld(bot, 3, objId('silver_sickle_blessed'), bot.slot('silver_sickle_blessed')); await bot.tick(3); } console.log(`[ns] 395 TEST: prayer ${bot.stat('prayer').cur} after the drain`); }
+    // TEST (NS_TEST_SIP=1, sim): cast the sickle until prayer is 0 first; the sip below must recover
+    if (process.env.NS_TEST_SIP === '1') { for (let k = 0; k < 40 && bot.stat('prayer').cur > 0; k++) { dismiss(bot); opHeld(bot, 3, objId('silver_sickle_blessed'), bot.slot('silver_sickle_blessed')); await bot.tick(3); } console.log(`[ns] TEST: prayer ${bot.stat('prayer').cur} after the drain`); }
     for (let k = 0; k < 12 && !enough(); k++) {
-        // session 11 fix 395a (qx344m: prayer ran out mid-harvest, and the retry threw in 3 t): drink a prayer potion when
-        // out, and fail only without one. NS_PRAY395=0 reverts.
-        if (bot.stat('prayer').cur <= 0 && process.env.NS_PRAY395 !== '0') {
+        // (prayer ran out mid-harvest, and the retry threw in 3 t): drink a prayer potion when
+        // out, and fail only without one. NS_PRAY_SIP=0 reverts.
+        if (bot.stat('prayer').cur <= 0 && process.env.NS_PRAY_SIP !== '0') {
             const pot = bot.inv().find(s2 => /^[1-4]doseprayerrestore$/.test(objDebugName(s2.obj)));
-            if (pot) { dismiss(bot); bot.opHeld1(pot.obj, pot.slot); bot.queueFlush(); await bot.until(() => bot.stat('prayer').cur > 0, 4); console.log(`[ns] 395a: sipped ${objDebugName(pot.obj)} -> prayer ${bot.stat('prayer').cur}`); }
+            if (pot) { dismiss(bot); bot.opHeld1(pot.obj, pot.slot); bot.queueFlush(); await bot.until(() => bot.stat('prayer').cur > 0, 4); console.log(`[ns] sipped ${objDebugName(pot.obj)} -> prayer ${bot.stat('prayer').cur}`); }
         }
         if (bot.stat('prayer').cur <= 0) fail(bot, 'out of prayer for the sickle');
-        // session 11 fix 398a (qx366m/qx370m STOP qp 96 'pears 2, stems 0' / 'pears 1, stems 1', retry the same: the pack was
+        // (sim runs STOP qp 96 'pears 2, stems 0' / 'pears 1, stems 1', retry the same: the pack was
         // 28/28 = 395a's 2 kept prayer potions + Drezel's 6 pies all rotted by the ghasts (6 rotten_food + 6 piedish), so the
         // 3rd pick never landed; before 395a those 2 slots were free): drop the rotten food and pie dishes when the pack
-        // can't take the rest. NS_JUNK398=0 reverts. TEST: NS_TEST398=1 drops them whenever any are held (exercises the path).
+        // can't take the rest. NS_JUNK_DROP=0 reverts. TEST: NS_TEST_JUNK=1 drops them whenever any are held (exercises the path).
         const need398 = 3 - bot.count('mortmyrepear') - Math.min(1, bot.count('mortmyrebuddingstem'));
-        if (process.env.NS_JUNK398 !== '0' && (bot.free() < need398 || process.env.NS_TEST398 === '1')) {
+        if (process.env.NS_JUNK_DROP !== '0' && (bot.free() < need398 || process.env.NS_TEST_JUNK === '1')) {
             const f0 = bot.free(), n398 = dropAllOf(bot, ['rotten_food', 'piedish']);
-            if (n398) { await bot.until(() => !bot.inv().some(s2 => /^(rotten_food|piedish)$/.test(objDebugName(s2.obj))), 6); console.log(`[ns] 398a: dropped ${n398} rotten_food/piedish, free ${f0} -> ${bot.free()} (need ${need398})`); }
+            if (n398) { await bot.until(() => !bot.inv().some(s2 => /^(rotten_food|piedish)$/.test(objDebugName(s2.obj))), 6); console.log(`[ns] dropped ${n398} rotten_food/piedish, free ${f0} -> ${bot.free()} (need ${need398})`); }
         }
         dismiss(bot);
         if (!pearUp()) { opHeld(bot, 3, objId('silver_sickle_blessed'), bot.slot('silver_sickle_blessed')); await bot.until(pearUp, 4); }

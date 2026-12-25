@@ -6,7 +6,7 @@
 // option 1 being "No thank you, I'll walk around." (the DECLINE).
 //
 // ⛔ WHY A SHARED MODULE AND NOT A THIRD COPY OF THE CONSTANTS. trainbot.ts and outfitter.ts each grew
-// their own toll block, each with its own idea of which SIDE the crossing goes; the trainee copy was
+// their own toll block, each with its own idea of which SIDE the crossing goes; the account copy was
 // written for the pilot's EASTWARD walk (Ardougne -> Al Kharid) and silently did nothing for a bot
 // leaving Al Kharid WESTWARD. The planner needs the same geography to say "this route crosses a
 // toll", so the numbers now live in exactly one file with the source line for each. (The five

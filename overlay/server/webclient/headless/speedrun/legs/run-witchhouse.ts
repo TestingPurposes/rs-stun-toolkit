@@ -49,6 +49,14 @@ async function supply(tag: string, l: Item[]): Promise<void> {
 if (sim) {
     dropAllOf(bot, [...KIT_JUNK, 'airrune', 'waterrune']); await bot.tick(3);   // a fresh account holds the tutorial kit
     await localSetup(bot, { stats: { attack: 60, strength: 60, defence: 40, hitpoints: 40, prayer: 43, magic: 37 }, tele: START });
+    // TEST (resume proofs, a bot): WH_TEST_BANK=magnet[,witches_shedkey] deposits those quest items at the Varrock
+    // west bank before the leg, as a parked attempt's later bank visit did (the cupboard then refuses a second magnet)
+    const tb = (process.env.WH_TEST_BANK ?? '').split(',').filter(Boolean).map(n => objId(n)).filter(id => bot.count(id) > 0);
+    if (tb.length) {
+        const ob = await bot.openBank({ radius: 12 }); await bot.tick(1);
+        if (ob.ok) { await bot.depositAll(bot.inv().map(x => x.obj).filter(id => !tb.includes(id))); await bot.tick(2); bot.closeBank(); await bot.tick(1); }
+        console.log(`[wh] TEST bank: ${tb.map(objDebugName).join(',')} -> bank ${tb.map(id => bot.bankCount(id)).join(',')}, pack ${tb.map(id => bot.count(id)).join(',')} (open ${ob.ok})`);
+    }
 }
 await supply('before the start', WH0);
 const t0 = bot.tickCount;

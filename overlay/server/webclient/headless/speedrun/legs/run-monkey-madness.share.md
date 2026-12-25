@@ -8,7 +8,7 @@ A headless bot that plays the whole **Monkey Madness** quest: from King Narnode 
    ```
    BOT_USERNAME=<account>
    PASSWORD=<password>
-   SERVER=rs-sdk-demo.fly.dev
+   SERVER=rs-sdk.maxbittker.com
    ```
 2. Prerequisites for the account (each one was hit while testing in the offline sim):
    - **Quests:** The Grand Tree and Tree Gnome Village complete.
@@ -22,11 +22,11 @@ A headless bot that plays the whole **Monkey Madness** quest: from King Narnode 
    - **No teleports while the backpack monkey is in your pack** (from the zoo to Awowogei). Every teleport deletes it, and that includes spells, tablets and spirit trees. That's why the script walks from Ardougne zoo to the Grand Tree.
 3. Supplies: print the lists with `bun headless/speedrun/legs/run-monkey-madness.ts --supply`.
    - **MM0** must be in the pack before phase 2: gold bar, ball of wool, 5 bananas, monkey bones, 12 sharks, 4 prayer potions (4-dose), 1 antipoison.
-   - **MMD** must be in the pack before phase 3: staff of fire, 160 blood runes, 800 air runes, 1 law rune, 8 sharks.
+   - **MMD** must be in the pack before phase 3: staff of fire, 250 blood runes, 1,250 air runes, 1 law rune, 8 sharks, 4 prayer potions (4-dose). The demon fight takes 210-710 ticks and one dose lasts about 150: without prayer points it is lost. The launcher drops empty vials and used-up quest items first, so that this fits.
    - The script checks the pack before each phase. If anything is missing, it logs out and prints exactly what's short.
 4. Run:
    ```
-   LC_HOST=rs-sdk-demo.fly.dev bun headless/speedrun/legs/run-monkey-madness.ts --live <account>
+   LC_HOST=rs-sdk.maxbittker.com bun headless/speedrun/legs/run-monkey-madness.ts --live <account>
    ```
    Live mode blocks every staff command, so the run is cheat-free.
 5. To resume mid-quest, set `MM_START=<stage>`. The stage names are listed in the launcher (`ORDER`). Quest items you've already used up are not asked for again.
@@ -36,7 +36,7 @@ A headless bot that plays the whole **Monkey Madness** quest: from King Narnode 
 Start a local rs-sdk engine with staff cheats enabled (`LOCAL_STAFF_LEVEL=4`). Sim mode creates a fresh account and uses cheats only to set things up. It drops the tutorial kit (runes included), marks the two prerequisite quests complete, and sets stats: Attack/Strength 75, Defence 70, Hitpoints 72, Magic 80, Prayer 99, Agility 75. It also wields a rune scimitar, teleports to Narnode and hands over each phase's supplies.
 
 ```
-LC_HOST=localhost:8888 bun headless/speedrun/legs/run-monkey-madness.ts --sim mytest1
+LC_HOST=localhost:8892 bun headless/speedrun/legs/run-monkey-madness.ts --sim mytest1
 ```
 
 - Use a new name for each run, because accounts persist on the server.
@@ -49,8 +49,7 @@ LC_HOST=localhost:8888 bun headless/speedrun/legs/run-monkey-madness.ts --sim my
 
 - All quest progress is checked from what the client can see: items, position, dialog text and game messages. The server's quest variables aren't sent to clients, so the script never relies on them.
 - One account per bot. Logging the same account in twice kicks the first session.
-- A typecheck shows a few type warnings. They don't affect running: Bun runs TypeScript without typechecking.
 
 
 ## Measured
-Phase 1 42 t, phase 2 3,622-3,760 t, phase 3 1,025-1,104 t; complete in 4,717-4,934 t. Random knockouts / guard boxing can still fail a run; no success rate measured yet.
+Phase 1 42 t, phase 2 3,622-3,760 t, phase 3 1,025-1,104 t; complete in 4,717-4,934 t. Before the prayer potions were in the phase 3 kit, 12 of 18 sim runs completed (5 of the 6 failures: a death in the demon fight). With them: 24 of 26, 4,387-5,845 t, no death. The 2 failures: a spider kept closing the question at the warehouse crate (that step now asks again for longer; 12 of 12 passed it since), and a knockout into the jail at the dentures crate. This launcher does not retry a stage by itself: after a knockout, start again with `MM_START=<stage>`.

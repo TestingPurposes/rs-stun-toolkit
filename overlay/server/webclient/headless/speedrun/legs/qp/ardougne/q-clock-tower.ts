@@ -76,7 +76,7 @@ function useOnObjGo(bot: SpeedBot, item: string, obj: string, at: Tile): void {
 async function body(c: Ctx, dead: () => boolean): Promise<void> {
     const bot = c.bot;
     const need = (ok: boolean, label: string) => { if (dead()) fail(c, `${label} (DIED)`); if (!ok) fail(c, label); failHook(`clock:${label}`); };
-    // session 10: on a retry, the journal (quest_cog/scripts/cog_journal.rs2) lists each placed cog (struck); a held cog is
+    // on a retry, the journal (quest_cog/scripts/cog_journal.rs2) lists each placed cog (struck); a held cog is
     // placed first, then only the missing colours (CT_RESUME=0 = always from the top)
     let rs: { blue: boolean; black: boolean; red: boolean; white: boolean } | null = null;
     if (isResuming(bot) && process.env.CT_RESUME !== '0') {
@@ -85,7 +85,7 @@ async function body(c: Ctx, dead: () => boolean): Promise<void> {
         if (j.ok && /QUEST COMPLETE/i.test(j.text)) { console.log('[clock] [journal] cog: QUEST COMPLETE'); return; }
         if (j.ok && /agreed to help him repair/i.test(j.text)) {
             const all = /placed all four cogs/i.test(j.text);
-            // the placed line's own text ("I have successfully placed ..."): j.struck misses its '@str@@bla@' prefix (fork qwa09)
+            // the placed line's own text ("I have successfully placed ..."): j.struck misses its '@str@@bla@' prefix
             const placed = (col: string) => all || new RegExp(`successfully placed the ${col} Cog`, 'i').test(j.text);
             rs = { blue: placed('Blue'), black: placed('Black'), red: placed('Red'), white: placed('White') };
         }

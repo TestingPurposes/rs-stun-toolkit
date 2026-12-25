@@ -15,7 +15,8 @@
 // previous one (or after SIM_ACK_MS, 200). Bots must run with SIM_LOCKSTEP=1 too (tools/lockstep/run-sim.ts sets it).
 // Staff level 4 (LOCAL_STAFF_LEVEL) lets the quest launchers' --sim setup use cheats; production worlds ignore it.
 // Any SIM_* variable already in the environment wins over the presets here.
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
 export const CHAOS: Record<string, string> = {
@@ -31,8 +32,8 @@ export function engineEnv(o: { instance: number; seed?: number; det?: boolean; f
     const off = 20 * o.instance;
     const env: Record<string, string> = {
         LOCAL_STAFF_LEVEL: '4', SIM_INSTANCE: String(o.instance),
-        // upstream 2012ab67f's own cache build fails its .loc checksum on a clean clone (also without this toolkit);
-        // the check only guards against accidental content edits, so local sim engines skip it
+        WORLD_FEED: 'true',   // the tick stream a bot counts engine ticks with while its connection is down (drops.ts)
+        // the checksum check only guards against accidental edits of the game content, so local sim engines skip it
         BUILD_VERIFY: process.env.BUILD_VERIFY ?? 'false',
         WEB_PORT: String(webPort(o.instance)), NODE_PORT: String(43597 + off), HISCORES_WEB_PORT: String(8893 + off),
         WEB_MANAGEMENT_PORT: String(8898 + off), LOGIN_PORT: String(43512 + off), FRIEND_PORT: String(45110 + off), LOGGER_PORT: String(43513 + off),
@@ -46,7 +47,39 @@ export function engineEnv(o: { instance: number; seed?: number; det?: boolean; f
     for (const k of Object.keys(env)) if (k.startsWith('SIM_') && process.env[k] !== undefined) env[k] = process.env[k]!;
     return env;
 }
-export const ENGINE_DIR = join(import.meta.dir, '..', '..', 'server', 'engine');
+export const ROOT = join(import.meta.dir, '..', '..'), ENGINE_DIR = join(ROOT, 'server', 'engine');
+
+/** Does an engine answer there? "World ready" is printed a moment before the port opens, so ask for up to `ms`. */
+export async function answers(host: string, ms: number): Promise<boolean> {
+    for (const t0 = Date.now(); ;) {
+        if (await fetch(`http://${host}/crc`, { signal: AbortSignal.timeout(5000) }).then(r => r.ok, () => false)) return true;
+        if (Date.now() - t0 >= ms) return false;
+        await Bun.sleep(250);
+    }
+}
+
+const PACK = join(ENGINE_DIR, 'data', 'pack'), BUILDING = join(ROOT, '.stun-toolkit', 'building-game-files');
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/**
+ * Call before an engine start; call the returned function once the world is ready. The first start builds the game files, and
+ * a build that was cut short (Ctrl+C) leaves half-written ones the engine then trips over. So the build is marked while it
+ * runs: a leftover mark means "throw the built files away and start over", and a second engine waits for the first one's build.
+ */
+export async function gameFiles(): Promise<() => void> {
+    for (let told = false; ; await Bun.sleep(500)) {
+        const by = existsSync(BUILDING) ? Number(readFileSync(BUILDING, 'utf8')) : 0;
+        if (by && alive(by)) { if (!told) console.log('another engine is building the game files, waiting for it'); told = true; continue; }
+        if (by) {
+            console.log('the last build of the game files was cut short: building them again');
+            if (spawnSync('git', ['clean', '-Xdfq', '--', 'server/engine/data/pack', 'server/content/pack'], { cwd: ROOT }).status !== 0) rmSync(PACK, { recursive: true, force: true });
+            rmSync(BUILDING, { force: true });
+        }
+        if (!by && existsSync(PACK)) return () => { /* built before */ };
+        mkdirSync(join(ROOT, '.stun-toolkit'), { recursive: true });
+        try { writeFileSync(BUILDING, String(process.pid), { flag: 'wx' }); } catch { continue; }   // another engine was faster
+        return () => rmSync(BUILDING, { force: true });
+    }
+}
 
 if (import.meta.main) {
     const a = process.argv.slice(2);
@@ -56,9 +89,12 @@ if (import.meta.main) {
     if (o.instance < 0 || o.instance > 9) { console.error('--instance 0..9'); process.exit(2); }
     const env = engineEnv(o);
     console.log(`sim engine ${o.instance}: ${o.realtime ? 'real time' : 'LOCKSTEP'}${o.seed !== undefined ? `, seed ${o.seed}` : ''}${o.det ? ', SIM_DET' : ''}${o.fast ? ', SIM_FAST' : ''}${o.chaos ? ', CHAOS' : ''}${o.crowd ? ', CROWD' : ''}`);
-    console.log(`clients: LC_HOST=localhost:${webPort(o.instance)}${o.realtime ? '' : ' SIM_LOCKSTEP=1'}   (wait for "World ready"; the first start builds the cache)`);
+    console.log(`clients: LC_HOST=localhost:${webPort(o.instance)}${o.realtime ? '' : ' SIM_LOCKSTEP=1'}   (when the world is ready; the first start builds the game files, that takes a while)`);
+    const built = await gameFiles();
     const p = spawn('bun', ['run', 'src/app.ts'], { cwd: ENGINE_DIR, env: { ...process.env, ...env }, stdio: 'inherit' });
     const stop = () => { try { p.kill('SIGTERM'); } catch { /* gone */ } };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);
     p.on('exit', c => process.exit(c ?? 0));
+    await answers(`localhost:${webPort(o.instance)}`, Infinity);
+    built();
 }

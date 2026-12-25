@@ -23,7 +23,7 @@ Launcher: `server/webclient/headless/speedrun/legs/run-witchhouse.ts` (quest cod
   `shark` x6, and for the teleport `lawrune` x1, `airrune` x3, `waterrune` x1. The launcher checks the pack and stops with
   the missing list.
 
-## Measured (offline lockstep sim, clean rs-sdk checkout at 2012ab67f + this zip)
+## Measured (offline lockstep sim, measured for version 1)
 - **654-674 ticks** (2 runs) for the whole quest, no witch catch (fresh account with the stats above).
 
 ## Limits

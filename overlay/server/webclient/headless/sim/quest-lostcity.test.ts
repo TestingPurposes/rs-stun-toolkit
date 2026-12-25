@@ -48,13 +48,13 @@ describe('content: the facts the driver is built on', () => {
         expect(ax).toMatch(/case \^loc_west, \^loc_east :\s*if \(coordx\(\$coord\) = coordx\(\$loc_coord\)\)/);   // true ON the door tile
         expect(read('maps/m50_49.jm2')).toContain('0 2 33: 2406 0');           // west wall @ (3202,3169)
         expect(ZANARIS.shedStand).toEqual({ x: 3201, z: 3169 });
-        expect([ZANARIS.arrival.x, ZANARIS.arrival.z]).toEqual([50 * 64 + 20, 149 * 64 + 56]);
+        expect<number[]>([ZANARIS.arrival.x, ZANARIS.arrival.z]).toEqual([50 * 64 + 20, 149 * 64 + 56]);
     });
     test('the entrance-room ladder lands outside the shed door', () => {
         const l = read('scripts/ladders+stairs/scripts/ladders.rs2');
         expect(l).toMatch(/if\(loc_coord = 0_50_149_22_52\) \{ \/\/ Zanaris ladder \(entrance room\)\s*~climb_ladder\(0_50_49_1_33, true\);/);
         expect(read('maps/m50_149.jm2')).toContain('0 22 52: 1755 10');
-        expect([ZANARIS.ladderLanding.x, ZANARIS.ladderLanding.z]).toEqual([50 * 64 + 1, 49 * 64 + 33]);
+        expect<number[]>([ZANARIS.ladderLanding.x, ZANARIS.ladderLanding.z]).toEqual([50 * 64 + 1, 49 * 64 + 33]);
     });
     test('the tree: WC 36, spirit at spoken_shamus, a branch per op after; carving: Crafting 31 + knife', () => {
         const s = Q('quest_zanaris.rs2');
@@ -360,7 +360,7 @@ describe('sim: driver executors', () => {
         expect(h.playerOf('lc2').x).toBe(LC_AT.TREE_STAND.x); expect(h.playerOf('lc2').z).toBe(LC_AT.TREE_STAND.z);
     }, 90_000);
 
-    // ---- the live wedge (acct5, 1.7 h at (2860,9733), "hp 79/79", a fresh spirit every ~1000 ticks) ----
+    // ---- the live wedge ((2860,9733), "hp 79/79", a fresh spirit every ~1000 ticks) ----
     test('WEDGE REPRODUCED: from the S stand the old walk-before-op (MOVE straight at the spirit + OPNPC2) never lands a swing', async () => {
         const w = lcWorld(); w.setQuestState(VARP, LC_STAGE.SPOKEN_SHAMUS);
         h = new CoopHarness(w);
@@ -517,7 +517,7 @@ describe('sim: driver executors', () => {
     }, 60_000);
 });
 
-// ---- THE TREE SPIRIT ON THE NUMBERS ( both live questers lost — str/def 26, 12 sharks, login style accurate) ----
+// ---- THE TREE SPIRIT ON THE NUMBERS (both live questers lost — str/def 26, 12 sharks, login style accurate) ----
 // The pure gate (decideLostCity over obs.spiritWin) and the sim fight on the rev-289 rolls (CoopWorld registerFighter
 // `combat` + the eat-delay model + com_mode from the style buttons). The odds themselves: sim/lostcity-spirit.test.ts.
 describe('decideLostCity — the spirit gate', () => {

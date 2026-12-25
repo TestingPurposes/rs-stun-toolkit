@@ -1,0 +1,58 @@
+diff --git a/server/engine/src/network/game/client/handler/OpNpcHandler.ts b/server/engine/src/network/game/client/handler/OpNpcHandler.ts
+index ead0c84ceb5b7f3a7c46a8c04d4046c9c285b472..63e8b43e9545a8f26fc1b93c399c890e3562b365 100644
+--- a/server/engine/src/network/game/client/handler/OpNpcHandler.ts
++++ b/server/engine/src/network/game/client/handler/OpNpcHandler.ts
+@@ -9,12 +9,17 @@ import ClientGameMessageHandler from '#/network/game/client/ClientGameMessageHan
+ import OpNpc from '#/network/game/client/model/OpNpc.js';
+ import UnsetMapFlag from '#/network/game/server/model/UnsetMapFlag.js';
+ 
++// rs-sdk OFFLINE SIM: SIM_OP_LOG=1 says why an npc click was thrown away (default off)
++const OP_LOG = process.env.SIM_OP_LOG === '1';
++const rejected = (player: NetworkPlayer, slot: number, why: string): void => { if (OP_LOG) console.log(`[op-log] tick ${World.currentTick} ${player.username}: npc click on ${slot} rejected: ${why}`); };
++
+ export default class OpNpcHandler extends ClientGameMessageHandler<OpNpc> {
+     handle(message: OpNpc, player: NetworkPlayer): boolean {
+         const { npcSlot } = message;
+ 
+         if (player.delayed) {
+             // normal: cannot interact while delayed
++            rejected(player, npcSlot, 'player delayed');
+             player.write(new UnsetMapFlag());
+             return false;
+         }
+@@ -22,16 +27,19 @@ export default class OpNpcHandler extends ClientGameMessageHandler<OpNpc> {
+         const npc = World.getNpc(npcSlot);
+         if (!npc) {
+             // bad client or lag: npc does not exist
++            rejected(player, npcSlot, 'no such npc');
+             player.write(new UnsetMapFlag());
+             return false;
+         } else if (npc.delayed) {
+             // normal: cannot interact with delayed npcs
++            rejected(player, npcSlot, 'npc delayed');
+             player.write(new UnsetMapFlag());
+             return false;
+         }
+ 
+         if (!rsbuf.hasNpc(player.slot, npc.nid)) {
+             // bad client or lag: npc is not visible on client
++            rejected(player, npcSlot, "not in the player's npc list");
+             player.write(new UnsetMapFlag());
+             return false;
+         }
+@@ -52,6 +60,7 @@ export default class OpNpcHandler extends ClientGameMessageHandler<OpNpc> {
+ 
+         if (!npcType.op || npcType.op[message.op - 1] === null || npcType.op[message.op - 1] === 'hidden') {
+             // bad client: not a valid npc option
++            rejected(player, npcSlot, 'no such option');
+             player.write(new UnsetMapFlag());
+             return false;
+         }
+@@ -60,6 +69,7 @@ export default class OpNpcHandler extends ClientGameMessageHandler<OpNpc> {
+         player.clearPendingAction();
+         player.setInteraction(Interaction.ENGINE, npc, trigger);
+         player.opcalled = true;
++        if (OP_LOG) console.log(`[op-log] tick ${World.currentTick} ${player.username}: npc click on ${npcSlot} op ${message.op} accepted at ${player.x},${player.z} npc ${npc.x},${npc.z}`);
+         return true;
+     }
+ }

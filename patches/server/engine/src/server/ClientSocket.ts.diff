@@ -1,8 +1,8 @@
 diff --git a/server/engine/src/server/ClientSocket.ts b/server/engine/src/server/ClientSocket.ts
-index d47ff3e9c5282608059a1b718e1687361eb37741..cf66bf2199953690366d7beebc18b8684d91098d 100644
+index 4ced1447df21078f6ad451ac3b3f58ead02fb782..ec545853c2d95c518c0b7fd5670bcd796ecb72c4 100644
 --- a/server/engine/src/server/ClientSocket.ts
 +++ b/server/engine/src/server/ClientSocket.ts
-@@ -22,7 +22,18 @@ export default abstract class ClientSocket {
+@@ -23,7 +23,18 @@ export default abstract class ClientSocket {
      opcode = -1; // current opcode being read
      waiting = 0; // bytes to wait for (if any)
  
@@ -19,5 +19,5 @@ index d47ff3e9c5282608059a1b718e1687361eb37741..cf66bf2199953690366d7beebc18b868
 +        if (ClientSocket.simProf) this.lastRecvPerf = performance.now();
 +        if (ClientSocket.simOnRecv !== null) ClientSocket.simOnRecv();
          if (data.length + this.in.pos > this.in.length) {
-             this.close();
+             this.terminate();
              return;

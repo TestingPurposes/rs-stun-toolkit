@@ -828,7 +828,7 @@ function atomRole(expr, pos, s = 0, e = expr.length) {
 }
 
 /**
- * ⛔ THE ANSWER: what does the comparison at `at` require of a bot?
+ * ⛔ THE ANSWER: what does the comparison at `at` require live?
  *
  * Returns `{ polarity, strength, role, shape }`, or `{ polarity: 'assignment' }` when the match is a
  * WRITE (`%mcannon = ^next_stage;` at statement position) rather than a test — those are not gates at
@@ -1188,6 +1188,10 @@ const TRAVERSAL_OP = /^(open|close|pay-?fare|pay|climb|climb-over|climb-up|climb
 const BARRIER_NAME = /door|gate|wall|barrier|portcullis|fence|railing|stile|bars|entrance|exit|passage|stair|ladder|rope|log|stepping stone|net|pipe|shortcut|crevice|hole|trapdoor|bridge|plank|gangplank|cave|tunnel|vine|obstacle|ledge|rock ?pile|boulder|curtain|portal|grill|hatch|opening|arch|drain|pillar|bank of|steps/i;
 
 /** One sentence per reason an op is UNKNOWN. `why` is the machine-readable half; this is the human one. */
+// DBROW-DRIVEN LOCKED DOORS: skill_thieving locked_door.rs2 reads its pick level from configs/doors/locked_door.dbrow, which
+// this extractor does not parse. Per-loc level rows taken from that dbrow, added to the op1 reqs (route judge + skill-gated-doors
+// agree, sim/gated-doors.test.ts). 2559 = Yanille agility dungeon door (2601,9482), locked from the south: dbrow 82-90 level 82.
+const DBROW_DOOR_LEVELS = { 2559: { skill: 'thieving', level: 82 } };
 const UNKNOWN_NOTE = {
     'puzzle-state': 'this handler opens only on a testbit() lever/latch pattern. Nothing in a bot profile '
         + 'can supply that, so the outcome is genuinely unknown — and it is NOT passable, which is what a '
@@ -1436,6 +1440,8 @@ function main() {
             if (perOp.every(p => p.source === null)) tallyBarrier.noHandler++;
         }
 
+        const dbl = DBROW_DOOR_LEVELS[id];
+        if (dbl) { const o1 = perOp.find(p => p.op === 1); if (o1) o1.reqs = [...o1.reqs, { kind: 'level', key: dbl.skill, skill: dbl.skill, level: dbl.level }]; }
         entries.push({
             locId: id, internal, name: cfg.name, category: cfg.category, barrier,
             blockwalk: cfg.blockwalk, active: cfg.active, width: cfg.width, length: cfg.length,

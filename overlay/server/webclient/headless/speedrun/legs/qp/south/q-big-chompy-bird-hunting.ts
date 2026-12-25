@@ -20,7 +20,7 @@
 //     chompy_bird.rs2:87-135) -> 50, pluck it (op4) -> raw chompy.
 //  9. Show Rantz the chompy (-> 55, he names his seasoning: potato/onion, rantz.rs2:129-158), ask Bugs (equa leaves/
 //     cabbage) and Fycie (tomato/doogle leaves) in the cave: their wish is set only at this stage (bugs.rs2:299-312,
-//     fycie.rs2:369-382). Session 11 fix 386: NOT random on the rev-289 engine (random(1) is always 0): always onion / equa leaves /
+//     fycie.rs2:369-382). Session 11 an earlier fix: NOT random on the rev-289 engine (random(1) is always 0): always onion / equa leaves /
 //     tomato; the kit carries 3 of each wish + 1 of each alternate.
 // 10. Raw chompy on the spit roast (2630,2990): cooking 30, stat_random(cooking, 200, 255) (raw_chompy.rs2:14-219) -> 60;
 //     talk to Rantz, hand it over -> quest complete (rantz.rs2:331-344, quest_chompybird.rs2:42-51: 2 QP).
@@ -50,21 +50,21 @@ export const REQUIREMENTS = {
 /** Ogre arrows the quest fletches for itself (6 for Rantz + the shooting; supply-gap change). */
 export const ARROW_TARGET = 15;
 const MIN_SHOTS = 5;
-// fix 328 (qx96m: all 5 bones chiselled the minimum 2 tips -> 10 arrows, 'only 10 ogre arrows'; the leg retry then failed
+// (all 5 bones chiselled the minimum 2 tips -> 10 arrows, 'only 10 ogre arrows'; the leg retry then failed
 // 'no ogre arrow made (made_arrows bit unset)' because it started with those 10 and had nothing left to cut, and the route
 // stopped). The bit is server-side only (%chompybird_kills, ogre_arrows.rs2:141): remember in this process that we set it,
 // and with fewer than 6 + MIN_SHOTS go on with what we have while one shot is left (successful runs shoot 2-5; stopping
 // here can never get more arrows). CH_SHORT=0 reverts.
 const CH_SHORT = process.env.CH_SHORT !== '0';
-// session 11 fix 360: wait out our own bait toads before a new bait round (see chompyHunt). CH_BAIT_WAIT=0 reverts.
+// wait out our own bait toads before a new bait round (see chompyHunt). CH_BAIT_WAIT=0 reverts.
 const CH_BAIT_WAIT = process.env.CH_BAIT_WAIT !== '0';
 let madeArrows = false;
 /** Tradeable inputs: the quest fletches its own ogre arrows (no shop stocks them): 5 achey logs + 5 wolf bones make
  *  10-30 shafts/tips (2-6 each, ogre_arrows.rs2:34,60; >= 15 arrows ~90%, >= 11 ~99%), 4 feathers per arrow. Helpered
  *  ogre arrows still work (then 1 log + 1 bone + 4 feathers suffice for the made_arrows bit). Seasonings: the three wishes
- *  are fixed (onion / equa leaves / tomato, fix 386) x3 for burns, the three alternates x1. Pack at the start: 27 slots. */
-// session 11 fix 386 (qx313m STOP: 3 burns in a row at cooking 54 (27/256 each) ate 2 kit + 1 bank spare of the wished
-// seasonings; qx210/qx230 2 burns = a 350-t route retry): the wishes are NOT random on the rev-289 engine. random(1) is always 0
+ *  are fixed (onion / equa leaves / tomato) x3 for burns, the three alternates x1. Pack at the start: 27 slots. */
+// (a sim run STOP: 3 burns in a row at cooking 54 (27/256 each) ate 2 kit + 1 bank spare of the wished
+// seasonings; sim runs 2 burns = a 350-t route retry): the wishes are NOT random on the rev-289 engine. random(1) is always 0
 // (NumberOps RANDOM pushInt(nextDouble()*n) -> toInt32), so rantz.rs2:138 / bugs.rs2:56 / fycie.rs2:54 always give
 // onion / equa leaves / tomato (265/265 'stage 55 (Onion)'). The same 12 slots: 3 of each wish (2 burns in-leg), 1 of each
 // alternate (a hedge). CH_WISH=0 reverts (2 of each six).
@@ -77,7 +77,7 @@ export const SUPPLY: Item[] = [
     ...['potato', 'onion', 'equa_leaves', 'cabbage', 'tomato', 'doogleleaves'].map(name => ({ name, n: CH_WISH ? (WISHED.includes(name) ? 3 : 1) : 2 })),
     { name: 'shark', n: 2 },
 ];
-// session 11 fix 350: one spare of each seasoning, BANK only (route-legs chompy bankStage; CH_SPARE=0 = none)
+// one spare of each seasoning, BANK only (route-legs chompy bankStage; CH_SPARE=0 = none)
 export const SEASON_SPARE: Item[] = ['potato', 'onion', 'equa_leaves', 'cabbage', 'tomato', 'doogleleaves'].map(name => ({ name, n: 1 }));
 
 const O = {
@@ -94,10 +94,10 @@ const T = {
 const DROP_ZONE = (t: Tile) => t.x >= 2631 && t.x <= 2639 && t.z >= 2962 && t.z <= 2971;   // bloated_toad.rs2:165
 const inCave = (bot: SpeedBot) => bot.tile().z > 6400;
 let burnTestFired = false;
-let spareTestFired = false;   // session 11 fix 350 TEST (CH_SPARE_TEST=1)
-let wishTestFired = false;    // session 11 fix 386 TEST (CH_WISH_TEST=1)
-/** fix 311 (CHOMPY_ARROWS=0 reverts 311a-c): qx73m x2 + qze05 'no (second) raw chompy'. CONFIRMED (engine optrace
- *  eng-qx73.log): the 2nd hunt shot npc 1015@2630,2958 at t32417 and npc 1015@2628,2972 at t32418 (two birds, 14 tiles
+let spareTestFired = false;   // TEST (CH_SPARE_TEST=1)
+let wishTestFired = false;    // TEST (CH_WISH_TEST=1)
+/** (CHOMPY_ARROWS=0 reverts 311a-c): a sim run x2 + a sim run 'no (second) raw chompy'. CONFIRMED (engine optrace
+ *  eng-a sim run.log): the 2nd hunt shot npc 1015@2630,2958 at t32417 and npc 1015@2628,2972 at t32418 (two birds, 14 tiles
  *  apart in 1 tick: each toad rolls its own chompy, bloated_toad.rs2 ai_queue4) with the 5 arrows left from the first kill;
  *  from t32429 every attack was 'target cleared' = "There is no ammo left in your quiver" (chompy_bird.rs2
  *  player_combat_chompybird_start); the spent arrows lay on the ground (ranged_dropammo_npc: 4/5 land, 200 t) and the
@@ -116,7 +116,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     // chat pages are split over several text components (one per line): match the joined text
     const seen = (re: RegExp) => re.test([...bot.ifText.values()].join(' '));
     locEvents(bot);
-    // session 10: on a retry / resume, the stages the quest JOURNAL shows done are skipped (chompybird_journal.rs2: the text
+    // on a retry / resume, the stages the quest JOURNAL shows done are skipped (chompybird_journal.rs2: the text
     // accumulates, one line per stage reached). All false on a fresh attempt. CHOMPY_RESUME=0 reverts.
     const J = { started: false, arrows: false, toadTalk: false, shown: false, killed: false, showed: false, cooked: false, done: false };
     if (isResuming(bot) && process.env.CHOMPY_RESUME !== '0') {
@@ -175,7 +175,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         if (arrows() <= a0 && !(CH_SHORT && madeArrows)) fail(bot, 'fletch: no ogre arrow made (made_arrows bit unset)');
         if (arrows() < 6 + MIN_SHOTS) {
             if (!CH_SHORT || arrows() < 7) fail(bot, `fletch: only ${arrows()} ogre arrows (need 6 for Rantz + ${MIN_SHOTS} to shoot)`);
-            console.log(`[chompy] 328: only ${arrows()} ogre arrows (want ${6 + MIN_SHOTS}): going on with ${arrows() - 6} shots`);
+            console.log(`[chompy] only ${arrows()} ogre arrows (want ${6 + MIN_SHOTS}): going on with ${arrows() - 6} shots`);
         }
         await bot.dropAll([O.shaft, O.tips, O.headless, O.knife, O.chisel, O.feather, O.logs, O.bones].filter(id => bot.count(id) > 0));
         L(`fletched (ogre arrows ${a0} -> ${arrows()})`);
@@ -249,21 +249,21 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         // a burn (stat_random(cooking, 200, 255): ~10% at cooking 55, raw_chompy.rs2:192) costs the chompy: bait again, shoot
         // another (the stage stays 55 and the seasoning wishes stay set), cook again
         const spit = locHere(3375, 2630, 2990, 0);
-        // fix 311 TEST (CHOMPY_BURN_TEST=1): once per process, drop the raw chompy before the spit = a burn, so the second
-        // hunt runs with the arrows left over from the first (the qx73m / qze05 path)
+        // TEST (CHOMPY_BURN_TEST=1): once per process, drop the raw chompy before the spit = a burn, so the second
+        // hunt runs with the arrows left over from the first (the sim run / a sim run path)
         if (process.env.CHOMPY_BURN_TEST === '1' && !burnTestFired && bot.count(O.raw) > 0) {
             burnTestFired = true;
             L(`CHOMPY_BURN_TEST: dropping the raw chompy (arrows worn ${bot.ackWornCount(O.arrow)}, pack ${bot.count(O.arrow)})`);
             await bot.dropAll([O.raw]);
         }
-        // session 11 fix 350 TEST (CH_SPARE_TEST=1): once per process, drop every seasoning before the spit = the qx145m state
+        // TEST (CH_SPARE_TEST=1): once per process, drop every seasoning before the spit = the sim run state
         // after two burns (the cook is refused, the raw chompy stays); the retry must restock from the bank spare
         if (process.env.CH_SPARE_TEST === '1' && !spareTestFired && bot.count(O.raw) > 0) {
             spareTestFired = true;
             const sz = SEASON_SPARE.map(i => objId(i.name)).filter(id => bot.count(id) > 0);
             L(`CH_SPARE_TEST: dropping the seasonings`); await bot.dropAll(sz);
         }
-        // session 11 fix 386 TEST (CH_WISH_TEST=1): once per process, drop 2 of each wished seasoning before the spit = the
+        // TEST (CH_WISH_TEST=1): once per process, drop 2 of each wished seasoning before the spit = the
         // state after two burns; with 386 one of each is left and the cook goes on in this attempt (CH_WISH=0: refused -> retry)
         if (process.env.CH_WISH_TEST === '1' && !wishTestFired && bot.count(O.raw) > 0) {
             wishTestFired = true;
@@ -280,7 +280,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
                 if (bot.count(O.raw) === 0) fail(bot, 'no second raw chompy');
             }
             const mk9 = chatMark(bot);
-            // session 11 fix 350: name the refusal (raw_chompy.rs2: the three wished seasonings are gone, burns eat them)
+            // name the refusal (raw_chompy.rs2: the three wished seasonings are gone, burns eat them)
             if (!(await useOnLocUntil(bot, O.raw, spit, () => bot.count(O.cooked) > 0 || bot.count(O.raw) === 0, 30, 8))) fail(bot, seen(/all the ingredients yet/i) ? 'spit roast: no wished seasonings left (burns ate them; a retry restocks from the bank spare)' : 'spit roast');
             if (bot.count(O.cooked) === 0) await bot.until(() => bot.count(O.cooked) > 0 || chatSince(bot, mk9, /burn the chompy/i), 8);
             dismiss(bot);
@@ -384,7 +384,7 @@ async function chompyHunt(bot: SpeedBot, haveBow: boolean, L: (s: string) => voi
             answers: [/let me have a go/i, /quite strong/i], maxTicks: 30, label: 'rantz bow', tries: 4, at: T.rantz });
         if (!ok) fail(bot, 'Rantz: no ogre bow');
         dismiss(bot);
-        // session 11 fix 400b (qx401m: the wield went out as the ws dropped (close 1006, chaos; RECONNECTED 4 t later) and the
+        // (the wield went out as the ws dropped (close 1006, chaos; RECONNECTED 4 t later) and the
         // 6-t wear wait (south-lib.ts wear) failed the quest with the bow in the pack; the runner's retry wore it fine): one more
         // try after 5 t. CH_WEAR2=0 reverts; CH_WEAR2_TEST=1 skips the first wear to exercise the second.
         let worn = process.env.CH_WEAR2_TEST === '1' ? false : await wear(bot, ['ogre_bow', 'ogre_arrow']);
@@ -415,7 +415,7 @@ async function chompyHunt(bot: SpeedBot, haveBow: boolean, L: (s: string) => voi
         }
         const g = groundOf(bot, O.raw, 8);
         if (g) { await retry(bot, () => pickupGo(bot, O.raw, g), () => bot.count(O.raw) > 0, 10, 3); if (bot.count(O.raw) > 0) return done(true); }
-        // 311b: quiver empty mid-fight -> pick the spent arrows up (the bird lives 100 t) and go on
+        // quiver empty mid-fight -> pick the spent arrows up (the bird lives 100 t) and go on
         if (fix && bot.ackWornCount(O.arrow) === 0) {
             await wieldArrows(bot);
             if (bot.ackWornCount(O.arrow) <= 0) {
@@ -424,13 +424,13 @@ async function chompyHunt(bot: SpeedBot, haveBow: boolean, L: (s: string) => voi
                 lastAtk = -100;
             }
         }
-        // 311a: stay on one bird (two toads can each roll a chompy; switching splits the damage)
+        // stay on one bird (two toads can each roll a chompy; switching splits the damage)
         const birds = npcsOf(bot, NPC.chompy);
         const c = (fix ? birds.find(b => b.idx === tgt) : undefined) ?? birds[0];
         if (c && fix && c.idx !== tgt) { if (tgt !== -1) L(`chompy target ${tgt} gone: now ${c.idx} (${birds.length} in view)`); tgt = c.idx; lastAtk = -100; }
-        // session 11 fix 360 (CH_BAIT_WAIT; qx168m 'no raw chompy after 4 bait rounds', 606 t): a chompy lives 100 t
+        // (CH_BAIT_WAIT; a sim run 'no raw chompy after 4 bait rounds', 606 t): a chompy lives 100 t
         // (chompy_bird.rs2:5); 'gone' ended the round 6 t after our bird left view: round 2 (we stood at Rantz, the bird ~23
-        // tiles off), rounds 3+4 (we had locked onto the PREVIOUS round's bird, which despawned 10-15 t later: eng-qx168
+        // tiles off), rounds 3+4 (we had locked onto the PREVIOUS round's bird, which despawned 10-15 t later: eng-a sim run
         // t32565-75, t32665-80 'active false', no 1016) while this round's toads were still rolling. Out of view: walk back to the
         // drop zone first; our bait toads still in view: wait for their bird instead of a new round. =0 reverts.
         if (!c && CH_BAIT_WAIT) {

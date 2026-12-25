@@ -715,7 +715,7 @@ export class QuestRunnerBot extends LeanBot {
         return true;
     }
 
-    status(): string { return `${this.loginUser}:quest[step ${this.stepIdx}/${this.steps.length}${this.done ? ' DONE' : ''}]`; }
+    override status(): string { return `${this.loginUser}:quest[step ${this.stepIdx}/${this.steps.length}${this.done ? ' DONE' : ''}]`; }
 }
 
 // ---- STANDALONE RUNNER --------------------------------------------------------------------------

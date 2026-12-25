@@ -12,7 +12,7 @@ import { getLocsAt } from '../../../../loc-scene.js';
 import * as ls from '../../../../loc-scene.js';
 import { SpeedBot, objId, objDebugName, cheb, densify, spellCom } from '../../../core.js';
 import {
-    nav, navSync, npc, npcsOf, inDialog, walkOp, opNpcGo, dismiss, routeToLoc, msgsSince, situation, turning, levelUpOpen,
+    nav, navSync, npc, npcsOf, inDialog, walkOp, opNpcGo, dismiss, routeToLoc, msgsSince, situation, turning, levelUpOpen, pageText,
     opHeld as qOpHeld, useOnNpcGo as qUseOnNpcGo, type NpcRef, type Tile, type Wall,
 } from '../../q-lib.js';
 import { leafWallList } from '../../../leaf-walls.js';
@@ -176,12 +176,12 @@ export async function openNpc(bot: SpeedBot, type: number | number[], at: Tile, 
         if (bot.tickCount - lastOp >= 5 && bot.chatModalId === -1) {
             // knocked back out of a building (a shut door between us and the npc: the npc op never opens doors, sim sp16 lost
             // 490 t outside Oziach's hut): walk to the stand again (walkOp opens doors)
-            // session 11 fix 359 (o.roam, FC_JOHN_ROAM): a wandering npc IN VIEW is chased by opNpcReach (door-aware) alone; the
+            // (o.roam, FC_JOHN_ROAM): a wandering npc IN VIEW is chased by opNpcReach (door-aware) alone; the
             // stand return here and the walkTo(spawn) below pulled us back every 5/15 t and fought every OPNPC route that leaves
-            // the room (qx167m Johnathon in the Jolly Boar's east room, 606 t loop). Out of view: as before.
+            // the room (a sim run Johnathon in the Jolly Boar's east room, 606 t loop). Out of view: as before.
             const roam = !!o.roam && !!npc(bot, type);
             if (o.stand && ops > 0 && !roam && cheb(bot.tile(), o.stand) > 1) await go(bot, o.stand, 1, label, 200);
-            // route session 5 (allchaos qsip Dragon 'guildmaster: npc 198 not opened' x2 at (3194,3357), outside the Champions'
+            // route (a chaos run qsip Dragon 'guildmaster: npc 198 not opened' x2 at (3194,3357), outside the Champions'
             // Guild with its door in a random state): every 3rd op, core walkTo to the npc's spawn (door-aware, closeDoors)
             if (ops >= 3 && ops % 3 === 0 && !roam && cheb(bot.tile(), at) > 2) { try { await bot.walkTo(at.x, at.z, { near: 2, closeDoors: true, maxTicks: 120, log: false }); } catch { /* best effort */ } }
             if (!opN()) { const n = npc(bot, type); if (!n && cheb(bot.tile(), at) > 2) await go(bot, at, 2, label, 200); }
@@ -206,8 +206,11 @@ export function byText(...res: RegExp[]): Picker {
 export async function chat(bot: SpeedBot, pick: Picker, done: () => boolean, label: string, maxTicks = 60): Promise<void> {
     const end = bot.tickCount + maxTicks;
     let lastSig = '', lastClick = -100;
+    // crest-caleb (LIVE 'caleb 1: chat not done (options [])', no npc line in the failure): the last pages read
+    const pages: string[] = [];
     while (!done() && bot.tickCount < end && !bot.disposed) {
         if (bot.chatModalId !== -1) {
+            const pt = pageText(bot).trim(); if (pt && pages[pages.length - 1] !== pt) { pages.push(pt.slice(0, 160)); if (pages.length > 3) pages.shift(); }
             const opts = bot.dialogOptions();
             if (opts.length) {
                 const sig = opts.map(x => x.text).join('|');
@@ -225,7 +228,7 @@ export async function chat(bot: SpeedBot, pick: Picker, done: () => boolean, lab
         }
         await bot.tick(1);
     }
-    if (!done()) fail(bot, `${label}: chat not done (options ${JSON.stringify(bot.dialogOptions().map(x => x.text))})`);
+    if (!done()) fail(bot, `${label}: chat not done (options ${JSON.stringify(bot.dialogOptions().map(x => x.text))}) pages ${JSON.stringify(pages)}`);
 }
 /** Wait until done(), continuing any plain chat page on the way (many scripts show a mesbox BEFORE the effect, e.g.
  *  ned.rs2:330-331, magic_door.rs2:56-57). Choice pages are left alone. */
@@ -235,7 +238,7 @@ export async function untilChat(bot: SpeedBot, done: () => boolean, maxTicks: nu
 /** openNpc + chat. */
 export async function converse(bot: SpeedBot, type: number | number[], at: Tile, pick: Picker, done: () => boolean, label: string, o: { op?: number; maxTicks?: number; stand?: Tile; near?: number; roam?: boolean } = {}): Promise<void> {
     if (done()) return;
-    // session 10 (generic drop-proofing): a reconnect closes the dialog server-side and kills the npc script; when the talk
+    // (generic drop-proofing): a reconnect closes the dialog server-side and kills the npc script; when the talk
     // failed (or ended not done) after a reconnect, open the npc again, up to 2 more times (SP_CONVERSE_REOP=0 = old)
     const acct = String((bot as any).loginUser ?? '').toLowerCase();
     for (let k = 0; ; k++) {
@@ -244,13 +247,13 @@ export async function converse(bot: SpeedBot, type: number | number[], at: Tile,
         try {
             await openNpc(bot, type, at, label, { op: o.op, stand: o.stand, near: o.near, roam: o.roam, done: () => inDialog(bot) || done() });
             if (done()) return;
-            // fix 392c TEST (SP_SHUT_TEST=<label>): cut the just-opened dialog once (IF_CLOSE), as qx324p's re-sent OPNPC did
+            // TEST (SP_SHUT_TEST=<label>): cut the just-opened dialog once (IF_CLOSE), as a sim run's re-sent OPNPC did
             if (process.env.SP_SHUT_TEST === label && k === 0) { bot.closeModal(); await bot.tick(2); }
             await chat(bot, pick, done, label, o.maxTicks ?? 60);
             if (done() || reconnectsOf(acct) === rc || k >= 2 || process.env.SP_CONVERSE_REOP === '0') return;
         } catch (e) {
             if (done()) return;
-            // session 11 fix 392c (qx324p 'katrine: chat not done (options [])': her dialog opened (eng t42901), a re-sent OPNPC
+            // ('katrine: chat not done (options [])': her dialog opened (eng t42901), a re-sent OPNPC
             // closed it while simdoors had just shut her door, the server walked us round the house, chat() waited 60 t on no
             // dialog): a talk that ended with NO dialog open (cut, not a wrong answer) is re-opened like a reconnect (openNpc's
             // every-3rd-op door-aware walkTo gets back in). SP_CONVERSE_SHUT=0 reverts.
@@ -312,8 +315,8 @@ export async function pickup(bot: SpeedBot, obj: number | string, label: string,
             if (me.x !== g.x || me.z !== g.z) {
                 const pts = navSync().findLongPath(bot.minusedlevel, me.x, me.z, g.x, g.z, 500);
                 const dense = densify([me, ...pts]).slice(1);
-                // fix 183 (allchaos qt22fm Hero's 'hot_feather not picked up': a chaos-shut gate (1553 @2854,3370) on the way,
-                // fix 176 = the same on a key's tile): open the first shut door/gate the static path crosses (or on the item's
+                // (a chaos run Hero's 'hot_feather not picked up': a chaos-shut gate (1553 @2854,3370) on the way,
+                // = the same on a key's tile): open the first shut door/gate the static path crosses (or on the item's
                 // tile) before the pick-up. SP_PICKUP_DOOR=0 reverts.
                 if (process.env.SP_PICKUP_DOOR !== '0') {
                     for (const t of [...dense.slice(0, 8), { x: g.x, z: g.z }]) {
@@ -334,7 +337,7 @@ export async function glory(bot: SpeedBot, dest: 1 | 2 | 3 | 4, label: string): 
     // charger pair (SR_NO_GLORY=1, noglory.ts): travel to the glory landing without a glory
     if (NO_GLORY()) { if (!(await noGloryHop(bot, dest, label))) fail(bot, `${label}: no-glory travel to landing ${dest} failed`); return; }
     const names = ['amulet_of_glory_1', 'amulet_of_glory_2', 'amulet_of_glory_3', 'amulet_of_glory_4'];
-    //  acct25 crest 'glory al kharid: no charged glory' (the pair's existing.ts flips SR_NO_GLORY 1 -> 0 for the
+    //  a bot crest 'glory al kharid: no charged glory' (the pair's existing.ts flips SR_NO_GLORY 1 -> 0 for the
     // whole process when the LAST side charges at the fountain; a quest whose kit was packed glory-free before the flip then hits
     // a real rub with no glory in the pack). No charged glory held = travel glory-free instead of failing. SR_GLORY_FALLBACK=0 reverts.
     if (process.env.SR_GLORY_FALLBACK !== '0' && !names.some(n => bot.count(objId(n)) > 0)) {
@@ -343,10 +346,10 @@ export async function glory(bot: SpeedBot, dest: 1 | 2 | 3 | 4, label: string): 
         return;
     }
     const p0 = bot.pos();
-    // session 11 fix 313b SR_GLORY_HIT (CONFIRMED qx69p heros 'glory draynor: glory teleport 3 failed' x3 in the Ice Queen
+    // SR_GLORY_HIT (CONFIRMED a sim run heros 'glory draynor: glory teleport 3 failed' x3 in the Ice Queen
     // lair, an Ice warrior hitting us (hp 59 -> 44), the glory never spent a charge: every npc melee swing, hit or miss, runs
     // if_close on us (npc_combat_melee.rs2:36 playerhit_n_melee), which kills the rub's p_choice5 menu
-    // (amulet_of_glory.rs2:12) between our OPHELD4 and the answer; attackrate 4 vs a ~2-3 t menu window; qzh01 with only
+    // (amulet_of_glory.rs2:12) between our OPHELD4 and the answer; attackrate 4 vs a ~2-3 t menu window; a sim run with only
     // more rubs: 4 Ice warriors next to us, rub 1 'no menu'): the answer goes IN THE SAME FLUSH as the rub (IF_BUTTON
     // multi5:com_<dest> = 2493+dest, chat.rs2 p_choice5_header): the server reads both in one tick, the rub suspends on the
     // menu and the answer resumes it at once (IfButtonHandler resumeButtons), so the teleport's p_delay starts before any npc
@@ -462,7 +465,7 @@ export async function killNpc(bot: SpeedBot, types: number[], label: string, o: 
  * %action_delay +5 :187) or the target changed. Walks toward it when it is more than `range` tiles away.
  */
 export async function castKill(bot: SpeedBot, types: number[], spell: string | (() => string), label: string, o: { done?: () => boolean; maxTicks?: number; range?: number; dead?: () => boolean; anchor?: Tile; every?: number; noLock?: boolean; pick?: number; lockAvoid?: number[]; lockAvoidSize?: number; lockSpell?: string | (() => string); lockTicks?: number } = {}): Promise<void> {
-    // session 11 fix 351: `spell` may be a function, re-picked before every cast (the crest lock breaker's rune reserve)
+    // `spell` may be a function, re-picked before every cast (the crest lock breaker's rune reserve)
     const comOf = () => spellCom(typeof spell === 'function' ? spell() : spell);
     const end = bot.tickCount + (o.maxTicks ?? 300);
     let target = o.pick ?? -1, cast = -100, xpTick = bot.tickCount, xp = bot.stat('magic').xp, locks = 0;
@@ -471,23 +474,23 @@ export async function castKill(bot: SpeedBot, types: number[], spell: string | (
         if (o.dead?.()) fail(bot, `${label}: died`);
         if (bot.chatModalId !== -1) bot.closeModal();
         const x = bot.stat('magic').xp; if (x !== xp) { xp = x; xpTick = bot.tickCount; }
-        // fix 301: the last cast was refused by the single-way lock -> break it (kill the swinger / let it lapse), 4 per call
+        // the last cast was refused by the single-way lock -> break it (kill the swinger / let it lapse), 4 per call
         if (!o.noLock && LOCK_FIX && cast > 0 && locks < 4 && hasMsg(bot, cast, /already under attack/i)) {
-            // fix 303a (CONFIRMED qx60m crest: the pre-cast spider clear's lock breaker took CHRONOZON (667@3088,9942, adjacent,
+            // (CONFIRMED a sim run crest: the pre-cast spider clear's lock breaker took CHRONOZON (667@3088,9942, adjacent,
             // facing us) as the swinger because notTypes held only the spider type, and fire-blasted him ~25 times in 4 x 40 t
             // (engine [optrace] t39435-39697 'OPNPCT com 1181 -> ACCEPT ... npc 667'), fire runes 82 -> 2: he regenerates and
             // cannot die before all four blasts, so 'fire_blast: never landed'). lockAvoid = types the breaker must never fight;
             // when one of them holds the lock this castKill stops (the caller's real target is the lock holder, so its cast is
-            // allowed). SR_LOCK_AVOID=0 reverts to fix 301 as it was.
+            // allowed). SR_LOCK_AVOID=0 reverts to an earlier fix as it was.
             // The holder can be big (Chronozon is size 3: his SW tile is up to 3 tiles off while he stands next to us), so the
             // avoid test measures to the footprint (o.lockAvoidSize, default 3).
             const AV = process.env.SR_LOCK_AVOID !== '0';
             const holder = AV && o.lockAvoid?.length ? facingNear(bot, o.lockAvoid, o.lockAvoidSize ?? 3)[0] : undefined;
             if (holder) {
-                console.log(`[lock ${label}] cast refused 'already under attack': the lock holder ${holder.type}@${holder.x},${holder.z} is on the avoid list: stop (fix 303a)`);
+                console.log(`[lock ${label}] cast refused 'already under attack': the lock holder ${holder.type}@${holder.x},${holder.z} is on the avoid list: stop`);
                 break;
             }
-            // fix 303d (CONFIRMED qzb02 FC_LOCK_TEST: 12 x '[lock poison spider] ... no attacker next to us: waited 9 t', 108 t:
+            // (CONFIRMED a sim run FC_LOCK_TEST: 12 x '[lock poison spider] ... no attacker next to us: waited 9 t', 108 t:
             // the holder was ANOTHER poison spider, and notTypes = our own types hid it): a holder of our own types = switch
             // the target to it (killing it is the job anyway). SR_LOCK_AVOID=0 reverts.
             const same = AV ? lockAttackers(bot, []).find(a => types.includes(a.type) && a.idx !== target) : undefined;
@@ -522,7 +525,7 @@ export async function castKill(bot: SpeedBot, types: number[], spell: string | (
     if (!done()) fail(bot, `${label}: spell kill not done`);
 }
 /**
- * fix 301 (CONFIRMED qx57m crest: 5 casts at Chronozon answered "I'm already under attack!", death runes 29 -> 0 on
+ * (CONFIRMED a sim run crest: 5 casts at Chronozon answered "I'm already under attack!", death runes 29 -> 0 on
  * spider kills, 'wind_blast: never landed'): the single-way combat lock. player_combat.rs2 player_in_combat_check refuses
  * any attack/cast while %lastcombat + 8 > map_clock and %aggressive_npc is ANOTHER npc (npc_combat.rs2
  * npc_set_attack_vars: set on every swing an npc takes at us, hit or miss, prayer or not). Killing a bystander does not
@@ -540,7 +543,7 @@ export function lockAttackers(bot: SpeedBot, notTypes: number[] = []): NpcRef[] 
     }
     return out;
 }
-/** fix 303a: npcs of `types` facing a player whose size x size footprint (SW tile = the npc tile) touches ours */
+/** npcs of `types` facing a player whose size x size footprint (SW tile = the npc tile) touches ours */
 export function facingNear(bot: SpeedBot, types: number[], size: number): NpcRef[] {
     const me = bot.tile(); const out: NpcRef[] = [];
     for (let i = 0; i < bot.npcCount; i++) {
@@ -552,12 +555,12 @@ export function facingNear(bot: SpeedBot, types: number[], size: number): NpcRef
     }
     return out;
 }
-/** fix 301: break the single-way lock: kill the npc that swings at us with `spell` (bounded), else stand still 9 t so the
+/** break the single-way lock: kill the npc that swings at us with `spell` (bounded), else stand still 9 t so the
  *  lock lapses. SR_LOCK_FIX=0: callers keep their old handling. Returns what it did (for the log). */
 export async function breakCombatLock(bot: SpeedBot, spell: string | (() => string), label: string, o: { notTypes?: number[]; dead?: () => boolean; maxTicks?: number; avoid?: number[] } = {}): Promise<string> {
     const a = lockAttackers(bot, o.notTypes)[0];
     if (!a) { await bot.tick(9); return 'no attacker next to us: waited 9 t'; }
-    // fix 303a: never fight an avoided type (see castKill); the caller decides what to do instead
+    // never fight an avoided type (see castKill); the caller decides what to do instead
     if (o.avoid?.includes(a.type) && process.env.SR_LOCK_AVOID !== '0') return `attacker ${a.type}@${a.x},${a.z} is on the avoid list: left alone`;
     const t0 = bot.tickCount, xp0 = bot.stat('magic').xp;
     const gone = () => !npcsOf(bot, [a.type]).some(q => q.idx === a.idx);

@@ -90,3 +90,18 @@ export function isDirectedBlocked(level: number, x: number, z: number, dx: numbe
 export function directedBlocks(): DirectedEdge[] {
     return [...registry.values()];
 }
+
+/**
+ * Every single step (cardinal, or diagonal touching the edge) across ONE side of tile (x, z), both directions — the
+ * wall an OPEN door leaf adds on its neighbour tile (doors.rs2 moves the leaf one tile and turns it 90°), which no
+ */
+export function sideWallSteps(x: number, z: number, side: 'n' | 's' | 'e' | 'w'): Array<[number, number, number, number]> {
+    const [ox, oz] = side === 'n' ? [0, 1] : side === 's' ? [0, -1] : side === 'e' ? [1, 0] : [-1, 0];
+    const out: Array<[number, number, number, number]> = [];
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) {
+        if ((a !== 0 && b !== 0) || Math.abs(a - b) > 1) continue;
+        const ax = x + (ox ? 0 : a), az = z + (oz ? 0 : a), bx = x + ox + (ox ? 0 : b), bz = z + oz + (oz ? 0 : b);
+        out.push([ax, az, bx - ax, bz - az], [bx, bz, ax - bx, az - bz]);
+    }
+    return out;
+}

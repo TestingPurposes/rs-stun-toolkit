@@ -1,5 +1,5 @@
 diff --git a/server/engine/src/app.ts b/server/engine/src/app.ts
-index d198341f831ad296e05f7130c352194a3b1bfd58..29c0bde919037e8eef0f37e45f0c423a126a7011 100644
+index d4127892f6b5a9536612767204ac4fd7d5358cb3..67a050cc697dc9c966d34247ad0bf342826ae277 100644
 --- a/server/engine/src/app.ts
 +++ b/server/engine/src/app.ts
 @@ -1,3 +1,4 @@
@@ -7,3 +7,14 @@ index d198341f831ad296e05f7130c352194a3b1bfd58..29c0bde919037e8eef0f37e45f0c423a
  import fs from 'fs';
  import { Worker } from 'worker_threads';
  
+@@ -41,7 +42,9 @@ if (Environment.easyStartup) {
+ }
+ 
+ await World.start();
+-startWorldWatchdog(() => World.currentTick);
++// rs-sdk OFFLINE SIM: the 60 s wall-clock stall watchdog (upstream ee17319d0) would kill a lockstep engine paused on acks/SIM_DET
++// waits; lockstep lanes have their own stall detection. SIM_WATCHDOG=1 forces it on.
++if (process.env.SIM_LOCKSTEP !== '1' || process.env.SIM_WATCHDOG === '1') startWorldWatchdog(() => World.currentTick);
+ 
+ const tcpServer = new TcpServer();
+ tcpServer.start();

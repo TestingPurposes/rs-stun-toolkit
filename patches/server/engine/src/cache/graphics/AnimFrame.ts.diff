@@ -1,0 +1,35 @@
+diff --git a/server/engine/src/cache/graphics/AnimFrame.ts b/server/engine/src/cache/graphics/AnimFrame.ts
+index 86f8260ecf2f74a1bf758f1fb4b5b70d375e1f02..b22b58c4d933bb3b7a053543f9ef88dd12d541f6 100644
+--- a/server/engine/src/cache/graphics/AnimFrame.ts
++++ b/server/engine/src/cache/graphics/AnimFrame.ts
+@@ -10,10 +10,6 @@ export default class AnimFrame {
+     delay: number = 0;
+     base: number = 0;
+     length: number = 0;
+-    groups: Int32Array = new Int32Array();
+-    x: Int32Array = new Int32Array();
+-    y: Int32Array = new Int32Array();
+-    z: Int32Array = new Int32Array();
+ 
+     static load() {
+         const count = OnDemand.cache.count(2);
+@@ -121,18 +117,7 @@ export default class AnimFrame {
+             }
+ 
+             frame.length = length;
+-            frame.groups = new Int32Array(length);
+-            frame.x = new Int32Array(length);
+-            frame.y = new Int32Array(length);
+-            frame.z = new Int32Array(length);
+-
+-            for (let j = 0; j < length; j++) {
+-                frame.groups[j] = bases[j];
+-                frame.x[j] = x[j];
+-                frame.y[j] = y[j];
+-                frame.z[j] = z[j];
+-            }
+-
++            // rs-sdk OFFLINE SIM (sim-current): the server only reads .delay (SeqType); the pose arrays (8 MB) are not kept
+             AnimFrame.instances[id] = frame;
+         }
+     }

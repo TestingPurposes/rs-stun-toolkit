@@ -46,7 +46,7 @@ export const REQUIREMENTS = {
 };
 function fcRunes(plus: boolean, fold: boolean, death10: boolean): Item[] {
     // + 10 fire blasts for poison spiders next to Chronozon (in the base 102 fire / 29 death)
-    // FC_DEATH10: one poison-spider lock costs ~10-13 death runes, so +10 death
+    // FC_DEATH10: one poison-spider lock costs ~death runes, so +10 death
     // runes, in the BASE entry (merge() keeps the larger count of a duplicate name, so a separate entry would never arrive).
     // Crest pack death 35 -> 45; the main's bank total follows (136 -> 146). FC_DEATH10=0 reverts.
     // FC_AIR40 ('chronozon: out of blast runes' at air 2: spider locks eat air first, and the extra
@@ -62,9 +62,9 @@ export const SUPPLY: Item[] = [
     { name: 'rune_pickaxe', n: 1 }, { name: 'amulet_of_glory_4', n: 1 },   // Al Kharid x2, Edgeville
     // Camelot (law 1, air 5), Falador (law 1, air 3, water 1), Ardougne (law 2, water 2), Varrock x2 (law 1, air 3, fire 1);
     // Chronozon: wind/water/earth blast x3 each + fire blast x10 (death 1 each)
-    // session 10 (qu23m ran out of fire runes in the kill): +6 blasts of margin (the kill falls back to earth/water/wind)
-    // fix 303c (CONFIRMED: route.ts need() merge()s duplicate names by MAX, so the separate +6 entries never arrived: every
-    // crest pack in qx60/qx65 held deathrune 29, not 35): fold the margin into the base counts. FC_RUNES_FOLD=0 reverts.
+    // (a sim run ran out of fire runes in the kill): +6 blasts of margin (the kill falls back to earth/water/wind)
+    // (CONFIRMED: route.ts need() merge()s duplicate names by MAX, so the separate +6 entries never arrived: every
+    // crest pack in sim runs held deathrune 29, not 35): fold the margin into the base counts. FC_RUNES_FOLD=0 reverts.
     ...fcRunes(process.env.FC_RUNES_PLUS !== '0', process.env.FC_RUNES_FOLD !== '0', process.env.FC_DEATH10 !== '0'),
     { name: 'shark', n: 6 }, { name: '4doseprayerrestore', n: 1 },
 ];
@@ -137,14 +137,14 @@ async function caleb(bot: SpeedBot, log: Log): Promise<void> {
     await clearModals(bot);
     await teleSpell(bot, 'camelot_teleport', 'camelot tele');
     log.split('tele-camelot');
-    // session 11 fix 406a (qx499m 'caleb 2: npc 666 not opened at (2815,3449)', 662 t, eng-qx499 t37907-38686): Caleb wanders
+    // ('caleb 2: npc 666 not opened at (2815,3449)', 662 t, eng-a sim run t37907-38686): Caleb wanders
     // out of his alley (spawn 2819,3451) to (2821,3449..3454)/(2820,3448); our OPNPC route left through door 1530@2815,3449 and
     // round the outside, openNpc's stand return (2818,3451, 5 t) + walkTo(spawn) pulled us back through his house: the fix-359
     // loop (dialogs opened at t37962/t37989 were cut by the walk back). roam: chase him in view. FC_CALEB_ROAM=0 reverts.
     // The retry (journal 'caleb' = stage 1-3) re-ran caleb 1 at stage 2: crest_caleb.rs2:64-80 takes the fish at once and asks
     // 'what happened to the rest of it? | Thank you' (stage 3 :91-93 asks it too) -> 'caleb 1: unplanned choice'. caleb 1 takes
     // that answer as well and caleb 2 is then skipped by its done(). FC_CALEB_RESUME=0 reverts.
-    // TEST (sim): FC_TEST406=1 fails the quest once right after caleb 1, so the retry resumes at stage 2.
+    // TEST (sim): FC_TEST_CALEB=1 fails the quest once right after caleb 1, so the retry resumes at stage 2.
     const roam406 = process.env.FC_CALEB_ROAM !== '0', resume406 = process.env.FC_CALEB_RESUME !== '0';
     let will = false, rest = false;
     await converse(bot, N.caleb, T.caleb, (o) => {
@@ -153,8 +153,8 @@ async function caleb(bot: SpeedBot, log: Log): Promise<void> {
         const c = resume406 ? o.findIndex(t => /what happened to the rest of it/i.test(t)) : -1; if (c >= 0) { will = true; rest = true; return c; }
         return o.findIndex(t => /Are you Caleb Fitzharmon/i.test(t));
     }, () => will && bot.chatModalId === -1, 'caleb 1', { maxTicks: 60, stand: { x: 2818, z: 3451 }, roam: roam406 });
-    if (process.env.FC_TEST406 === '1' && !(globalThis as any).__fc406) { (globalThis as any).__fc406 = 1; fail(bot, 'caleb 406 TEST: forced fail after caleb 1'); }
-    // fix 419 (piece re-get): Caleb's piece lost at stage 3/4 -> his 'pieces' talk offers "I have lost the piece you gave me."
+    if (process.env.FC_TEST_CALEB === '1' && !(globalThis as any).__fc406) { (globalThis as any).__fc406 = 1; fail(bot, 'caleb TEST: forced fail after caleb 1'); }
+    // (piece re-get): Caleb's piece lost at stage 3/4 -> his 'pieces' talk offers "I have lost the piece you gave me."
     // (crest_caleb.rs2:104-126; stage 4 reaches it through caleb_fitzharmon_avan :99-102)
     await converse(bot, N.caleb, T.caleb, (o) => {
         const l = REGAIN ? o.findIndex(t => /lost the piece you gave me/i.test(t)) : -1; if (l >= 0) { rest = true; return l; }
@@ -246,7 +246,7 @@ async function gold(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Promi
     log.split('perfect-gold');
 }
 
-//  acct25 crest attempt 2 ('perfect gold 1/2 at 2739,9684 | modal -1/356', ~400 t at the rocks, then the
+//  ('perfect gold 1/2 at 2739,9684 | modal -1/356', ~400 t at the rocks, then the
 // hellhounds killed the idle bot): interface 356 = message1 (pack/interface.pack), the ONE-line mesbox
 // "Your inventory is too full to hold any more gold." (skill_mining/scripts/mining.rs2:51-55 firstswing, :93-97 continue;
 // the pickaxe message is two lines = message2, the level one is moot after an ore). The pack had 1 free slot: ore 1 took it,
@@ -354,7 +354,7 @@ async function jewellery(bot: SpeedBot, log: Log): Promise<void> {
  *  piece you gave me." while the account owns none (crest_caleb.rs2:110-126), Avan gives caleb_crest on "I have lost the fragment
  *  that you gave me..." (crest_man.rs2:86-101); Johnathon's comes from Chronozon again (crest_chronozon.rs2:4-6). The bank copy
  *  counts as owned: the route's resume pulls the pieces from the bank first (leg.keep). */
-// fix 419 ( acct25: died in the gold room at stage 7 and lost avan_crest = CALEB's piece (the obj names are
+// (live: died in the gold room at stage 7 and lost avan_crest = CALEB's piece (the obj names are
 // swapped: Caleb hands out avan_crest, Avan hands out caleb_crest). The retry resumed at 'gold', and the regain above was gated
 // on from > 'avan2', so it never ran: 'crest did not combine at (3084,9935)' with caleb_crest + johnathon_crest held).
 // Content (quest_crest scripts): NO piece costs the kit again.
@@ -423,9 +423,9 @@ const JOURNAL: Array<[RegExp, string]> = [
     [/Gem Trader told me that Avan/i, 'avan'], [/told me his brother Avan/i, 'gem'],
     [/one crest piece, I need to find the other|will let me have his piece|find his son Caleb/i, 'caleb'],
 ];
-/** fix 419 (LIVE acct25 attempt 2: '[safety] bank lacks swordfish x1, 1doseantipoison x1, ruby x1' after attempt 1 had
+/** (LIVE: attempt 2: '[safety] bank lacks swordfish x1, 1doseantipoison x1, ruby x1' after attempt 1 had
  *  used them): the kit items that only DONE phases consume, by the journal (+ the held pieces/jewellery). A lost piece never
- *  needs them again (see fix 419 above). existing.ts prep: a resumed Crest lacking only these runs lenient. */
+ *  needs them again (see above). existing.ts prep: a resumed Crest lacking only these runs lenient. */
 export async function doneKit(bot: SpeedBot): Promise<string[]> {
     const st = await journalStage<string>(bot, 'crest', JOURNAL, 'dimintheis', s => console.log(`[fc] doneKit ${s}`));
     const has = (n: string) => bot.count(objId(n)) > 0 || bot.bankCount(objId(n)) > 0;
@@ -457,10 +457,10 @@ async function johnathon(bot: SpeedBot, log: Log): Promise<void> {
     }
     const seen = textWatch(bot);
     // his room door (3277,3501 a0) may be shut (chaos seed 4202): walk in first, the npc op never opens doors
-    // session 11 fix 359 (FC_JOHN_ROAM; qx167m 'johnathon 1: npc 668 not opened at (3277,3501,L1)', 606 t): he wanders out of his
+    // (FC_JOHN_ROAM; a sim run 'johnathon 1: npc 668 not opened at (3277,3501,L1)', 606 t): he wanders out of his
     // room (x 3276-3280, z 3502-3506) through the corridor into the EAST room (x 3281-3286, door 3284,3501; m51_54.jm2 L1); our
     // OPNPC route left the room, openNpc's stand return (5 t) and walkTo(spawn) (15 t) pulled us back: a 12 t loop
-    // (3277,3502)->(3284,3500)->(3279,3504), eng-qx167 t39672-40278; the retry looped too until he stepped onto (3284,3501).
+    // (3277,3502)->(3284,3500)->(3279,3504), eng-a sim run t39672-40278; the retry looped too until he stepped onto (3284,3501).
     // roam: chase him in view with the door-aware op only. =0 reverts.
     await converse(bot, N.johnathon, T.johnathon, () => -1, () => seen(/Sweat is pouring/i) || seen(/poison.. it is all/i), 'johnathon 1', { maxTicks: 40, stand: { x: 3279, z: 3502 }, roam: process.env.FC_JOHN_ROAM !== '0' });
     await untilChat(bot, () => bot.chatModalId === -1, 10);
@@ -483,6 +483,7 @@ async function chronozon(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): 
         await glory(bot, 1, 'glory edgeville');
         log.split('tele-edgeville');
         await wildStash(bot, 'crest chronozon');   // SR_GLORY_WILD=0: no glory into the dungeon's wilderness part (Varrock tele out)
+        await spareCure(bot);   // crest-poison
         await go(bot, { x: 3097, z: 3469 }, 1, 'edgeville trapdoor', 200);
         for (let k = 0; k < 4 && bot.tile().z < 6400; k++) {
             const live = bot.liveLocs.get(`0,${T.edgeTrap.x},${T.edgeTrap.z}`) ?? 1568;
@@ -499,19 +500,19 @@ async function chronozon(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): 
     pray(bot, 'protectfrommelee', true);
     await go(bot, { x: 3089, z: 9938 }, 3, 'chronozon', 100);
     log.split('chronozon-lair');
-    // fix 301: SR_LOCK_FIX=0 reverts to the session-10 'nearest spider' handling below
+    // SR_LOCK_FIX=0 reverts to the session-10 'nearest spider' handling below
     const LOCK = process.env.SR_LOCK_FIX !== '0';
-    // fix 303a: the spider clears never fight Chronozon to break a lock (he holds it = our cast at him is allowed)
+    // the spider clears never fight Chronozon to break a lock (he holds it = our cast at him is allowed)
     const AVOID = [N.chronozon];
-    // fix 303b (CONFIRMED qx65m: '[fc] wind_blast lock: attacker 134@3089,9940 still alive in 40 t' twice, 11 WIND blasts per
+    // (CONFIRMED a sim run: '[fc] wind_blast lock: attacker 134@3089,9940 still alive in 40 t' twice, 11 WIND blasts per
     // round on one poison spider (64 hp; engine [optrace] t39755-39825 + t39854-39929, all ACCEPT on 134@3089,9940), 22 death
     // runes gone and the spider alive, then 'out of blast runes (deathrune 0)'): break a spider lock with the strongest blast
     // the runes allow after reserving one cast of every weakening blast still needed, and stay on it up to FC_LOCK_TICKS
     // (default 90) so the spider dies in one go. FC_LOCK_STRONG=0 reverts (wind blast, 40 t).
     const STRONG = process.env.FC_LOCK_STRONG !== '0';
     const LOCK_TICKS = STRONG ? Number(process.env.FC_LOCK_TICKS ?? 90) : undefined;
-    // fix 326 (qx60m/qx82m 'fire_blast: never landed on Chronozon', 'not enough Fire Runes'): the adjacent-spider kill below
-    // cast a hard-coded fire_blast with no reserve (fire 97 -> 2 during the WIND phase, qx82m), and one reserved cast per
+    // ('fire_blast: never landed on Chronozon', 'not enough Fire Runes'): the adjacent-spider kill below
+    // cast a hard-coded fire_blast with no reserve (fire 97 -> 2 during the WIND phase, a sim run), and one reserved cast per
     // weaken blast left nothing for a splash. Now that kill uses lockSpell too, and the reserve is FC_LOCK_RESERVE (default 3)
     // casts of every weakening blast still needed. FC_RESERVE=0 reverts both.
     const RESERVE = process.env.FC_RESERVE !== '0';
@@ -523,19 +524,19 @@ async function chronozon(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): 
         const ok = (s0: string) => Object.entries(BLAST_RUNES[s0]!).every(([r, n]) => bot.count(r) - (res[r] ?? 0) >= n);
         return ['fire_blast', 'earth_blast', 'water_blast', 'wind_blast'].find(ok) ?? 'wind_blast';
     };
-    // session 11 fix 351 (qx150m seed 9550 'earth_blast: never landed on Chronozon': the reserve picked the lock spell ONCE per call and
+    // (a sim run seed 9550 'earth_blast: never landed on Chronozon': the reserve picked the lock spell ONCE per call and
     // castKill / breakCombatLock then cast it for up to 60/90 t: fire 87 -> 2 in the wind/water phases, earth 25 -> 1 on one
     // 90 t spider lock, so the earth weaken had no runes): re-pick before every cast. FC_LIVE_RES=0 reverts (one pick per call).
     const LIVE_RES = process.env.FC_LIVE_RES !== '0';
     const lockPick = (still: string[]): string | (() => string) => LIVE_RES ? () => lockSpell(still) : lockSpell(still);
-    // fix 301 TEST (FC_LOCK_TEST=1): hit the nearest poison spider once so it swings back = a real single-way lock
+    // TEST (FC_LOCK_TEST=1): hit the nearest poison spider once so it swings back = a real single-way lock
     if (process.env.FC_LOCK_TEST === '1') {
         const sp = npcsOf(bot, [134])[0];
         if (sp) { const { spellCom } = await import('../../../core.js'); bot.opNpcT(sp.idx, spellCom('wind_blast')); bot.queueFlush(); await bot.until(() => lockAttackers(bot, [N.chronozon]).length > 0, 15); }
         console.log(`[fc] FC_LOCK_TEST: provoked spider ${sp ? `${sp.x},${sp.z} d${sp.d}` : 'none in view'}`);
     }
-    // fix 303a TEST (FC_AVOID_TEST=1): make CHRONOZON hold the lock (one wind blast at him, he swings back), then run the
-    // pre-cast spider clear with lockAvoid: it must stop at once instead of blasting him (qx60m)
+    // TEST (FC_AVOID_TEST=1): make CHRONOZON hold the lock (one wind blast at him, he swings back), then run the
+    // pre-cast spider clear with lockAvoid: it must stop at once instead of blasting him
     if (process.env.FC_AVOID_TEST === '1') {
         const c0 = npc(bot, N.chronozon), sp = npcsOf(bot, [134]).sort((a, b) => a.d - b.d)[0];
         if (c0) { const { spellCom } = await import('../../../core.js'); bot.opNpcT(c0.idx, spellCom('wind_blast')); bot.queueFlush(); await bot.until(() => facingNear(bot, [N.chronozon], 3).length > 0, 20); }
@@ -546,12 +547,12 @@ async function chronozon(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): 
     // one SUCCESSFUL hit of each blast ("Chronozon weakens..."), then kill him
     let locks = 0;
     const WEAKEN = ['wind_blast', 'water_blast', 'earth_blast', 'fire_blast'];
-    // session 11 fix 392a (qx319m retry: the weaken bits survive a failed attempt (crest_chronozon.rs2:34), so on the retry a weaken
+    // (a sim run retry: the weaken bits survive a failed attempt (crest_chronozon.rs2:34), so on the retry a weaken
     // blast KILLED him (ai_queue3: crest dropped, no 'weakens' message, npc gone) and the loop failed 'fire_blast: never landed on
     // Chronozon' with his crest on the floor): stop weakening once he is gone and the crest lies there. FC_DEAD_STOP=0 reverts.
     const DEAD_STOP = process.env.FC_DEAD_STOP !== '0';
     const crestDrop = () => bot.findGroundItem(O.johnCrest, 12) !== undefined || bot.count(O.johnCrest) > 0;
-    // fix 392a TEST (FC_DEADSTOP_TEST=1): play the qx319m retry: weaken AND kill him before the loop, so the loop starts with
+    // TEST (FC_DEADSTOP_TEST=1): play the sim run retry: weaken AND kill him before the loop, so the loop starts with
     // Chronozon dead and his crest on the floor: it must break (DONE), not fail 'wind_blast: never landed' (FC_DEAD_STOP=0)
     if (process.env.FC_DEADSTOP_TEST === '1') {
         for (const s0 of WEAKEN) { const t1 = bot.tickCount; await castKill(bot, [N.chronozon], s0, 'chronozon', { done: () => msgsSince(bot, t1).some(t => /Chronozon weakens/.test(t)), dead: () => g.dead, maxTicks: 60, anchor: T.chronozon, lockSpell: lockPick([s0]), lockTicks: LOCK_TICKS }).catch(() => undefined); }
@@ -575,7 +576,7 @@ async function chronozon(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): 
             await bot.until(() => msgsSince(bot, since).some(t => /Chronozon weakens/.test(t)) || g.dead, 8);
             weakened = msgsSince(bot, since).some(t => /Chronozon weakens/.test(t));
             if (!weakened) console.log(`[fc] ${spell} try ${k + 1}: chronozon d${c.d} deathrunes ${bot.count('deathrune')} hp ${bot.stat('hitpoints').cur} pr ${bot.stat('prayer').cur} modal ${bot.mainModalId}/${bot.chatModalId} msgs ${JSON.stringify(msgsSince(bot, since).slice(-3))}`);
-            // session 10 (qu23m): a spider out of reach still holds us in combat (single-way): kill the nearest one
+            // a spider out of reach still holds us in combat (single-way): kill the nearest one
             if (!weakened && LOCK && msgsSince(bot, since).some(t => /already under attack/i.test(t))) {
                 console.log(`[fc] ${spell} lock: ${await breakCombatLock(bot, lockPick(WEAKEN.slice(WEAKEN.indexOf(spell))), 'chronozon', { notTypes: [N.chronozon], dead: () => g.dead, maxTicks: LOCK_TICKS })}`);
                 k--;   // a refused cast spends no rune and is not a miss: the 5 tries count real casts (bounded by the 4 x 40 t below)
@@ -592,7 +593,7 @@ async function chronozon(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): 
     const crestDone = () => bot.findGroundItem(O.johnCrest, 12) !== undefined || bot.count(O.johnCrest) > 0;
     if (process.env.FC_KILL_SEG === '0') await castKill(bot, [N.chronozon], 'fire_blast', 'chronozon', { done: crestDone, dead: () => g.dead, maxTicks: 300, anchor: T.chronozon });
     else {
-        // session 10 (allchaos qu23m: 'I'm already under attack!' from poison spiders, then OUT OF FIRE RUNES after 10 fire
+        // (a chaos run: 'I'm already under attack!' from poison spiders, then OUT OF FIRE RUNES after 10 fire
         // blasts, 'spell kill not done'): the kill in 60 t segments; each picks the strongest blast the runes still allow
         // (all four bits are set, any blast hurts him) and first kills a spider that holds us in combat (single-way zone)
         const tEnd = bot.tickCount + 420;
@@ -620,9 +621,33 @@ const BLAST_RUNES: Record<string, Record<string, number>> = { fire_blast: { fire
     water_blast: { waterrune: 3, airrune: 3, deathrune: 1 }, wind_blast: { airrune: 3, deathrune: 1 } };
 const BLASTS: Array<[string, Record<string, number>]> = Object.entries(BLAST_RUNES);
 
+/** crest-poison: the poison spiders next to Chronozon poison for hundreds of ticks */
+const CURES = ['1doseantipoison', '2doseantipoison', '3doseantipoison', '4doseantipoison'];
+const cureHeld = (bot: SpeedBot) => bot.inv().find(s => CURES.some(n => objId(n) === s.obj));
+/** the bank's spare antipoison comes along; none there = go on without */
+async function spareCure(bot: SpeedBot): Promise<void> {
+    if (process.env.FC_CURE === '0' || cureHeld(bot) || bot.free() < 1) return;
+    try {
+        if (!(await bot.openBank({ radius: 20, kind: 'npc', maxTicks: 20 })).ok) return; await bot.tick(1);
+        const n = CURES.find(x => bot.bankCount(objId(x)) > 0); if (n) await bot.withdraw(n, 1);
+        console.log(`[fc] spare antipoison: ${n ?? 'none in the bank'}`);
+    } catch (e) { console.log(`[fc] spare antipoison: ${(e as Error).message.slice(0, 120)}`); }
+    if (bot.bankOpen()) { bot.closeBank(); await bot.tick(1); }
+}
+/** one dose cures; a second one only when the first click did not land */
+async function cure(bot: SpeedBot): Promise<void> {
+    if (process.env.FC_CURE === '0') return;
+    for (let k = 0; k < 3; k++) {
+        const c = cureHeld(bot); if (!c) return; const hp = bot.stat('hitpoints').cur;
+        bot.opHeld1(c.obj, c.slot); bot.queueFlush();
+        if (await bot.until(() => !bot.inv().some(s => s.slot === c.slot && s.obj === c.obj), 5)) { console.log(`[fc] antipoison drunk (hp ${hp})`); return; }
+    }
+}
+
 async function finish(bot: SpeedBot, log: Log): Promise<boolean> {
     await clearModals(bot);
-    // fix 419: never combine short (quest_crest.rs2:117-125 needs all three in the pack): re-get Caleb's / Avan's piece first
+    await cure(bot);
+    // never combine short (quest_crest.rs2:117-125 needs all three in the pack): re-get Caleb's / Avan's piece first
     if (REGAIN && bot.count(O.crest) === 0 && (bot.count(O.avanCrest) === 0 || bot.count(O.calebCrest) === 0)) await regainPieces(bot, log);
     if (bot.count(O.crest) === 0 && bot.count(O.johnCrest) === 0) fail(bot, `crest: johnathon_crest missing at the combine (${piecesStr(bot)}): Chronozon again`);
     if (bot.count(O.crest) === 0) {
@@ -654,7 +679,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean; from?: Phase } = {}
     const t0 = bot.tickCount;
     const g = guard(bot, 0.5);
     startWarningCloser(bot); textLog(bot); spTrace(bot, 'C'); retaliateOff(bot);
-    // session 10 (allchaos qu23m: the retry restarted at Dimintheis -> 'dimintheis: chat not done'): on a retry, the phase
+    // (a chaos run: the retry restarted at Dimintheis -> 'dimintheis: chat not done'): on a retry, the phase
     // the quest JOURNAL shows (crest_journal.rs2; FC_RESUME=0 = from the top)
     let jFrom: Phase | undefined;
     if (!o.from && isResuming(bot) && process.env.FC_RESUME !== '0') {
@@ -662,7 +687,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean; from?: Phase } = {}
         const has = (n: string) => bot.count(objId(n)) > 0;
         const st = await journalStage<string>(bot, 'crest', JOURNAL, 'dimintheis', s => console.log(`[fc] ${s}`));
         if (st === 'done') return { ok: true, ticks: bot.tickCount - t0, msg: 'journal: quest complete' };
-        // fix 419: up front, which pieces are held (pack / bank as last seen); a banked one comes back now
+        // up front, which pieces are held (pack / bank as last seen); a banked one comes back now
         if (REGAIN) { console.log(`[fc] pieces at resume (${st}): ${piecesStr(bot)}`); await pullBanked(bot, 'resume'); }
         if (REGAIN && (bot.count('lawrune') < 3 || bot.count('airrune') < 11)) console.log(`[fc] WARNING resume: teleport runes low (law ${bot.count('lawrune')}, air ${bot.count('airrune')}, fire ${bot.count('firerune')}, earth ${bot.count('earthrune')})`);
         jFrom = st === 'chronozon' && (bot.count(O.johnCrest) > 0 || bot.count(O.crest) > 0) ? 'finish'
@@ -682,11 +707,11 @@ export async function run(bot: SpeedBot, o: { log?: boolean; from?: Phase } = {}
         if (doPh('jewellery')) await jewellery(bot, log);
         if (doPh('avan2')) await avan2(bot, log);
         if (doPh('johnathon')) await johnathon(bot, log);
-        // fix 419: every run, whatever phase it resumed at (was: only from > 'avan2' -> acct25 resumed at 'gold' never asked
-        // Caleb). Here the stage is >= 9 (Johnathon spoken), so both givers offer 'lost'. TEST FC_TEST419=avan|caleb|both drops
+        // every run, whatever phase it resumed at (was: only from > 'avan2' -> a bot resumed at 'gold' never asked
+        // Caleb). Here the stage is >= 9 (Johnathon spoken), so both givers offer 'lost'. TEST FC_TEST_LOST_PIECE=avan|caleb|both drops
         // that piece right before (sim: the live state of a piece lost after it was handed over).
-        if (process.env.FC_TEST419) for (const [n, id] of PIECES()) if (process.env.FC_TEST419 === 'both' ? n !== 'johnathon_crest' : n === `${process.env.FC_TEST419}_crest`) {
-            if (bot.count(id) > 0 && !(globalThis as any).__fc419) { bot.dropItem(id, bot.slot(id)); bot.queueFlush(); await bot.tick(2); console.log(`[fc] FC_TEST419: dropped ${n} (held ${bot.count(id)})`); }
+        if (process.env.FC_TEST_LOST_PIECE) for (const [n, id] of PIECES()) if (process.env.FC_TEST_LOST_PIECE === 'both' ? n !== 'johnathon_crest' : n === `${process.env.FC_TEST_LOST_PIECE}_crest`) {
+            if (bot.count(id) > 0 && !(globalThis as any).__fc419) { bot.dropItem(id, bot.slot(id)); bot.queueFlush(); await bot.tick(2); console.log(`[fc] FC_TEST_LOST_PIECE: dropped ${n} (held ${bot.count(id)})`); }
         }
         (globalThis as any).__fc419 = 1;
         if (REGAIN) await regainPieces(bot, log);

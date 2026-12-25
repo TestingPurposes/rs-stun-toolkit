@@ -8,7 +8,6 @@ demons and the shadow chest, the tomb's ashes, Kalrag's blood, the dove's cage),
 Ardougne Teleport back to King Lathas.
 
 ## Modes
-- `--live <account> [--relog]` reads `bots/<account>/bot.env`; every staff command throws.
 - `--sim [name]` (local engine only) sets Biohazard + Plague City (scroll read) complete, the sim stats, the supplies, and
   teleports to the start. Debug: `--from <segment>` (cheat-set mid-quest state), `--env UPASS_GRID=345`, `--env UPASS_TO=<seg>`.
 - `--supply` prints the supply list.

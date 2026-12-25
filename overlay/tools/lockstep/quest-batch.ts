@@ -18,7 +18,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { createWriteStream, mkdirSync, readFileSync, existsSync } from 'fs';
 import { join, resolve } from 'path';
-import { engineEnv, webPort, ENGINE_DIR } from './sim-engine.ts';
+import { answers, engineEnv, gameFiles, webPort, ENGINE_DIR } from './sim-engine.ts';
 
 const a = process.argv.slice(2);
 if (!a.length || a.includes('--help')) { console.log(readFileSync(import.meta.path, 'utf8').split('\n').slice(1, 18).join('\n').replace(/^\/\/ ?/gm, '')); process.exit(a.length ? 0 : 2); }
@@ -45,6 +45,7 @@ async function startEngine(n: number, seed?: number): Promise<void> {
     await stopEngine(n);
     const log = join(LOGS, `engine${n}.log`);
     const out = createWriteStream(log);
+    const built = await gameFiles();
     const p = spawn('bun', ['run', 'src/app.ts'], { cwd: ENGINE_DIR, env: { ...process.env, ...engineEnv({ instance: n, seed, ...flags }) }, stdio: ['ignore', 'pipe', 'pipe'] });
     let ready = false;
     const onData = (b: Buffer) => { out.write(b); if (!ready && b.toString().includes('World ready')) ready = true; };
@@ -56,6 +57,8 @@ async function startEngine(n: number, seed?: number): Promise<void> {
         if (Date.now() - t0 > 15 * 60_000) throw new Error(`engine ${n} not ready after 15 min; see ${log}`);
         await Bun.sleep(500);
     }
+    if (!(await answers(`localhost:${webPort(n)}`, 30_000))) throw new Error(`engine ${n} is up but does not answer; see ${log}`);
+    built();
 }
 async function stopEngine(n: number) {
     const p = engines.get(n);

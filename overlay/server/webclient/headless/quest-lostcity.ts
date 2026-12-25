@@ -37,7 +37,7 @@
 //           npc_add(..., 1000): it DESPAWNS 1000 ticks later, fight or not; npc_find(spawn, 6) blocks a second spawn while it
 //           lives (a re-chop only re-aggroes it). Both sides approach NAIVELY (rev 289 clientRoutefinder; Npc naive chase), so
 //           the spirit parks on the tree's N face (2860,9736) and a fighter on the S stand never reaches it: the fight walks
-//           a ROUTE onto a cardinal tile of the spirit (fight({routed})) — the live wedge of acct5.
+//           a ROUTE onto a cardinal tile of the spirit (fight({routed})).
 //           >= spirit_defeated -> "You cut a branch from the Dramen tree." (needs a free slot), any number of times.
 //   numbers the fight is UNARMED (Entrana) and decided by lostcity-spirit.ts (the 289 rolls, Monte-Carlo):  str/def
 //           26 + 12 sharks on the login style lost every time (P(win) ~0-1%). The driver now (a) refuses the boat below P(win)
@@ -51,6 +51,7 @@
 //           (2862,9751) — 13 tiles N of the tree's south stand. Black demons are in a separate pocket (not reachable).
 //           Death costs nothing while the pack holds <= 3 items (the driver strips to the staves before the wilderness).
 import { LeanBot, levelForDisplayedXp } from './leanbot.js';
+import { ClientProt } from '#/io/ClientProt.js';
 import { ENTRANA_LEGS, ENTRANA_BOARD, onEntrana, inWilderness } from './entrana.js';
 import { ZANARIS, DRAMEN_STAFF, DRAMEN_BRANCH, inZanaris, inShed } from './zanaris.js';
 import { spiritWinChance, UNARMED_STYLE_BUTTON, LC_MIN_WIN, LC_MIN_WIN_DUNGEON, LC_FULL_PACK_SHARKS, LC_TRAIN, type MeleeStats } from './lostcity-spirit.js';
@@ -276,6 +277,8 @@ export interface LcDriveOpts {
 interface Ctx {
     bot: any; o: LcDriveOpts; k: LcKnowledge; g: LcGoal; t0: number;
     lastTexts: Map<number, string>; chatSince: number; seenChat: Set<string>; restored: boolean;
+    /** WILD EXIT GLORY: the stash's one glory withdraw was tried / the travel's one rub was spent */
+    gloryTried?: boolean; gloryRubbed?: boolean;
 }
 function log(c: Ctx, s: string): void { (c.o.log ?? ((m: string) => console.log(`[lcq] ${c.bot.loginUser ?? ''}: ${m}`)))(s); }
 function stopped(c: Ctx): boolean { return !!c.o.shouldStop?.() || Date.now() - c.t0 > c.o.timeoutMs; }
@@ -301,7 +304,17 @@ function observe(c: Ctx): void {
     for (const t of texts) { const why = learnLcText(c.k, t); if (why) log(c, `learned: ${why} -> stage in [${c.k.lb}, ${c.k.ub}]`); }
     if (c.k.lb > lb0) c.o.store?.save({ lb: c.k.lb });
 }
-const KIT = new Set<number>([LC_IDS.KNIFE, LC_IDS.SHARK, LC_IDS.BRANCH, LC_IDS.STAFF]);
+/** WILD EXIT GLORY (the magic door lands on (3250,3772), wilderness 32, and the walk home is ~250
+ *  tiles south). A charged glory rides along (amulets are not an Entrana category: rc-solo
+ *  ENTRANA_RESTRICTED_CATEGORIES; death keeps 3 items, so staff + glory both survive one), and is rubbed to Draynor once the
+ *  walk is at wild <= LC_GLORY_MAX_WILD (amulet_of_glory teleports to level 30). LC_GLORY=0 off. */
+export const LC_GLORIES: readonly number[] = [1712, 1710, 1708, 1706];   // amulet_of_glory_4..1, best first
+export const LC_GLORY_ON = (): boolean => process.env.LC_GLORY !== '0';
+export const LC_GLORY_MAX_WILD = 28;   // 2 levels of margin under the glory's 30
+export const LC_VARROCK_EXIT_AT: XZ = { x: 3253, z: 3421 };
+/** wilderness level at z (0 outside). Pure. */
+export const lcWildLevel = (p: XZ): number => (inWilderness(p) ? Math.floor((p.z - 3520) / 8) + 1 : 0);
+const KIT = new Set<number>([LC_IDS.KNIFE, LC_IDS.SHARK, LC_IDS.BRANCH, LC_IDS.STAFF, ...LC_GLORIES]);
 function obs(c: Ctx): LcObs {
     const bot = c.bot; const p = pos(bot);
     const count = (id: number) => bot.countOf?.(id) ?? 0;
@@ -521,6 +534,16 @@ async function doStash(c: Ctx): Promise<boolean> {
             log(c, `stash: unequipping ${worn[0]}`); bot.unequipItem(worn[0]); await tick(c); await tick(c); continue;
         }
         const sl = bot.backpackSlots().find((s: any) => !KIT.has(s.obj));
+        if (!sl && LC_GLORY_ON() && !c.gloryTried && !LC_GLORIES.some(g => bot.countOf(g) > 0 || bot.isWorn?.(g)) && 28 - bot.backpackSlots().length > 0) {
+            c.gloryTried = true;   // WILD EXIT GLORY: best effort, once (no glory banked = the old foot walk)
+            if (await openBank(c, LC_AT.DRAYNOR)) {
+                for (let w = 0; w < 6 && !bot.invs?.get(BANK_INV); w++) await tick(c);
+                const g = LC_GLORIES.find(id => bankSlot(bot, id) >= 0);
+                if (g !== undefined) { bot.invButton(1, g, bankSlot(bot, g), BANK_INV); await tick(c); await tick(c); log(c, `stash: glory ${g} withdrawn for the wilderness exit (held ${bot.countOf(g)})`); }
+                else log(c, 'stash: no charged glory in the bank: the wilderness exit walks out');
+            }
+            continue;
+        }
         if (!sl) { await closeModal(c); return true; }
         if (!(await openBank(c, LC_AT.DRAYNOR))) return false;
         log(c, `stash: banking ${sl.obj}`); bot.invButton(4, sl.obj, sl.slot, BANK_SIDE_INV); await tick(c); await tick(c);
@@ -631,17 +654,18 @@ async function eatUp(c: Ctx, maxTicks = 90): Promise<void> {
 }
 /**
  * Strip to the staves (<= 3 items: a death in the wilderness keeps them all), wield one, magic door -> (3250,3772).
- *  (acct9, hard pack pair route): it left the dungeon at hp 59/99 still holding 14 of its 20 sharks (the
- * 30-tick strip did not finish) and died in the wild at (3124,3585) on travelHome. Now: EAT UP first (the sharks are dropped
+ * EAT UP first (the sharks are dropped
  * anyway, so turn them into hp), strip with a re-read until only staves remain (up to 90 ticks), and log what is left.
  */
 async function doExitDungeon(c: Ctx): Promise<boolean> {
     const bot = c.bot;
     if (!bot.isWorn(LC_IDS.STAFF) && !(await doWield(c))) return false;
     if (!(await walkTo(c, LC_AT.MAGIC_DOOR_STAND.x, LC_AT.MAGIC_DOOR_STAND.z))) return false;
+    // WILD EXIT GLORY: a WORN glory goes into the pack (the rub is an OPHELD4 on the pack)
+    if (LC_GLORY_ON()) for (const g of LC_GLORIES) if (bot.isWorn?.(g) && !LC_GLORIES.some(x => bot.slotOf(x) >= 0)) { bot.unequipItem(g); await tick(c); await tick(c); }
     await eatUp(c);
     for (let a = 0; a < 90 && !stopped(c); a++) {
-        const junk = bot.backpackSlots().filter((s: any) => s.obj !== LC_IDS.STAFF);
+        const junk = bot.backpackSlots().filter((s: any) => s.obj !== LC_IDS.STAFF && !(LC_GLORY_ON() && LC_GLORIES.includes(s.obj)));
         if (!junk.length) break;
         if (a % 2 === 0) for (const j of junk.slice(0, 4)) bot.dropItem(j.obj, j.slot);
         await tick(c);
@@ -672,13 +696,71 @@ async function doRetreat(c: Ctx): Promise<boolean> {
     }
     return out();
 }
+/** LABEL WAIT (pure): hold the glory p_choice this tick? An open page whose options name no Draynor yet (labels trail the page)
+ *  is held, at most `max` ticks in a row. */
+export function lcGloryHold(texts: readonly string[], held: number, max: number): boolean {
+    return texts.length > 0 && !texts.some(t => /Draynor/i.test(t)) && held < max;
+}
+/** WILD EXIT GLORY: OPHELD4 'Rub' the pack glory, pick 'Draynor' (amulet_of_glory.rs2 p_choice; match by text), land = a jump
+ *  out of the wilderness. 3 rubs at most; false = keep walking. */
+async function gloryToDraynor(c: Ctx, g: number): Promise<boolean> {
+    const bot = c.bot as any, p0 = bot.tile();
+    const out = () => !inWilderness(bot.tile()) && cheb(bot.tile(), p0) > 20;
+    // (LIVE: 'glory rub 1 at wild 28: landed (3087,3496)' = Edgeville): the bot's own dialog driver answers the p_choice
+    // with option 1 (Edgeville) before clickDialogByText runs. A dialogPolicy rule for Draynor goes first for the rub, restored after.
+    // LC_GLORY_POLICY=0 = no rule (Edgeville is still out of the wild).
+    const pol0 = bot.dialogPolicy;
+    if (Array.isArray(pol0) && process.env.LC_GLORY_POLICY !== '0') bot.dialogPolicy = [{ match: /Draynor/i, label: 'glory draynor' }, ...pol0];
+    // LABEL WAIT (LIVE: with the rule merged: '[fb] dialog: choosing option 1 on modal 2492' -> landed (3087,3496) Edgeville,
+    // no 'glory draynor' policy line): IF_SETTEXT can trail IF_OPENCHAT by a tick, so on the p_choice's first tick no option reads 'Draynor',
+    // the policy misses and leanbot's driveDialog falls to option 1. During the rub the driver HOLDS a page whose options name no Draynor
+    // (up to LC_GLORY_LABEL_WAIT ticks, default 6; then the old option-1 default: Edgeville is still out of the wild). LostCityBot does
+    // the same for its own pages (labelWait). Instance override, removed after the rub. LC_GLORY_LABEL_WAIT=0 = off.
+    const lw = Math.max(0, Number(process.env.LC_GLORY_LABEL_WAIT ?? 6) || 0);
+    const ownDd = Object.prototype.hasOwnProperty.call(bot, 'driveDialog'), dd0 = bot.driveDialog;
+    let held = 0, heldLogged = false;
+    if (lw > 0 && typeof dd0 === 'function' && typeof bot.dialogOptions === 'function') bot.driveDialog = function (this: any) {
+        const opts: Array<{ text: string }> = this.dialogOptions() ?? [];
+        if (lcGloryHold(opts.map(o => o.text ?? ''), held, lw)) {
+            held++; if (!heldLogged) { heldLogged = true; log(c, `glory: holding the p_choice for its labels (${opts.map(o => o.text || '?').join('|').slice(0, 80)})`); }
+            this.warm?.(); return;
+        }
+        held = 0; return dd0.call(this);
+    };
+    try {
+    for (let a = 0; a < 3 && !stopped(c) && !out(); a++) {
+        const slot = bot.slotOf(g); if (slot < 0) break;
+        if ((bot.mainModalId ?? -1) !== -1) await closeModal(c);
+        bot.out.p1Enc(ClientProt.OPHELD4); bot.out.p2(g); bot.out.p2(slot); bot.out.p2(3214);
+        let chose = false;
+        for (let w = 0; w < 12 && !out(); w++) { await tick(c); if (!chose && bot.clickDialogByText?.(/Draynor/i) > 0) chose = true; }
+        log(c, `glory rub ${a + 1} at wild ${lcWildLevel(p0)} (${p0.x},${p0.z}): ${out() ? `landed (${bot.tile().x},${bot.tile().z})` : chose ? 'chose Draynor, no landing yet' : 'no dialog'}`);
+    }
+    } finally {
+        if (Array.isArray(pol0)) bot.dialogPolicy = pol0;
+        if (ownDd) bot.driveDialog = dd0; else delete bot.driveDialog;
+    }
+    return out();
+}
 async function doTravelHome(c: Ctx): Promise<boolean> {
     const bot = c.bot; const s = ZANARIS.shedStand;
     // long haul out of the wilderness: the multi-level traveller (navgrid; danger-aware), then the exact walk
-    // the wild walk eats whatever food is still held ( acct9 died with 14 sharks in the pack)
+    let restart = true, lastGoal: XZ | null = null;
+    // the wild walk eats whatever food is still held
     let lastEat = -9;
     for (let k = 0; k < 1500 && !stopped(c) && cheb(bot.tile(), s) > 6; k++) {
-        if (k === 0 || bot.arrived) bot.startMultiTravel?.(0, s.x, s.z);   // (re)start only when the traveller is idle (rm-driver travelNear)
+        // WILD EXIT GLORY: in the wilderness at <= LC_GLORY_MAX_WILD with a charged glory in the pack -> rub to Draynor (once)
+        const me = bot.tile(), wl = lcWildLevel(me);
+        if (LC_GLORY_ON() && !c.gloryRubbed && wl > 0 && wl <= LC_GLORY_MAX_WILD) {
+            const g = LC_GLORIES.find(id => bot.slotOf(id) >= 0);
+            if (g !== undefined) { c.gloryRubbed = true; if (await gloryToDraynor(c, g)) { restart = true; continue; } }
+        }
+        // no glory to rub -> leave the wilderness straight south on the Varrock side (Varrock East
+        // bank), then the shed. LC_VARROCK_EXIT=0 off.
+        const bare = wl > 0 && process.env.LC_VARROCK_EXIT !== '0' && !LC_GLORIES.some(id => bot.slotOf(id) >= 0);
+        const goal = bare ? LC_VARROCK_EXIT_AT : s;
+        if (goal !== lastGoal) { restart = true; lastGoal = goal; if (bare) log(c, `travelHome: no glory at wild ${wl}: out by the Varrock side (${goal.x},${goal.z}), not the Edgeville ditch`); }
+        if (restart || bot.arrived) { bot.startMultiTravel?.(0, goal.x, goal.z); restart = false; }   // (re)start only when the traveller is idle (rm-driver travelNear)
         const hp = bot.hp ?? -1, maxHp = bot.maxHp ?? -1, fs = bot.slotOf(LC_IDS.SHARK);
         if (maxHp > 0 && hp >= 0 && hp <= Math.floor(maxHp * 0.6) && fs >= 0 && k - lastEat >= 3) {
             bot.opHeld1(LC_IDS.SHARK, fs); lastEat = k;

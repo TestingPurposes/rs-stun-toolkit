@@ -51,7 +51,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         await nav();
         const st = { ...st0, at: (k: string) => { st0.at(k); failHook(`elemental:${k}`); } };
         const has = (n: string) => bot.count(n) > 0;
-        // session 10: on a retry, the journal (quest_elemental_workshop/scripts/elemental_workshop_journal.rs2) shows the
+        // on a retry, the journal (quest_elemental_workshop/scripts/elemental_workshop_journal.rs2) shows the
         // book/key/entered stage and the water/bellows/furnace parts; the rest by items (EW_RESUME=0 = always from the top)
         let js: { stage: 'read' | 'slashed' | 'entered'; water: boolean; bellows: boolean; furnace: boolean } | null = null;
         if (isResuming(bot) && process.env.EW_RESUME !== '0') {
@@ -91,7 +91,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         if (!(await opLocUntil(bot, stairs, 1, () => bot.tile().z > 6400, { maxTicks: 30 }))) fail(bot, 'workshop stairs');
         st.at('workshop');
         }
-        // session 12 single-send helpers (EW_VALVE_COUNT, see the valve comment in step 3): the valves AND both levers are
+        // single-send helpers (EW_VALVE_COUNT, see the valve comment in step 3): the valves AND both levers are
         // toggles (quest_elemental_workshop.rs2:79-148), so opLocUntil's 6 t re-send after a late reply turns them back
         // off live. Walk to the stand tile with NO op, ONE op from there, read the result, re-op only when it toggled back.
         const VALVE_COUNT = process.env.EW_VALVE_COUNT !== '0', TEST_DOUBLE = process.env.EW_TEST_DOUBLE === '1';
@@ -149,12 +149,12 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
             }
             t = bot.tickCount;
         }
-        // session 11 fix 344 (EW_GATE_REDO): qx134m 'water lever (You pull the lever. | ...flow gates resetting.)': a 1012 sim
+        // (EW_GATE_REDO): a sim run 'water lever (You pull the lever. | ...flow gates resetting.)': a 1012 sim
         // drop mid-valves; the in-flight valve op ran server-side with its 'You turn the handle' lost, the post-reconnect resend
         // toggled it back and its message satisfied turnedSince(2): the lever saw one gate open and reset both
         // (quest_elemental_workshop.rs2:117-130). A reset leaves both gates known-closed: turn both again, re-pull, once.
         // EW_GATE_REDO=0 = the old single pass. EW_TEST_GATEFLIP=1 (TEST) turns valve 2 a third time on pass 0 to force it.
-        // session 12 fix (EW_VALVE_COUNT; live 2/2 on the demo, never in the sim): the valves are TOGGLES
+        // fix (EW_VALVE_COUNT; live 2/2 on the demo, never in the sim): the valves are TOGGLES
         // (quest_elemental_workshop.rs2:79-105, one 'You turn the handle' per turn). opLocUntil re-sent valve 1's op after
         // 6 t because its message arrived late under real latency: it turned on, then off, and that 2nd message satisfied
         // turnedSince(2), so valve 2 was never turned, the lever reset the gates and the redo pass failed the same way.

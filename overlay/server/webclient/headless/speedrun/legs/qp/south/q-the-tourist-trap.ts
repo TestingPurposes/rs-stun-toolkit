@@ -39,7 +39,7 @@
 // 12. Shantay doorway op1 with Ana = rescued (shantay_pass.rs2:65-68, Q:896-900); Ana -> Irena's reward: two of Fletching /
 //     Agility / Smithing / Thieving, 4,650 base xp each (irena.rs2:74-92).
 import { SpeedBot, objId, objDebugName, cheb } from '../../../core.js';
-import { nav, talk, R, qp, opNpcGo, opLocGo, walkOp, inDialog, dismiss, log as qlog, trace, npcsOf, npc } from '../../q-lib.js';
+import { nav, talk, R, qp, opNpcGo, opLocGo, walkOp, inDialog, dismiss, log as qlog, trace, npcsOf, npc, ensureFreeSlots } from '../../q-lib.js';
 import {
     fail, dead, locHere, liveId, retry, opLocUntil, useOnLocUntil, wear, unwear, eatIfLow, talkTo, chatMark, chatSince,
     textLog, textMark, sawText, type Item, type Tile,
@@ -61,7 +61,7 @@ export const REQUIREMENTS = {
 };
 /** Tradeable inputs (quest items are all tradeable=no, desertrescue.obj). Desert clothes go on at the start (heat +40 t,
  *  desert_heat.rs2) and are traded worn. 3 bronze bars / 30 feathers cover the anvil and fletching rolls. */
-// session 11 fix 363 (qx185m + qt44m 'anvil: out of bronze bars', STOPPED qp 17: 3 of 3 rolls failed; the bar goes before
+// ('anvil: out of bronze bars', STOPPED qp 17: 3 of 3 rolls failed; the bar goes before
 // stat_random(smithing,61,245), quest_desertrescue.rs2:612-623. Sim tally of 259 runs: 1 bar 193, 2 bars 48, 3 bars 16 (incl.
 // the 2 fails) = ~25% a fail, ~1.6% all 3; the tent retry resumes in place with no bank, the Shantay Pass is behind us): 5 bars
 // (all fail ~0.1%), prep pack 21 -> 23 slots. TT_BARS=3 reverts.
@@ -99,10 +99,14 @@ const T = {
 const inCamp = (t: Tile) => t.x >= 3274 && t.x <= 3310 && t.z >= 3010 && t.z <= 3045 && t.z < 4000;
 const underground = (t: Tile) => t.z > 9000;
 /** route resumeHere: in the desert camp area, the Bedabin camp or the mine (a retry must not travel back to the Shantay Pass) */
-// 317b: + the desert side of the Shantay Pass (z <= 3115): a retry from there must not leave (the pass is spent, qx79m)
+// + the desert side of the Shantay Pass (z <= 3115): a retry from there must not leave (the pass is spent, a sim run)
 export const inQuestArea = (t: Tile) => (t.x >= 3150 && t.x <= 3330 && t.z >= 2990 && t.z <= 3060) || (t.x >= 3280 && t.x <= 3320 && t.z > 3060 && t.z <= 3115) || (underground(t) && t.x >= 3260 && t.x <= 3330 && t.z >= 9400 && t.z <= 9480);
 
 export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ ok: boolean; ticks: number; msg: string }> {
+    const eater = { on: true };   // koschei-eater: the background eater ends with the quest
+    try { return await runQuest(bot, o, eater); } finally { if (process.env.QUEST_EATER_STOP !== '0') eater.on = false; }
+}
+async function runQuest(bot: SpeedBot, o: { log?: boolean }, eater: { on: boolean }): Promise<{ ok: boolean; ticks: number; msg: string }> {
     await nav();
     const t0 = bot.tickCount, qp0 = qp(bot);
     bot.holdDialogs = true;
@@ -118,10 +122,10 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         if (!(await walkOp(bot, t, null, () => cheb(bot.tile(), t) <= near, { near, maxTicks }))) fail(bot, `${label}: walk to (${t.x},${t.z})`);
     };
     // background: eat at 50%; TT_HPLOG=1 logs every hp loss with the npcs next to us (diagnostic)
-    (async () => { let hp = bot.stat('hitpoints').cur; while (!bot.disposed) { eatIfLow(bot); const h = bot.stat('hitpoints').cur;
+    (async () => { let hp = bot.stat('hitpoints').cur; while (eater.on && !bot.disposed) { eatIfLow(bot); const h = bot.stat('hitpoints').cur;
         if (process.env.TT_HPLOG && h < hp) Lg(`HP -${hp - h} near ${npcsOf(bot, [...Array(4000).keys()]).filter(q => q.d <= 2).map(q => bot.npcName(q.type)).join(',') || '-'}`);
         hp = h; await bot.tick(1); } })();
-    // session 10 (allchaos qu21m/qu08m: every retry restarted at Irena and died at 'siad chest: no plans'): on a retry the
+    // (a chaos run: every retry restarted at Irena and died at 'siad chest: no plans'): on a retry the
     // quest JOURNAL picks the step (desertrescue_journal.rs2); TT_RESUME=0 = from the top. S: 0 captain .. 9 finish, 10 done
     let S = 0, anaCaught = false;   // anaCaught: the journal says Ana is in her barrel already (no new empty barrel)
     if (isResuming(bot) && process.env.TT_RESUME !== '0') {
@@ -151,7 +155,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         if (S <= 1 && !bot.isWorn(O.sShirt)) await wear(bot, ['desert_shirt', 'desert_robe', 'desert_boots']);
 
         // ---- 1. into the desert (Irena stands just SOUTH of the doorway, shantay_pass.rs2:69-74 = the desert side)
-        if (S === 0 && bot.tile().z > 3116) {
+        if ((S === 0 || S < 9 && bot.tile().z < 3500 && bot.minusedlevel === 0) && bot.tile().z > 3116) {   // max-qp-tail: a resume from a bank passes the gate too
             await opLocUntil(bot, loc(L.doorway), 1, () => inDialog(bot) || bot.tile().z <= 3115, 30, 6);
             step(); await talk(bot, [], [], { noOp: true, done: () => bot.tile().z <= 3115 && !inDialog(bot), answers: [/doesn't scare me/i], maxTicks: 40, label: 'shantay' });
             if (bot.tile().z > 3115) fail(bot, 'shantay doorway');
@@ -170,7 +174,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         await enterCamp('camp 1');
         await freeSlave();
         await intoMine('mine 1');
-        // session 11 fix 283 (TT_GUARD_FIX; qx39m + qx40m 'siad chest: no plans', then STOPPED). CONFIRMED from the logs +
+        // (TT_GUARD_FIX; sim runs 'siad chest: no plans', then STOPPED). CONFIRMED from the logs +
         // scripts: the cave guard talk NEVER happened. Right after the mine entry the bot stood in the corridor north of the
         // entry (3281,9438; the direct OPNPC route parks there, the guard is ~80 tiles round the west loop), walkOp to the
         // guard said 'no route', the next tries picked the NEAREST mercenary 829 = the cell guard (3293,9434) / the winch
@@ -183,17 +187,17 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         const fix283 = process.env.TT_GUARD_FIX !== '0';
         const guardDone = () => seen(/I'm sure you get my meaning/i) && !inDialog(bot);
         const inGuardRoom = () => { const t = bot.tile(); return t.x >= 3274 && t.x <= 3284 && t.z >= 9413 && t.z <= 9423; };
-        // TEST: TT_GUARD_TEST=1 first walks into the corridor north of the entry (3281,9438), where qx39m/qx40m stood
+        // TEST: TT_GUARD_TEST=1 first walks into the corridor north of the entry (3281,9438), where sim runs stood
         if (process.env.TT_GUARD_TEST === '1') { const c = { x: 3281, z: 9438 }; await walkOp(bot, c, null, () => cheb(bot.tile(), c) <= 1, { near: 1, maxTicks: 40 }); Lg(`TEST: in the corridor at ${bot.tile().x},${bot.tile().z}`); }
         step();
         for (let r = 0; r < (fix283 ? 3 : 1) && !guardDone(); r++) {
             if (fix283 && !inGuardRoom()) {
                 dismiss(bot);
-                if (!underground(bot.tile())) await intoMine('mine 1 (283)');   // a door op on the way out of the mine
+                if (!underground(bot.tile())) await intoMine('mine 1');   // a door op on the way out of the mine
                 const entry = { x: 3278, z: 9427 };
                 if (bot.tile().z > 9427 && cheb(bot.tile(), entry) > 1) await walkOp(bot, entry, null, () => cheb(bot.tile(), entry) <= 1, { near: 1, maxTicks: 40 });
                 const w = await walkOp(bot, T.caveGuard, null, () => inGuardRoom() && cheb(bot.tile(), T.caveGuard) <= 3, { near: 2, maxTicks: 250 });
-                Lg(`283 cave guard walk (round ${r + 1}): ${w}, in the room ${inGuardRoom()}`);
+                Lg(`cave guard walk (round ${r + 1}): ${w}, in the room ${inGuardRoom()}`);
             }
             await talkTo(bot, N.merc2, [], { done: guardDone, at: T.caveGuard,
                 answers: [/I'd like to mine in a different area/i, /Yes sir, you're quite right sir/i, /we understand each other perfectly/i], maxTicks: 60, label: 'cave guard 1', tries: fix283 ? 2 : 4 });
@@ -204,11 +208,12 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         await outOfMine('mine 1 out');
         }
         // ---- 7. Al Shabim: Bedobin key
-        if (S <= 3) {
+        if (S <= 3 || (S === 4 && bot.count(O.bkey) === 0 && bot.count(O.plans) === 0)) {   // tourist-chest: a resume without the key gets it again first
         await outOfMine('mine out (resume)');
         await leaveCamp('camp 1 out');
+        await room(2, 'the Bedobin key');
         step(); await talkTo(bot, N.shabim, [], { done: () => bot.count(O.bkey) > 0 && !inDialog(bot), at: T.shabim,
-            answers: [/I am looking for a pineapple/i, /Yes, I'm interested/i], maxTicks: 60, label: 'shabim key', tries: 4 });
+            answers: [/I've lost the key/i, /I am looking for a pineapple/i, /Yes, I'm interested/i], maxTicks: 60, label: 'shabim key', tries: 4 });
         dismiss(bot);
         // 283: no key = the state is behind (no pineapple talk); fail here, not 400 t later at Siad's chest
         if (process.env.TT_GUARD_FIX !== '0' && bot.count(O.bkey) === 0) fail(bot, 'shabim key: no Bedobin key');
@@ -235,7 +240,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         await intoMine('mine 2');
         step(); await talkTo(bot, N.merc2, [], { done: () => bot.count(O.pine) === 0 && seen(/a deal's a deal/i) && !inDialog(bot), at: T.caveGuard,
             answers: [], maxTicks: 60, label: 'cave guard pineapple', tries: 4 });
-        // session 6 (allchaos qt12m: the walk to the cave guard hit 'no route' / a refused step, talkTo gave up silently, the log
+        // (a chaos run: the walk to the cave guard hit 'no route' / a refused step, talkTo gave up silently, the log
         // said 'pineapple given' with the pineapple still held, then 'cave east' failed): check it, walk up door-aware, ask again.
         for (let k = 0; k < 3 && bot.count(O.pine) > 0 && process.env.TT_PINE_RETRY !== '0'; k++) {
             dismiss(bot);
@@ -287,14 +292,24 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     }
     /** Through the camp gate (metal key). No weapon/armour may be worn. */
     async function enterCamp(label: string): Promise<void> {
+        if (bot.minusedlevel === 0 && bot.tile().x >= 3284 && bot.tile().x <= 3287 && bot.tile().z >= 3032 && bot.tile().z <= 3036) await escapeJail();   // max-qp-tail: a resume in the cell
         if (inCamp(bot.tile()) || underground(bot.tile())) return;
         if (bot.isWorn(O.weapon)) await unwear(bot, O.weapon);
         await walk(T.campOut, label, 1);
         if (!(await opLocUntil(bot, loc(L.gateL), 1, () => inCamp(bot.tile()), 30, 6))) fail(bot, `${label}: gate`);
         dismiss(bot);
     }
+    /** tourist-chest: `n` free slots before something is handed over (an item given to a full pack lands on the ground) */
+    async function room(n: number, why: string): Promise<void> {
+        if (process.env.TT_ROOM === '0' || bot.free() >= n) return;
+        if (inDialog(bot)) dismiss(bot);
+        const drop = ['water_skin0', 'vial_empty', 'bowl_empty', 'pot_empty'], f0 = bot.free();
+        if (!(await ensureFreeSlots(bot, n, { drop, floor: { shark: 3 } }))) await ensureFreeSlots(bot, n, { drop, floor: { shark: 1 } });
+        Lg(`room for ${why}: free ${f0} -> ${bot.free()} (wanted ${n})`);
+    }
     async function leaveCamp(label: string): Promise<void> {
         if (!inCamp(bot.tile())) return;
+        await room(2 + [O.sShirt, O.sRobe, O.sBoots].filter(s => bot.isWorn(s)).length, `the slave clothes (${label})`);
         await downFromSiad(label);
         for (const s of [O.sShirt, O.sRobe, O.sBoots]) if (bot.isWorn(s)) await unwear(bot, s);
         await walk(T.campIn, label, 1);
@@ -339,7 +354,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             await talk(bot, [], [], { noOp: true, done: () => bot.tile().x < 3284 && !inDialog(bot), answers: [/Yes, I'll bend the bar/i], maxTicks: 30, label: 'bend bar' });
         }
         if (bot.tile().x >= 3284) fail(bot, 'jail: window bar');
-        // route runner: agility 1 at the plan's TT slot (58% per rock, 4 rocks): 16 tries ran out (sim qrg5m)
+        // route runner: agility 1 at the plan's TT slot (58% per rock, 4 rocks): 16 tries ran out (sim a sim run)
         for (let k = 0; k < 40 && !(bot.tile().x <= 3272); k++) {
             const x = bot.tile().x;
             const r = x >= 3281 ? { id: 2694, x: 3280, z: 3038 } : x >= 3279 ? { id: 2695, x: 3278, z: 3039 } : x >= 3276 ? { id: 2696, x: 3276, z: 3040 } : { id: 2697, x: 3274, z: 3039 };
@@ -353,7 +368,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         Lg(`out of the jail (${bot.tickCount - t1} t)`);
         if (bot.count(O.key) === 0) await captain();
     }
-    /** 283 (qx39m/qx40m retry: resumed at step 2 on Siad's floor L1 (3293,3033), 'mine 1: mine doors' 3 discarded OPLOCs):
+    /** 283 (sim runs retry: resumed at step 2 on Siad's floor L1 (3293,3033), 'mine 1: mine doors' 3 discarded OPLOCs):
      *  a retry that starts upstairs in Siad's building climbs down first. TT_GUARD_FIX=0 reverts. */
     async function downFromSiad(label: string): Promise<void> {
         if (process.env.TT_GUARD_FIX === '0' || bot.minusedlevel !== 1) return;
@@ -404,13 +419,22 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         const book = loc(L.bookcase, 1);
         step(); await opLocUntil(bot, book, 2, () => seen(/books on the subject of sailing/i) || inDialog(bot), 30, 6);
         await bot.until(() => seen(/books on the subject of sailing/i), 6); dismiss(bot);
+        for (let round = 1; bot.count(O.plans) === 0 && round <= Number(process.env.TT_CHEST_ROUNDS ?? 4); round++) {   // tourist-chest: one try on the chest spends the distraction: again from the talk
+        if (round > 1) { dismiss(bot); await bot.tick(2); }
         step(); await talkTo(bot, N.siad, [], { done: () => seen(/cut of your jib/i) && !inDialog(bot),
             answers: [/I wanted to have a chat/i, /You seem to have a lot of books/i, /So, you're interested in sailing/i, /cut of your jib/i], maxTicks: 60, label: 'siad', tries: 3 });
         dismiss(bot);
+        await room(2, 'the plans');
         const chest = loc(L.chest, 1);
         // the plans are added AFTER the objbox (Q:337-345): open once, then page through; a re-sent op closes the box and
         // aborts the script (sott7: box closed, distraction spent, "the captain spots you" from then on)
+        const tc = bot.tickCount, modals: string[] = []; let watching = true;
+        void (async () => { while (watching && !bot.disposed) { const s = `${bot.chatModalId}/${bot.mainModalId}`; if (!modals.at(-1)?.endsWith(` ${s}`)) modals.push(`+${bot.tickCount - tc} ${s}`); await bot.tick(1); } })().catch(() => {});
+        try {
         await opThen(chest, 1, () => bot.count(O.plans) > 0, [], 'siad chest');
+        } finally { watching = false; }
+        if (bot.count(O.plans) === 0) Lg(`siad chest: no plans in round ${round}, ${bot.tickCount - tc} t: distracted ${seen(/interest seems|cut of your jib/i)}, key ${bot.inv().some(s => /bedobinkey/i.test(objDebugName(s.obj)))}, free ${bot.free()}, modals (chat/main) ${modals.slice(-8).join(', ')}, msgs ${JSON.stringify((bot as any).getChat({ types: [0], limit: 0, includeSelf: true }).filter((m: any) => m.tick >= tc).map((m: any) => m.text).slice(-5))}, texts ${JSON.stringify(textLog(bot).filter((e: any) => (e.t ?? e.tick) >= tc).map((e: any) => String(e.v ?? e.text).slice(0, 80)).slice(-5))}`);
+        }
         if (bot.count(O.plans) === 0) fail(bot, 'siad chest: no plans');
         if (!(await opLocUntil(bot, loc(L.ladderDown, 1), 1, () => bot.minusedlevel === 0, 40, 6))) fail(bot, 'siad: ladder down');
         await curtain();
@@ -418,7 +442,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     }
     async function dartAndPineapple(): Promise<void> {
         if (bot.count(O.pine) > 0) return;
-        // 317c (qx83m: the retry started inside the tent, 3171,3046, and 'shabim 2: walk' had no route through the closed tent
+        // (the retry started inside the tent, 3171,3046, and 'shabim 2: walk' had no route through the closed tent
         // door): inside the tent the deal is done already: fletch / smith here, the tent-out step below walks us out
         const inTent = (t: Tile) => t.z < 9000 && t.z >= 3046 && t.z <= 3052 && t.x >= 3165 && t.x <= 3176;
         const tentResume = process.env.TT_TENT_RESUME !== '0' && inTent(bot.tile());
@@ -438,13 +462,13 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             if (bot.tile().z < 3046) fail(bot, 'tent door');
             }
             const anvil = loc(L.anvil);
-            // session 11 fix 363: a roll per bar held (was 4); the 'out of bronze bars' check above ends it. TEST: TT_BARS=1
+            // a roll per bar held (was 4); the 'out of bronze bars' check above ends it. TEST: TT_BARS=1
             for (let k = 0; k < 8 && bot.count(O.tip) === 0; k++) {
                 if (bot.count(O.bar) === 0) fail(bot, 'anvil: out of bronze bars');
                 const b0 = bot.count(O.bar);
                 step();
                 await useOnLocUntil(bot, O.bar, anvil, () => inDialog(bot), 20, 6);
-                // session 11 fix 363c (timing: a failed roll cost ~55 t = talk maxTicks 40 + until 14, so the 'waste' text never
+                // (timing: a failed roll cost ~55 t = talk maxTicks 40 + until 14, so the 'waste' text never
                 // matched): done once the bar is gone (Q:612, ~2 t after the answer); the until below waits for the tip (+10 t,
                 // Q:623-631). TT_ANVIL_FAST=0 reverts.
                 await talk(bot, [], [], { noOp: true, done: () => bot.count(O.tip) > 0 || (bot.count(O.bar) < b0 && (process.env.TT_ANVIL_FAST !== '0' || seen(/waste the bronze bar/i))), answers: [/Yes, I'd like to try/i], maxTicks: 40, label: `anvil ${k}` });
@@ -454,14 +478,14 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             if (bot.count(O.tip) === 0) fail(bot, 'no dart tip');
             Lg('dart tip'); failHook('tt-tip');   // 317c test mark: a retry from inside the tent
         }
-        // route runner: 3 rolls at fletching 20 all failed (sim qre7m, 37% each): use every 10 feathers held
-        // session 11 fix 332 (qx108m 'no prototype dart': 150 feathers held (317a) but the loop still stopped at 9 rolls
+        // route runner: 3 rolls at fletching 20 all failed (sim a sim run, 37% each): use every 10 feathers held
+        // ('no prototype dart': 150 feathers held (317a) but the loop still stopped at 9 rolls
         // (~1.3% to fail all 9 at 38% each, quest_desertrescue.rs2:654-670) with 60 feathers unused; the retry's first roll on
         // those made it): up to 15 rolls (= 317a's 150 feathers). TT_DART_ROLLS=0 reverts to 9. TEST: TT_DART_ROLLS_TEST=1
         // starts at roll 10 (the 9 old rolls counted as spent).
-        const maxRolls = process.env.TT_DART_ROLLS !== '0' ? Math.floor(Number(process.env.TT_FEATHERS ?? 200) / 10) : 9;   // fix 370: 20 rolls
+        const maxRolls = process.env.TT_DART_ROLLS !== '0' ? Math.floor(Number(process.env.TT_FEATHERS ?? 200) / 10) : 9;   // 20 rolls
         for (let k = process.env.TT_DART_ROLLS_TEST === '1' ? 9 : 0; k < maxRolls && bot.count(O.dart) === 0; k++) {
-            if (k === 9) Lg('332: dart roll 10 (past the old cap of 9)');
+            if (k === 9) Lg('dart roll 10 (past the old cap of 9)');
             if (bot.count(O.feather) < 10) fail(bot, 'dart: out of feathers');
             const f0 = bot.count(O.feather);
             await retry(bot, () => { const a = bot.slot(O.feather), b = bot.slot(O.tip); if (a >= 0 && b >= 0) bot.useItemOnItem(O.tip, b, O.feather, a); },
@@ -476,7 +500,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         if (bot.tile().z >= 3046) { await opThen(loc(L.tent), 1, () => bot.tile().z <= 3045, [], 'tent out'); if (bot.tile().z >= 3046) fail(bot, 'tent out'); }
         await walk(T.shabim, 'shabim 3', 4);   // 20 tiles from the tent: out of npc view
         step();
-        // 268 (qx06m: a server drop (ws 1006) mid 'shabim dart' closed the dialog the dart-on-npc had opened; talk() noOp
+        // 268 (a server drop (ws 1006) mid 'shabim dart' closed the dialog the dart-on-npc had opened; talk() noOp
         // cannot re-open it (a re-op is Talk-to, not the dart) and the attempt failed 'no pineapple' with the dart still
         // held; the journal retry re-used the dart and got it at once): re-use the dart on Al Shabim up to 3 more rounds
         // while the dart is held and no pineapple came. TT_DART_REUSE=0 reverts. TEST: TT_DART_TEST=1 closes the first
@@ -507,9 +531,9 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         }
         // the cart to Ana's room
         const rideTo = async (cart: { id: number; x: number; z: number }, arrived: () => boolean, label: string) => {
-            // route session 5: the ride is an agility roll (quest_desertrescue.rs2 stat_random(agility, 100, 250): ~39% at
+            // route the ride is an agility roll (quest_desertrescue.rs2 stat_random(agility, 100, 250): ~39% at
             // agility 1, 'You fall and hurt yourself' -2 hp): 6 tries failed 5% of rides (qsgm/qshm 'cart back: cart'): 20 tries
-            // session 6 (qt1m, allchaos 9001: 20 falls in a row, p ~5e-5 at 39%; the fork of the same spot passed after 5): the
+            // (a chaos run 9001: 20 falls in a row, p ~5e-5 at 39%; the fork of the same spot passed after 5): the
             // seeded sim rerolls on a fixed 11-tick cycle; jitter the cycle (0-2 t) and allow 40 tries (TT_RIDE_TRIES; TT_RIDE_JITTER=0 = no jitter).
             const TRIES = Number(process.env.TT_RIDE_TRIES ?? 40);
             for (let k = 0; k < TRIES && !arrived(); k++) {
@@ -518,7 +542,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
                 step(); await opLocUntil(bot, loc(cart), 2, () => inDialog(bot), 30, 6);
                 await talk(bot, [], [], { noOp: true, done: () => arrived() || chatSince(bot, cm, /You fall and hurt yourself/i), answers: [/^Yes, of course/i], maxTicks: 30, label });
                 await bot.until(arrived, 6);
-                // route session 5 diagnostic (allchaos 'cart back: cart' x2, stuck with chat 356)
+                // route diagnostic (a chaos run 'cart back: cart' x2, stuck with chat 356)
                 if (!arrived()) Lg(`${label} ride ${k + 1} not arrived: chat ${bot.chatModalId} main ${bot.mainModalId} opts [${bot.dialogOptions().map(d => d.text).join('|')}] text ${[...bot.ifText.entries()].filter(([, v]) => v).slice(-4).map(([i, v]) => `${i}:${v}`).join(' / ').slice(0, 300)}`);
                 dismiss(bot);
             }
@@ -528,7 +552,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         if (bot.count(O.barrel) > 0) await rideTo(L.cartLow, inAnaRoom, 'cart to Ana');
         // barrel on Ana
         if (bot.count(O.barrel) > 0) {
-            // session 9 (allchaos qu08m: a server drop during the cart ride; after the reconnect at Ana's spot the barrel never
+            // (a chaos run: a server drop during the cart ride; after the reconnect at Ana's spot the barrel never
             // went on her: 'Ana not in the barrel', and the retry is not re-entrant (plans spent): STOPPED): up to 3 rounds, each
             // logged with what is in view (TT_ANA_ROUNDS=1 = old)
             const rounds = Number(process.env.TT_ANA_ROUNDS ?? 3);
@@ -559,7 +583,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
                 dismiss(bot);
                 if (bot.count(O.ana) > 0) break;
             }
-            // session 10: a resumed attempt with no barrel and no Ana in the cart room = Ana is already on the lift / above
+            // a resumed attempt with no barrel and no Ana in the cart room = Ana is already on the lift / above
             if (bot.count(O.ana) === 0 && isResuming(bot) && process.env.TT_RESUME !== '0') { Lg('resume: Ana not by the lower cart: she is on the lift already'); return; }
             if (bot.count(O.ana) === 0) fail(bot, 'Ana barrel not found by the lower cart');
         }
@@ -576,7 +600,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     }
     async function escape(resumed = false): Promise<void> {
         if (bot.count(O.ana) > 0 && !inCamp(bot.tile())) return;   // already out with her
-        // session 11 fix 387a (qx314m/qx212m/qu21m 'escape cart' ~1100 t dead at (3286,3025), every op 'false'): the cart loc_2682
+        // ('escape cart' ~1100 t dead at (3286,3025), every op 'false'): the cart loc_2682
         // is 2x3 at angle 1 (m51_47 '23 15: 2682 10 1'); sdk/pathfinding pre-swaps odd angles and rsmod rotates again, so the
         // client thinks (3286,3025) is west-adjacent (x 3287-3288, z 3023-3025) and sends the OPLOC with no route; the engine
         // footprint is x 3287-3289, z 3023-3024 = diagonal: 'I can't reach that!' (Player.ts:1342). The bot parks there when
@@ -589,7 +613,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         let cartState = '';
         if (resumed && bot.count(O.ana) === 0) {
             bot.closeModal(); await bot.tick(1);
-            // session 11 fix 387b (qx314m/qx212m retry 'Ana barrel at the winch' in 150 t: Ana sat on the cart (ana_mining_cart bit,
+            // (sim runs retry 'Ana barrel at the winch' in 150 t: Ana sat on the cart (ana_mining_cart bit,
             // quest_desertrescue.rs2:381-396) but the probe op never fired and 'empty' sent us to the winch). The empty-cart answer
             // 'You search the mine cart.' is a mes() (rs2:389) = a GAME MESSAGE, never IF_SETTEXT, so seen() can not see it: read it
             // with chatSince. No answer at all = 'unknown' = skip the winch, go to the driver rounds. TT_CART_UNKNOWN=0 = old.
@@ -612,18 +636,18 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         dismiss(bot);
         Lg(`Ana on the cart: ${bot.count(O.ana) === 0}`);
         }
-        // fix 175 (allchaos qt21m 'escape cart' 210 t stuck at the cart, silent): the driver talk + the cart tries are one
+        // (a chaos run 'escape cart' 210 t stuck at the cart, silent): the driver talk + the cart tries are one
         // round; up to 3 rounds, each logged (a driver talk that did not set the ready bit makes every cart try a no-op).
         // TT_ESCAPE_ROUNDS=1 = old behaviour.
         const rounds = Number(process.env.TT_ESCAPE_ROUNDS ?? 3);
         for (let r = 0; r < rounds && !(bot.count(O.ana) > 0 && !inCamp(bot.tile())); r++) {
             dismiss(bot);
-            // session 10 (allchaos qu21m: after round 1 every cart op and driver talk did nothing for 900 t at (3286,3025),
+            // (a chaos run: after round 1 every cart op and driver talk did nothing for 900 t at (3286,3025),
             // client modals -1): a server-side suspended script blocks ops while the client shows nothing; CLOSE_MODAL
             // unconditionally before each later round/try (TT_ESCAPE_CLOSE=0 = old)
             if (r > 0 && process.env.TT_ESCAPE_CLOSE !== '0') { bot.closeModal(); await bot.tick(1); Lg(`escape round ${r + 1}: closed modals (driver at ${npcsOf(bot, [N.driver]).map(q => `${q.x},${q.z} d${q.d}`).join(' ')})`); }
             if (!(cartState === 'ready' && r === 0)) {
-            // session 11 fix 387c (qx314m: rounds 2-3 burned 273 t each: with ready_rescue set the driver only says 'Hurry up, get in
+            // (rounds 2-3 burned 273 t each: with ready_rescue set the driver only says 'Hurry up, get in
             // the cart' (mine_cart_driver.rs2:3-4), never matched = maxTicks 90 x 3 tries). TT_DRIVER_HURRY=0 = old.
             step(); const drv = await talkTo(bot, N.driver, [], { done: () => (seen(/You can't leave me here/i) || (process.env.TT_DRIVER_HURRY !== '0' && seen(/Hurry up, get in the cart/i))) && !inDialog(bot),
                 answers: [/^Nice cart/i, /One wagon wheel/i, /One good turn deserves another/i, /Fired\.\.\. no, shot perhaps/i, /In for a penny/i, /Well, you see, it's like this/i, /Prison riot in ten minutes/i, /You can't leave me here/i],
@@ -631,10 +655,10 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             dismiss(bot);
             Lg(`escape round ${r + 1}: driver talk ${JSON.stringify(drv)?.slice(0, 80)} seen ${seen(/You can't leave me here/i)} at ${JSON.stringify(bot.tile())}`);
             }
-            // route session 5 (allchaos qsim 'escape cart' once): up to 3 tries
+            // route (a chaos run qsim 'escape cart' once): up to 3 tries
             for (let k = 0; k < 3 && !(bot.count(O.ana) > 0 && !inCamp(bot.tile())); k++) {
                 if (k > 0 && process.env.TT_ESCAPE_CLOSE !== '0') { bot.closeModal(); await bot.tick(1); }
-                await cartTest(); step(); const op = await retry(bot, cartGo, () => inDialog(bot), 30, 6);   // session 11 fix 387a
+                await cartTest(); step(); const op = await retry(bot, cartGo, () => inDialog(bot), 30, 6);
                 await talk(bot, [], [], { noOp: true, done: () => bot.count(O.ana) > 0 && !inCamp(bot.tile()), answers: [/Yes, I'll get on/i], maxTicks: 30, label: 'escape cart' });
                 dismiss(bot);
                 Lg(`escape cart try ${k + 1}: op ${JSON.stringify(op)?.slice(0, 40)} ana ${bot.count(O.ana)} at ${JSON.stringify(bot.tile())}`);
@@ -649,8 +673,8 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         const pickRe = PICKS.map(p => new RegExp(`^${p}`, 'i'));
         let picked = 0;
         const t1 = bot.tickCount;
-        // session 11 fix 369 TT_PICK_XP (qx202m: an engine restart (ws 1012) at Irena's first menu lost the Agility click
-        // (agility xp 0 in qx202m.sav) but 'picked' had counted it; the 317d re-talk got the 2-pick menu again and both
+        // TT_PICK_XP (an engine restart (ws 1012) at Irena's first menu lost the Agility click
+        // (agility xp 0 in a sim run.sav) but 'picked' had counted it; the 317d re-talk got the 2-pick menu again and both
         // picks went to Thieving (+2 x 1,162,500), so Grand Tree stopped at 'climb tree (agility 25)' x2 at agility 1,
         // qp 29). A pick counts only once its skill's xp rose (server truth); the next pick = the first one that has not.
         // TT_PICK_XP=0 reverts. TEST TT_PICK_TEST=1: the first menu is closed unanswered once (= the lost click).
@@ -671,7 +695,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
                 } else if (opts.length) { bot.ifButton(opts[0]!.com); bot.queueFlush(); }
                 else { bot.resumeDialogPage(); bot.queueFlush(); }
             } else if (bot.count(O.ana) === 0 && picked < 2) {
-                // 317d (qx79m: a server drop after pick 1 closed the menu; Ana gives no reward, the loop never re-opened it):
+                // (a server drop after pick 1 closed the menu; Ana gives no reward, the loop never re-opened it):
                 // the rewards come from Irena (irena.rs2:25-33, saved_ana / picked_first_skill). TT_REWARD_IRENA=0 reverts
                 const a = process.env.TT_REWARD_IRENA !== '0' ? (npc(bot, N.irena) ?? npc(bot, N.ana)) : npc(bot, N.ana); if (a) opNpcGo(bot, a, 1);
             }

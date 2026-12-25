@@ -10,7 +10,7 @@
 //   Pack: bloodrune >= 3n, airrune >= 3n, firerune >= 3n (n = casts; 163 from exactly 80 = 1,067,... see below),
 //   or wield staff_of_fire 1387 (no fire runes) / staff_of_air 1381 (no air runes).
 // EXIT STATE: same tile, magic 99, runes spent.
-// SUPPLY (helper -> trainee): bloodrune 565 x489, airrune 556 x489, firerune 554 x489  (or a staff of fire
+// SUPPLY (in the pack at the start): bloodrune 565 x489, airrune 556 x489, firerune 554 x489  (or a staff of fire
 //   1387 and no fire runes: 489 blood + 489 air). Blood runes: Magic Guild store (Yanille), not Lundail.
 //
 // Run from server/webclient:  LC_HOST=localhost:8888 bun headless/speedrun/legs/q-charge.ts [suffix] [staff]

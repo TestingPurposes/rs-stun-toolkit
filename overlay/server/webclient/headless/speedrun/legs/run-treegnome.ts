@@ -12,7 +12,7 @@
 //
 //   SIM (a LOCAL engine with staff cheats, e.g. the rs-sdk lockstep sim):
 //     LC_HOST=localhost:<port> SIM_LOCKSTEP=1 bun headless/speedrun/legs/run-treegnome.ts --sim [name]
-//       fresh account: drops the tutorial kit, sets stats (att/str 83, hp 72, magic 80, prayer 99: the speedrun trainee at
+//       fresh account: drops the tutorial kit, sets stats (att/str 83, hp 72, magic 80, prayer 99: our test account at
 //       this point), wields a rune scimitar and hands over TG0 with cheats. No prerequisite quests. Refuses any non-local
 //       host. Use a new name per run: accounts persist.
 //

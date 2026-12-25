@@ -58,10 +58,10 @@ function assertNavgridRoute(level: number, s: [number, number], d: [number, numb
 
 describe('navgrid.bin v2 layout', () => {
     const nav = decodeNavgrid(new Uint8Array(require('fs').readFileSync(NAVGRID_PATH)));
-    test('all four levels have chunks; level 0 has every collision mapsquare (534 in rev 289; 274: 483)', () => {
+    test('all four levels have chunks; level 0 has every collision mapsquare (542 on base d2bdcffea; 534 before it added 8 squares; 274: 483)', () => {
         const per = [0, 0, 0, 0];
         for (const d of nav.dir) per[d.level]!++;
-        expect(per[0]).toBe(534);
+        expect(per[0]).toBe(542);
         for (const l of [1, 2, 3]) expect(per[l]!).toBeGreaterThan(50);
     });
     test('sparse layout is smaller than the v1 dense level-0 block', () => {
@@ -133,7 +133,7 @@ describe('v1-window routes are unchanged (fingerprints from the v1 router + ship
         ['Lumbridge -> Varrock (bot opts + danger)', 3222, 3218, 3212, 3428, BOT_OPTS, 240, 10976, '6c823dc3'],
         ['Falador -> Draynor', 2964, 3378, 3093, 3244, {}, 203, 21954, '5bbcc03d'],   // rev 289 (274: 21908 '3d3e1410'): same length, Falador park loc change at (2964,3380)
         ['Edgeville -> Varrock east', 3093, 3491, 3253, 3420, BOT_OPTS, 250, 18996, '65b8ffe2'],
-        ['Canifis -> v1 east edge', 3489, 3480, 3570, 3495, {}, 102, 3783, '358afedb'],   // rev 289 (274: 3778 expansions), same path
+        ['Canifis -> v1 east edge', 3489, 3480, 3570, 3495, {}, 103, 5018, '6cacac35'],   // base d2bdcffea: upstream's refreshed sdk/collision-data.json shifts the first tiles out of Canifis (102 tiles before it)
     ];
     for (const [name, sx, sz, dx, dz, opts, tiles, expansions, hash] of CASES) {
         test(name, () => {

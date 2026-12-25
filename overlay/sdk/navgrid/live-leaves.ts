@@ -21,7 +21,7 @@ import { reapplyDirectedBlocks } from './edge-blocks.js';
 export const LEAF_TTL_MS = 330_000;
 const STEP: Record<number, [number, number]> = { 0: [-1, 0], 1: [0, 1], 2: [1, 0], 3: [0, -1] };   // the side the wall is on
 
-interface Leaf { level: number; x: number; z: number; angle: number; until: number }
+interface Leaf { level: number; x: number; z: number; angle: number; until: number; loc?: number }
 const leaves = new Map<string, Leaf>();
 const key = (level: number, x: number, z: number): string => `${level},${x},${z}`;
 let nowFn: () => number = () => Date.now();
@@ -45,17 +45,17 @@ export function sweepLiveLeaves(): void {
  * An OPEN door variant appeared at (x,z) with this shape/angle. Only straight walls (shape 0) are modelled.
  * Returns true when the wall is (now) ours — i.e. the step it blocks was free before.
  */
-export function addLiveLeaf(level: number, x: number, z: number, shape: number, angle: number): boolean {
+export function addLiveLeaf(level: number, x: number, z: number, shape: number, angle: number, loc?: number): boolean {
     sweepLiveLeaves();
     if (shape !== 0 || !(angle in STEP) || !rsmod.isZoneAllocated(x, z, level)) return false;
     const k = key(level, x, z);
     const cur = leaves.get(k);
-    if (cur && cur.angle === angle) { cur.until = nowFn() + LEAF_TTL_MS; return true; }
+    if (cur && cur.angle === angle) { cur.until = nowFn() + LEAF_TTL_MS; if (loc !== undefined) cur.loc = loc; return true; }
     if (cur) drop(k, cur);
     const [dx, dz] = STEP[angle]!;
     if (!rsmod.canTravel(level, x, z, dx, dz, 1, 0, CollisionType.NORMAL)) return false;   // already a wall there: not ours
     rsmod.changeWall(x, z, level, angle, 0, false, false, true);
-    leaves.set(k, { level, x, z, angle, until: nowFn() + LEAF_TTL_MS });
+    leaves.set(k, { level, x, z, angle, until: nowFn() + LEAF_TTL_MS, ...(loc !== undefined ? { loc } : {}) });
     return true;
 }
 
@@ -89,5 +89,32 @@ export function firstRefusedStep(level: number, from: { x: number; z: number }, 
 }
 export function liveLeaves(): Array<{ level: number; x: number; z: number; angle: number }> {
     return [...leaves.values()].map(l => ({ level: l.level, x: l.x, z: l.z, angle: l.angle }));
+}
+export interface LiveLeafInfo { level: number; x: number; z: number; angle: number; loc?: number }
+/** the live leaves on `level` within Chebyshev `r` of (x,z) (a handful at most; no sweep: the planner calls this per query) */
+export function liveLeavesNear(level: number, x: number, z: number, r: number): LiveLeafInfo[] {
+    if (leaves.size === 0) return [];
+    const out: LiveLeafInfo[] = [];
+    for (const l of leaves.values()) if (l.level === level && Math.max(Math.abs(l.x - x), Math.abs(l.z - z)) <= r) out.push({ level: l.level, x: l.x, z: l.z, angle: l.angle, ...(l.loc !== undefined ? { loc: l.loc } : {}) });
+    return out;
+}
+/** is (level,x,z) still a live leaf with this angle? */
+export function isLiveLeaf(level: number, x: number, z: number, angle?: number): boolean {
+    const l = leaves.get(key(level, x, z)); return !!l && (angle === undefined || l.angle === angle);
+}
+/**
+ * LEAF LIFT: run `fn` with these leaves' walls taken OUT of the shared collision (the static map
+ * the reach labels were built on), then put them back. Synchronous: no other bot plans in between. Used by planMultiLevel
+ * when a leaf may seal the start (levels.ts LEAF-SEALED START).
+ */
+export function withLiveLeavesLifted<T>(list: ReadonlyArray<LiveLeafInfo>, fn: () => T): T {
+    const lifted: LiveLeafInfo[] = [];
+    for (const l of list) {
+        if (!isLiveLeaf(l.level, l.x, l.z, l.angle) || !rsmod.isZoneAllocated(l.x, l.z, l.level)) continue;
+        rsmod.changeWall(l.x, l.z, l.level, l.angle, 0, false, false, false); lifted.push(l);
+    }
+    if (lifted.length) reapplyDirectedBlocks();   // as drop(): a removal clears both tiles' side bits
+    try { return fn(); }
+    finally { for (const l of lifted) rsmod.changeWall(l.x, l.z, l.level, l.angle, 0, false, false, true); }
 }
 export function clearAllLiveLeaves(): void { for (const [k, l] of leaves) drop(k, l); }

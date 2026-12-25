@@ -7,15 +7,21 @@ Rimmington fractionalizing still naphtha, the barrel bomb and its cloth fuse), t
 Iorwerth's message, Arianwyn at the Ardougne castle bridge, and King Lathas again.
 
 ## Modes
-- `--live <account> [--relog]`: every staff command throws. Use `--relog` once right after Underground Pass if the account has
-  not logged in since: the King's messenger timer is armed only at login.
+- `--live <account>`: a real account, cheat-free. Add `--relogin` when you finished Underground Pass in this session and have
+  not logged in since.
 - `--sim [name]`: local engine only; sets Biohazard, Plague City (scroll read) and Underground Pass complete with every
   %ibanmulti bit the pass leaves, saves the account's grid digits, hands over the supplies, teleports beside King Lathas and
-  relogs. Mid-quest hand-off (7 coal at Falador) is a cheat give in the sim; live it comes from the Falador bank or a helper.
+  logs in a second time (see below).
 - `--supply` prints the supply lists.
 
+## Why there is a second login
+Nothing is skipped by it. The quest starts with the King's messenger, and the game starts his timer in one place only: the login
+script (`login.rs2` -> `start_king_messenger_timer`, when Underground Pass is complete). A player who finishes Underground Pass and
+stays online never meets him; after the next login he comes within 400-1200 ticks. So the launcher logs out and in once, as a player
+would, and then waits for him.
+
 ## Requirements (live)
-- Underground Pass complete **and a relog after it** (login.rs2:74; regicide_kings_messenger.rs2:1-4). The messenger comes
+- Underground Pass complete and one login after it. The messenger comes
   400-1200 ticks after login and repeats with the same interval until his dialogue runs.
 - Agility 56 (forest crossings; logs 45), Crafting 10 (loom), Magic 75 (Fire Wave on the Tyras guard, 110 hp) and 51/37
   (Ardougne / Falador teleports), Plague City scroll read. Everything the Underground Pass needs (two more passes).
@@ -31,5 +37,5 @@ limestone, 1 logs (the rabbit fire), leather gloves (worn), Fire Wave runes, 5 l
   Cooking 34+ never burns (below that a burn costs another rabbit; the fire is reused while it burns). A carried cooked
   rabbit is used instead.
 
-## Measured
-See STATUS.md (west lane).
+## Measured (local sim)
+8 of 8 runs complete, 3,319-3,974 ticks, the wait for the messenger included.

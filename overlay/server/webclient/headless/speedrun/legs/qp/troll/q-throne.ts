@@ -172,7 +172,7 @@ export async function run(bot: SpeedBot, o: ThroneOpts = {}): Promise<{ ok: bool
     try {
         const from = STAGES.indexOf((o.from ?? 'sail') as typeof STAGES[number]);
         if (from < 0) c.fail(`unknown stage ${o.from}`);
-        // session 10: a retry / resume skips the stages %misc_quest (transmitted) shows done. THRONE_RESUME=0 reverts.
+        // a retry / resume skips the stages %misc_quest (transmitted) shows done. THRONE_RESUME=0 reverts.
         const resume = isResuming(bot) && process.env.THRONE_RESUME !== '0';
         if (resume) c.log(`resume: quest ${quest(bot)} appr ${approval(bot)} aff ${affection(bot)} at ${JSON.stringify(bot.pos())} pack ${packStr(bot)}`);
         for (const st of STAGES.slice(from)) {
@@ -198,7 +198,7 @@ export async function run(bot: SpeedBot, o: ThroneOpts = {}): Promise<{ ok: bool
 function throneDone(bot: SpeedBot, st: typeof STAGES[number]): boolean {
     const q = quest(bot), t = bot.tile();
     switch (st) {
-        case 'sail': return q >= 10 || (t.z > 3800 && t.x >= 2490 && t.x <= 2640);   // on Miscellania / Etceteria
+        case 'sail': return q >= 100 || (/* max-qp-tail: only on the islands */t.z > 3800 && t.x >= 2490 && t.x <= 2640);   // on Miscellania / Etceteria
         case 'vargas1': return q >= 10;
         case 'court': return affection(bot) >= 40;
         case 'sigrid1': return q >= 20;
@@ -360,9 +360,9 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         // Derrik (2551,3897): "I have a slightly strange request..." + an iron bar -> giant nib (derrik.rs2:9-30)
         await goD(c, AT.smithy!, 'Derrik', 2, 300);   // his house door viking_abode_door 4247 (2551,3893)
         const nibT = () => has(bot, 'misc_giant_nib') && !inDialog(bot);
-        try { await talkTo(c, N.smithy, AT.smithy!, [], [/slightly strange request/], nibT, 'derrik'); }
+        try { if (!nibT()) await talkTo(c, N.smithy, AT.smithy!, [], [/slightly strange request/], nibT, 'derrik'); }
         catch (e) {
-            // fix 324 (qx86m): stood on his open door leaf 4248 (2551,3894); the route's fix 154 toggled it at 20/40 t and the talk
+            // stood on his open door leaf 4248 (2551,3894); the route's an earlier fix toggled it at 20/40 t and the talk
             // ran out of tries ('derrik: dialog'; the retry from the same tile then worked). Same fallback as questTalk: walk
             // right up to him with the door handling, talk again. TH_DERRIK_RETRY=0 reverts.
             if (!(e instanceof QuestFail) || process.env.TH_DERRIK_RETRY === '0') throw e;

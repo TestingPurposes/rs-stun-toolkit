@@ -38,7 +38,7 @@ export function mergeItems(items: Item[]): Item[] {
 export function itemsSlots(items: Item[]): number { return items.reduce((a, it) => a + slotsOf(it), 0); }
 
 // ---------------------------------------------------------------------------------------------------
-// the trainee clock (logged-in ticks across sessions) + the timeline (logs/speedrun/run-<ts>.jsonl)
+// the account clock (logged-in ticks across sessions) + the timeline (logs/speedrun/run-<ts>.jsonl)
 // ---------------------------------------------------------------------------------------------------
 export class Clock {
     base = 0;                 // ticks of previous sessions
@@ -110,7 +110,7 @@ export async function drainModals(b: SpeedBot, o: { keepMain?: boolean; maxTicks
 export function levelUpOpen(b: SpeedBot): boolean { return LEVELUP_IDS.has(b.chatModalId); }
 
 // ---------------------------------------------------------------------------------------------------
-// helpers (in the same process, filled by cheat, pre-positioned before the trainee arrives)
+// helpers (in the same process, filled by cheat, pre-positioned before the account arrives)
 // ---------------------------------------------------------------------------------------------------
 /** Fill a helper: clear the pack, give the items (noted where asked), teleport to `at`. */
 export async function fillHelper(h: SpeedBot, items: Item[], at?: Tile, o: { clear?: boolean } = {}): Promise<void> {
@@ -125,8 +125,8 @@ export async function fillHelper(h: SpeedBot, items: Item[], at?: Tile, o: { cle
 }
 
 /**
- * One hand-off TRADE: helper gives everything listed, the trainee accepts. Both loops run on their own
- * clocks in parallel (mutual OPPLAYER4 opens the window a tick sooner). Returns trainee ticks.
+ * One hand-off TRADE: helper gives everything listed, the account accepts. Both loops run on their own
+ * clocks in parallel (mutual OPPLAYER4 opens the window a tick sooner). Returns account ticks.
  */
 /** OPPLAYER4 does not self-route (measured: no window ever opened 2+ tiles apart): get next to the helper. */
 async function besideHelper(t: SpeedBot, h: SpeedBot): Promise<void> {
@@ -166,10 +166,9 @@ export async function tradeIn(t: SpeedBot, h: SpeedBot, items: Item[], o: { maxT
     // a trade whose goods exceed the receiver's free slots can never be confirmed: trim the biggest non-stackable
     {
         const slotsOf = (id: number) => h.inv().filter(s => s.obj === id).length;
-        // session 11 fix 315 (SR_TRADE_SLOTS; CONFIRMED qyf01 'trimmed to fit 21 free slots: ...,4doseprayerrestorexall,sharkx6'
-        // = 15 kit slots + pot counted 0 + 6 sharks = 21, real 22; qx71m/qyt04 the same Legends B belt, 4 tries + relog x 40 t
-        // 'timeout' both sides, trainee m3323): ONE held slot was read as a stack, so a non-stackable the helper holds once
-        // (prayer potion, hammer) counted 0 slots when the trainee already held one. The engine refuses the accept
+        // (SR_TRADE_SLOTS; CONFIRMED a sim run 'trimmed to fit 21 free slots: ...,4doseprayerrestorexall,sharkx6'
+        // 'timeout' both sides, account m3323): ONE held slot was read as a stack, so a non-stackable the helper holds once
+        // (prayer potion, hammer) counted 0 slots when the account already held one. The engine refuses the accept
         // (trade.rs2 ~.enough_trade_space) and the giver never re-offers on the reopened window. A stack = one slot with a
         // count > 1, or a stackable name (runes, coins, certs...). SR_TRADE_SLOTS=0 reverts.
         const STACK_NAME = /^cert_|(?<!blank)rune$|^coins$|arrow|^feather$|^thread$|^mcannonball$/;
@@ -214,7 +213,7 @@ export async function openBooth(t: SpeedBot, maxTicks = 40): Promise<void> {
     let tries = 0;
     while (!t.bankOpen()) {
         if (t.chatModalId !== -1) t.closeModal();
-        // booths first; after a miss a banker NPC counts too (live acct23 Catherby the nearest 'Bank booth' was op-less 2214)
+        // booths first; after a miss a banker NPC counts too (live Catherby the nearest 'Bank booth' was op-less 2214)
         const r = await t.openBank({ kind: tries++ === 0 ? 'booth' : 'any', radius: 20 });
         if (r.ok) break;
         if (t.tickCount - t0 > maxTicks) throw new Error(`openBooth failed at ${JSON.stringify(t.pos())}: ${JSON.stringify(r)}`);
@@ -469,30 +468,39 @@ export { cheb };
 
 // ---------------------------------------------------------------------------------------------------
 // Gnome Stronghold south gate (2459,3383). Femi (Grand Tree) stops a first-time visitor at the gate with a
-// "lift these boxes?" dialog; LeanBot's dialog driver answers option 1 ("Sorry, I'm a bit busy.") and the
-// gate is operated again. The plain walker/traveller wedges here (seen: 300-tick stall at 2461,3382).
+// "lift these boxes?" dialog (gnome_gate.rs2: %femi_help = 0 and Femi within 6) and the gate is operated again.
+// FIX : the base driver's option 1 = "Sorry, I'm a bit busy." sets %femi_help = 1 for good, and the
+// Grand Tree's lumber-order stage then needs Femi's cart at 1,000 gp (femi.rs2:23-45). Answer "OK then." (%femi_help = 2,
+// her cart is free): a dialogPolicy rule scoped to this walk + gate (the live tree's scripted-menus.ts answers it for every
 // ---------------------------------------------------------------------------------------------------
+export const FEMI_OK_RULE = { match: /^OK then\.$/, label: 'femi boxes: OK then. (femi_help 2 = free cart)' };
 export async function enterGnomeStronghold(t: SpeedBot): Promise<{ ticks: number; ops: number }> {
     const t0 = t.tickCount;
     t.holdDialogs = false;
     const inside = () => { const m = t.tile(); return m.x >= 2370 && m.x <= 2510 && m.z >= 3385 && m.z <= 3520; };
     if (inside()) return { ticks: 0, ops: 0 };
-    {
-        const w = await t.walkTo(2461, 3381, { near: 1, maxTicks: 400, log: false });
-        if (!w.ok) throw new Error(`walk to the Gnome Stronghold gate failed ${JSON.stringify(w)}`);
+    const hadRule = t.dialogPolicy.includes(FEMI_OK_RULE);
+    if (!hadRule && process.env.FEMI_OK !== '0') t.dialogPolicy.unshift(FEMI_OK_RULE);
+    try {
+        {
+            const w = await t.walkTo(2461, 3381, { near: 1, maxTicks: 400, log: false });
+            if (!w.ok) throw new Error(`walk to the Gnome Stronghold gate failed ${JSON.stringify(w)}`);
+        }
+        const gate = locAt(190, 2459, 3383, 0);
+        let ops = 0, last = -100;
+        while (!inside()) {
+            if (t.tickCount - t0 > 400) throw new Error(`Gnome Stronghold gate: still outside at ${JSON.stringify(t.pos())}`);
+            if (t.chatModalId === -1 && t.mainModalId === -1 && t.tickCount - last >= 5) { t.opLocReach(gate, 1); ops++; last = t.tickCount; }
+            await t.tick(1);
+        }
+        return { ticks: t.tickCount - t0, ops };
+    } finally {
+        if (!hadRule) { const i = t.dialogPolicy.indexOf(FEMI_OK_RULE); if (i >= 0) t.dialogPolicy.splice(i, 1); }
     }
-    const gate = locAt(190, 2459, 3383, 0);
-    let ops = 0, last = -100;
-    while (!inside()) {
-        if (t.tickCount - t0 > 400) throw new Error(`Gnome Stronghold gate: still outside at ${JSON.stringify(t.pos())}`);
-        if (t.chatModalId === -1 && t.mainModalId === -1 && t.tickCount - last >= 5) { t.opLocReach(gate, 1); ops++; last = t.tickCount; }
-        await t.tick(1);
-    }
-    return { ticks: t.tickCount - t0, ops };
 }
 // ---------------------------------------------------------------------------------------------------
 // ADAMANT ARMOUR for the combat block (orchestrator): full helm 2 + platebody 5 + platelegs 3 + kiteshield 3
-// = 13 adamantite bars, smithed by the trainee at the Varrock west anvil right after the rune scimitar (smithing 99).
+// = 13 adamantite bars, smithed by the account at the Varrock west anvil right after the rune scimitar (smithing 99).
 // smithing.inv: adamant3 = chainbody, platelegs, plateskirt, platebody | adamant4 = med helm, full helm, sq shield, kiteshield
 // ---------------------------------------------------------------------------------------------------
 export const ADAMANT_SET = [

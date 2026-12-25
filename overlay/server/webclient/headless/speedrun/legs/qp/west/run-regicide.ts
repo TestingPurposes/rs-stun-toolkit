@@ -1,9 +1,9 @@
 // run-regicide.ts — launcher for Regicide (q-regicide.ts).
-//   --live <account> [--relog]   reads bots/<account>/bot.env; every staff cheat throws. --relog logs out and in first (arms the
+//   --live <account> [--relogin]   reads bots/<account>/bot.env; every staff cheat throws. --relogin logs out and in first (arms the
 //                                King's messenger timer: do it once right after Underground Pass).
 //   --sim [name]       local engine only: drops the tutorial kit; sets Biohazard + Plague City (scroll read) + Underground Pass
 //                      complete with every %ibanmulti bit the pass leaves set, saves the account's grid digits (what Underground
-//                      Pass records), sets the sim stats, hands over SUPPLY, teleports beside King Lathas and RELOGS (the
+//                      Pass records), sets the sim stats, hands over SUPPLY, teleports beside King Lathas and LOGS IN AGAIN (the
 //                      messenger timer is armed only at login). Debug: --from <segment>, --env K=V.
 //   --supply           prints the supply list.
 import * as Q from './q-regicide.js';
@@ -24,7 +24,7 @@ const STATS = { attack: 83, strength: 83, defence: 60, hitpoints: 70, ranged: 56
 await launch(Q, 'regicide', {
     stats: STATS,
     varps: BASE,
-    relog: true,
+    relogin: true,
     segs: {
         lathas: { varps: ['setvar regicide_quest 1'], tele: { x: 2577, z: 3293, level: 1 } },
         pass1: { varps: ['setvar regicide_quest 2'], tele: { x: 2577, z: 3293, level: 1 } },

@@ -53,13 +53,14 @@ export const REQUIREMENTS = {
 /** Tradeable inputs. Four raw karambwan: the "poorly cooked" roll is stat_random(cooking, 70, 255) on a fire
  *  (cooking_generic.dbrow:562-566), ~67% at cooking 55, so two burnt both in sotb7 (all 4 burn ~1%). The vessels are quest items but tradeable
  *  (the loaded one saves a karambwanji and lets Tiadeche come first). */
-// session 11 fix 407a (qx505m 'no monkey corpse' x2 -> ROUTE STOPPED qp 102): 6 mind runes = 6 Fire Strikes; all 6 landed on
+// ('no monkey corpse' x2 -> ROUTE STOPPED qp 102): 6 mind runes = 6 Fire Strikes; all 6 landed on
 // one monkey (slot 2001, magic xp +1888) with no kill, then 34 + 39 casts were REFUSED. ~550 sim hunts: 2-4 casts usual, up to
 // ~7.2 casts' worth of xp. 9 casts: mind 9, fire 4 (superheat) + 27, air 18. TBWT_MINDR=6 reverts (fire 22 / air 12 / mind 6).
 const TBWT_MINDR = Number(process.env.TBWT_MINDR ?? 9);
+const SPEAR = process.env.TBWT_SPEAR ?? 'iron_spear';
 export const SUPPLY: Item[] = [
-    // session 9 (allchaos qu03m: all 4 burnt at the main's cooking ~30, P ~7%/run; the retry had none left): 8 (all burn ~0.5%)
-    { name: 'tbwt_raw_karambwan', n: Number(process.env.TBWT_RAWK ?? 8) }, { name: 'pestle_and_mortar', n: 1 }, { name: 'iron_spear', n: 1 }, { name: '4dose1agility', n: 1 },
+    // (a chaos run: all 4 burnt at the main's cooking ~30, P ~7%/run; the retry had none left): 8 (all burn ~0.5%)
+    { name: 'tbwt_raw_karambwan', n: Number(process.env.TBWT_RAWK ?? 8) }, { name: 'pestle_and_mortar', n: 1 }, { name: SPEAR, n: 1 }, { name: '4dose1agility', n: 1 },
     { name: 'net', n: 1 }, { name: 'tbwt_jogre_bones', n: 1 }, { name: 'seaweed', n: 1 }, { name: 'tbwt_sliced_banana', n: 1 },
     { name: 'tbwt_karambwan_vessel_loaded_with_karambwanji', n: 1 },
     { name: 'firerune', n: 4 + 3 * TBWT_MINDR }, { name: 'naturerune', n: 1 }, { name: 'airrune', n: 2 * TBWT_MINDR }, { name: 'mindrune', n: TBWT_MINDR },
@@ -68,7 +69,7 @@ export const SUPPLY: Item[] = [
 
 const O = {
     rawK: objId('tbwt_raw_karambwan'), poorK: objId('tbwt_poorly_cooked_karambwan'), burntK: objId('tbwt_burnt_karambwan'),
-    pPaste: objId('tbwt_poisonous_karambwan_paste'), pestle: objId('pestle_and_mortar'), spear: objId('iron_spear'), kpSpear: objId('tbwt_iron_spear_kp'),
+    pPaste: objId('tbwt_poisonous_karambwan_paste'), pestle: objId('pestle_and_mortar'), spear: objId(SPEAR), kpSpear: objId(`tbwt_${SPEAR}_kp`),
     agility: objId('4dose1agility'), net: objId('net'), jogre: objId('tbwt_jogre_bones'), burntJogre: objId('tbwt_burnt_jogre_bones'),
     jogrePaste: objId('tbwt_burnt_jogre_bones_in_raw_karambwanji_paste'), marinade: objId('tbwt_burnt_jogre_bones_marinated_in_karambwanji'),
     kji: objId('tbwt_raw_karambwanji'), kjiPaste: objId('tbwt_raw_karambwanji_paste'), shrimp: objId('raw_shrimp'),
@@ -118,7 +119,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     if (process.env.TBWT_HPLOG) (async () => { let hp = bot.stat('hitpoints').cur; while (!bot.disposed) { const h = bot.stat('hitpoints').cur;
         if (h < hp) L(`HP -${hp - h} at ${JSON.stringify(bot.tile())} near ${npcsOf(bot, [...Array(4000).keys()]).filter(q => q.d <= 2).map(q => bot.npcName(q.type)).join(',') || '-'}`);
         hp = h; await bot.tick(1); } })();
-    // session 10: on a retry / resume, each brother's progress from the quest JOURNAL (tbwt_journal.rs2; the brothers' varps are
+    // on a retry / resume, each brother's progress from the quest JOURNAL (tbwt_journal.rs2; the brothers' varps are
     // not transmitted) and the steps already done are skipped. Every flag is false on a fresh attempt. TBWT_RESUME=0 reverts.
     const J = { tamIntro: false, tamWatched: false, potion: false, spear: false, tamDone: false, tinIntro: false, rum: false, sandwich: false, bones: false,
         tiaIntro: false, tiaReq: false, tiaGot: false, lubHelp: false, lubGiven: false, lubAppr: false, lubDone: false };
@@ -236,7 +237,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         if (regionOf(b.tile()) === 'cairn') await goCairn(b, CAIRN_ROCKS_W, 0, `${label} (off cairn)`);
         const across = () => { const m = b.tile(); return m.z >= 2951 && m.z <= 2960 && m.x >= 2918 && m.x <= 2936; };
         const nearT = () => cheb(b.tile(), t) <= 40 && b.tile().z > 2960;
-        // session 11 fix 262 (TBWT_STONES_ACROSS): qx03m 'tiadeche manual (stones again): cannot reach (2925,2947)'. A walk
+        // (TBWT_STONES_ACROSS): a sim run 'tiadeche manual (stones again): cannot reach (2925,2947)'. A walk
         // to the south stand can route over the stones by itself and end ON THE NORTH BANK (a fall washes you up at (2931,2953);
         // q-shilo crossStones has the same note), i.e. across() already; goK's go() then kept walking to the south stand, which
         // has no route from the north bank (the stones need ops), and threw after 3 tries. Now a stand walk that leaves us across
@@ -245,7 +246,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         let testAcrossDone = false;
         const toStand = async (lbl: string): Promise<void> => {
             if (process.env.TBWT_STONES_ACROSS === '0') return goK(b, { x: 2925, z: 2947 }, 0, lbl);
-            // TEST (TBWT_TEST_ACROSS=1): the first stand walk from the main side ends on the north bank (what qx03m's walk did)
+            // TEST (TBWT_TEST_ACROSS=1): the first stand walk from the main side ends on the north bank (what a sim run's walk did)
             if (process.env.TBWT_TEST_ACROSS === '1' && !testAcrossDone && regionOf(b.tile()) === 'main') { testAcrossDone = true; await goK(b, { x: 2931, z: 2953 }, 0, `${lbl} TEST to the north bank`); L(`${lbl}: TEST stand walk ended at ${b.tile().x},${b.tile().z} across ${across()}`); return; }
             if (regionOf(b.tile()) === 'main') { dismiss(b); await b.walkTo(2925, 2947, { near: 0, maxTicks: 1500, log: false }); if (across()) L(`${lbl}: the stand walk ended across at ${b.tile().x},${b.tile().z}`); return; }
             try { await goK(b, { x: 2925, z: 2947 }, 0, lbl); }
@@ -285,12 +286,12 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     async function monkeyCorpse(b: SpeedBot, L: (s: string) => void): Promise<void> {
         if (b.count(O.corpse) > 0 || b.count(O.skin) > 0 || b.count(O.sandwich) > 0) return;
         await goK(b, T.monkeys, 4, 'monkeys');
-        if (process.env.TB_TEST_TREE === '1') await goK(b, { x: 2831, z: 3035 }, 0, 'TEST tree-shadow stand');   // fix 343 TEST
+        if (process.env.TB_TEST_TREE === '1') await goK(b, { x: 2831, z: 3035 }, 0, 'TEST tree-shadow stand');   // TEST
         const t1 = b.tickCount;
         // lock ONE target (npcsOf re-sorts by distance every tick: switching targets spread 3 casts over 3 monkeys, sotb1)
         let last = -100, target = -1, casts = 0, xp0 = b.stat('magic').xp;
         let lastSeen: { x: number; z: number } | null = null;
-        // session 11 fix 343 (TB_MONKEY_SWITCH): qx133m 'no monkey corpse': the locked monkey (2831,3038) stood north of the 2x2
+        // (TB_MONKEY_SWITCH): a sim run 'no monkey corpse': the locked monkey (2831,3038) stood north of the 2x2
         // jungletree2_karamja (2830-2831,3036-3037; m44_47.jm2 '0 14 28: 1304', blocks walk + range). The engine ACCEPTed every
         // OPNPCT but parked us at (2831,3035) with apcalled false (no LoS, no "I can't reach that"): 40 casts, magic xp +0, 200 t.
         // A Fire Strike that fires always gives xp: 3 casts at one target with no xp = drop it for this hunt and pick another.
@@ -301,7 +302,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             eatIfLow(b);
             const g = groundOf(b, O.corpse, 12);
             if (g) { await retry(b, () => pickupGo(b, O.corpse, g), () => b.count(O.corpse) > 0, 12, 3); continue; }
-            // session 11 fix 407a: no mind rune = every Fire Strike is REFUSED (qx505m: ~170 t + ~240 t burnt on refused casts).
+            // no mind rune = every Fire Strike is REFUSED (~170 t + ~240 t burnt on refused casts).
             // 8 t after the last cast (its hit / the death drop has landed by then): fail now. TBWT_RUNE_FAILFAST=0 reverts.
             if (process.env.TBWT_RUNE_FAILFAST !== '0' && b.count(objId('mindrune')) === 0 && b.tickCount - last >= 8)
                 fail(b, `no monkey corpse: out of mind runes after ${casts} casts (magic xp +${b.stat('magic').xp - xp0})`);
@@ -317,7 +318,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
                 skip.add(target); target = -1; lastSeen = null; continue;   // lastSeen=null: not mistaken for a kill above
             }
             lastSeen = { x: m.x, z: m.z };
-            // fix 407c (proof406 k407a: casts without runes kept resetting `last`, so 407a's 8 t check never fired): cast only with a mind rune
+            // (proof406 k407a: casts without runes kept resetting `last`, so 407a's 8 t check never fired): cast only with a mind rune
             if (b.tickCount - last >= 5 && (process.env.TBWT_RUNE_FAILFAST === '0' || b.count(objId('mindrune')) > 0)) { b.opNpcT(m.idx, spellCom('fire_strike')); b.queueFlush(); last = b.tickCount; casts++; tCasts++; }
             await b.tick(1);
         }

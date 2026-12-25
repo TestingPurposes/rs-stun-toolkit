@@ -16,7 +16,7 @@ Launcher: `server/webclient/headless/speedrun/legs/run-seaslug.ts` (quest code: 
 - `swamppaste` x1 (Holgart takes it for the boat), `torch_unlit` x1, `lawrune` x1 + `airrune` x5 (one Camelot teleport).
 - The damp sticks and broken glass are picked up on the platform by the script.
 
-## Measured (offline lockstep sim, clean rs-sdk checkout at 2012ab67f + this zip)
+## Measured (offline lockstep sim, measured for version 1)
 - **383-406 ticks** (2 runs) from the teleport to the reward (fresh account: magic 45, firemaking 30).
 
 ## Limits

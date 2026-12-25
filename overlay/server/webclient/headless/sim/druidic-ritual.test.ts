@@ -228,7 +228,7 @@ describe('QuestRunnerBot drives DRUIDIC RITUAL end-to-end (kill lane + cauldron 
         (q as any).travelEnabled = false; (q as any).arrived = true;
         const bank = { stand: STAND, booth: BOOTH, keep: { [SHARK]: 5 } };
         q.setSteps(druidicRitualSteps({ horns: 3, bankFirst: bank, bankEnd: bank }).map(st => (st.op === 'useloc' || st.op === 'oploc' || st.op === 'bank') ? st : { ...st, xz: at }));
-        // acct10's real pack (vault): coins, 21 sharks, harpoon, big net = 24 slots
+        // a real pack: coins, 21 sharks, harpoon, big net = 24 slots
         const inv = [{ id: 995, count: 470 }, ...Array.from({ length: 21 }, () => ({ id: SHARK, count: 1 })), { id: 311, count: 1 }, { id: 305, count: 1 }];
         h.add({ bot: q as any, name: 'druid5', index: 10, x: at.x, z: at.z, inv });
         await h.start();
@@ -295,7 +295,7 @@ describe('QuestRunnerBot drives DRUIDIC RITUAL end-to-end (kill lane + cauldron 
         const steps = druidicRitualSteps({ horns: 0, bankFirst: bank });
         q.setSteps(steps);
         const inv = [RAW_CHICKEN, RAW_BEEF, RAW_RAT, RAW_BEAR].map(id => ({ id, count: 1 }));
-        // acct10's live tile: just outside the prison door, the four raw meats in the pack
+        // a bot's live tile: just outside the prison door, the four raw meats in the pack
         h.add({ bot: q as any, name: 'druid6', index: 10, x: DOOR_STAND.x, z: DOOR_STAND.z, inv });
         await h.start();
         const firstDip = steps.findIndex(st => st.op === 'useloc');
@@ -433,7 +433,7 @@ describe('QuestRunnerBot drives DRUIDIC RITUAL end-to-end (kill lane + cauldron 
     }, 60_000);
 });
 
-// ⭐  (acct10, step 3/17 for ~1 h): the rat anchor sat inside Melzar's Maze behind a door that never opens
+// ⭐ the rat anchor sat inside Melzar's Maze behind a door that never opens
 // on op1, and the leanbot ladder re-planned the same route forever. These two pin the runner-side cures: a kill step with
 // fallback anchors moves on when travel wedges, and a relaunch mid-gather does not bank / re-hunt the meats it carries.
 describe('the rat step: fallback anchors on a travel wedge + a relaunch that resumes instead of redoing', () => {

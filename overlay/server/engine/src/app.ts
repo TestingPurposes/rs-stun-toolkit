@@ -11,6 +11,10 @@ import Environment from '#/util/Environment.js';
 import { printError, printInfo } from '#/util/Logger.js';
 import { startManagementWeb, startWeb } from '#/web.js';
 import OnDemand from '#/engine/OnDemand.js';
+import { registerMemoryWorker, startMemoryDiagnostics } from '#/util/MemoryDiagnostics.js';
+import { startWorldWatchdog } from '#/util/WorldWatchdog.js';
+
+startMemoryDiagnostics('engine', () => ({ tick: World.currentTick, players: World.getTotalPlayers(), pendingLogins: World.newPlayers.size }));
 
 if (OnDemand.cache.count(0) !== 9 || OnDemand.cache.count(2) === 0 || !fs.existsSync('data/pack/server/script.dat')) {
     printInfo('Packing cache, please wait until you see the world is ready.');
@@ -31,12 +35,16 @@ if (OnDemand.cache.count(0) !== 9 || OnDemand.cache.count(2) === 0 || !fs.exists
 if (Environment.easyStartup) {
     for (const server of ['login', 'friend', 'logger']) {
         const worker = new Worker(new URL(`./${server}.ts`, import.meta.url));
+        registerMemoryWorker(worker, server);
         worker.on('error', err => printError(`${server} server worker error: ${err.message ?? err}`));
         worker.on('exit', code => printError(`${server} server worker exited with code ${code}`));
     }
 }
 
 await World.start();
+// rs-sdk OFFLINE SIM: the 60 s wall-clock stall watchdog (upstream ee17319d0) would kill a lockstep engine paused on acks/SIM_DET
+// waits; lockstep lanes have their own stall detection. SIM_WATCHDOG=1 forces it on.
+if (process.env.SIM_LOCKSTEP !== '1' || process.env.SIM_WATCHDOG === '1') startWorldWatchdog(() => World.currentTick);
 
 const tcpServer = new TcpServer();
 tcpServer.start();

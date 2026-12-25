@@ -70,14 +70,14 @@ function nearNpcs(bot: SpeedBot, at: { x: number; z: number }): Array<[number, n
     for (let i = 0; i < bot.npcCount; i++) { const n = bot.npcs[bot.npcIndices[i]!]; if (!n) continue; const t = bot.npcTileOf(n); if (t && cheb(t, at) <= 2) out.push([n.typeId, t.x, t.z]); }
     return out;
 }
-/** fix 187 (allchaos qt25m: 10 door ops + 6 toggles all from (2547,3324), never on (2547,3325), with no npc and no loc on
+/** (a chaos run: 10 door ops + 6 toggles all from (2547,3324), never on (2547,3325), with no npc and no loc on
  *  it: the edge (2547,3324)-(2547,3325) is blocked in that door state, the static path only knows that edge). Reach the
  *  door's stand tile round the east side, one tile per step: (2548,3324) -> (2548,3325) -> (2547,3325). BIO_HQ_EAST=0 reverts. */
 async function toInnerStand(bot: SpeedBot): Promise<boolean> {
     const at = () => bot.tile().x === 2547 && bot.tile().z === 3325;
     if (at()) return true;
     await bot.stepTo(2547, 3325, 8);
-    // qt30m: frozen on (2547,3324) for 1,000 t, no step in any direction (npcs never on the targets): a server-side dialog left
+    // a sim run: frozen on (2547,3324) for 1,000 t, no step in any direction (npcs never on the targets): a server-side dialog left
     // suspended by the HQ door's mourner ("In you go doc.") blocks moves the client sends. Close + page it, then step again.
     if (!at() && process.env.BIO_HQ_EAST !== '0') { bot.closeModal(); bot.resumeDialogPage(); bot.queueFlush(); await bot.tick(2); dismiss(bot); await bot.stepTo(2547, 3325, 8); }
     if (at() || process.env.BIO_HQ_EAST === '0') return at();
@@ -85,7 +85,7 @@ async function toInnerStand(bot: SpeedBot): Promise<boolean> {
     console.log(`[biohazard] inner stand via the east side: ${at()} at ${JSON.stringify(bot.tile())}`);
     return at();
 }
-/** SIM ONLY (session 8 HQ diagnosis): the engine's view of the inner door (GET /simcoll, plan/tools/add-simcoll.py): server
+/** SIM ONLY (HQ diagnosis): the engine's view of the inner door (GET /simcoll, plan/tools/add-simcoll.py): server
  *  position vs ours, the walls on the stand tile's edges and every door leaf the zones hold there. No-op off the sim. */
 async function srvProbe(bot: SpeedBot, label: string): Promise<void> {
     if (process.env.SIM_LOCKSTEP !== '1' || !/^(localhost|127\.)/.test(process.env.LC_HOST ?? '') || process.env.BIO_PROBE === '0') return;
@@ -100,7 +100,7 @@ async function srvProbe(bot: SpeedBot, label: string): Promise<void> {
         console.log(`[bioprobe] ${label}: me ${JSON.stringify(bot.tile())} SERVER ${p ? `${p.x},${p.z} L${p.level} delayed ${p.delayed} busy ${p.busy} modal ${p.modalMain}/${p.modalChat} script ${p.script} wp ${p.wp}` : '?'} | edge 3324.N ${!!(fl(2547, 3324) & 0x2)} 3325.S ${!!(fl(2547, 3325) & 0x20)} doorway 2546.E ${!!(fl(2546, 3325) & 0x8)} 2547.W ${!!(fl(2547, 3325) & 0x80)} flags 2547,3324=${t(2547, 3324)?.f} 2547,3325=${t(2547, 3325)?.f} 2546,3325=${t(2546, 3325)?.f} 2548,3324=${t(2548, 3324)?.f} | ents ${JSON.stringify((c as any).ents ?? [])} | leaves ${leaves || '-'} | client live 2546,3325=${bot.liveLocs.get('0,2546,3325')} 2547,3325=${bot.liveLocs.get('0,2547,3325')} tracker ${bot.doorTracker?.closedDoorAt(0, 2546, 3325) ? 'shut' : 'open/unknown'}`);
     } catch (e) { console.log(`[bioprobe] ${label}: ${(e as Error).message.slice(0, 80)}`); }
 }
-/** fix 196 (session 8 ROOT CAUSE of open item #1, caught in allchaos qt33m with the engine probe /simcoll): at (2547,3324)
+/** (ROOT CAUSE of open item #1, caught in a chaos run with the engine probe /simcoll): at (2547,3324)
  *  with the inner door shut the walls were clear (3324.N / 3325.S false), server and client agreed on the tile, no delay or
  *  modal, but the ground-floor mourners (369 mournerstew3 / 371 mournerstew1, 13-25 hp, respawn 140 t) stood on the stand
  *  tile (2547,3325), the doorway (2546,3325) and round them. A player's step is blocked by any npc tile
@@ -108,7 +108,7 @@ async function srvProbe(bot: SpeedBot, label: string): Promise<void> {
  *  mourners have wandered into the 1-wide door corridor; a fork restarts the engine (spawn positions) = why forks passed.
  *  Kill the mourners on the corridor tiles (op2 Attack; we are cb 100+), then step. BIO_HQ_CLEAR=0 reverts. */
 const HQ_MOURNERS = [369, 370, 371];
-// the path tiles through the inner doorway only (qt35m: attacking mourners on (2546,3324)/(2545,3324) behind the SHUT door was
+// the path tiles through the inner doorway only (attacking mourners on (2546,3324)/(2545,3324) behind the SHUT door was
 // pointless, 'moved off'/'still there' 3-16 t each); with the door shut only the entrance-room tile is reachable
 const CORRIDOR = [{ x: 2547, z: 3325 }, { x: 2546, z: 3325 }, { x: 2545, z: 3325 }, { x: 2544, z: 3325 }];
 async function clearCorridor(bot: SpeedBot, label: string): Promise<number> {
@@ -130,7 +130,7 @@ async function clearCorridor(bot: SpeedBot, label: string): Promise<number> {
     }
     return kills;
 }
-/** fix 207 (allchaos qt38m/qt40m: 3 attempts each lost at 'hq-up' with fixes 172-196 in place: the toggle/step pile ops the
+/** (a chaos run: 3 attempts each lost at 'hq-up' with an earlier fix in place: the toggle/step pile ops the
  *  shut door from the DIAGONAL tile (discarded), steps toward tiles a mourner stands on and gives up after a few ticks). One
  *  state machine for entrance room -> stairs room, one tile and one op per tick, up to 240 t:
  *    on (2547,3324): door open (leaf 1531 walls our N edge) -> close it from here (the wall is on our edge: in reach);
@@ -218,7 +218,7 @@ async function leaveElena(c: Ctx): Promise<void> {
     if (!(await opLocUntil(c, ELENA_DOOR, 1, () => !inElena(bot), { label: 'elena-door-out', stand: ELENA_DOOR_IN }))) fail(c, 'elena-door-out');
 }
 
-/** session 10 resume, the stages after the distillator (BIO_RESUME covers 4/6/7 by held items): the quest JOURNAL
+/** resume, the stages after the distillator (BIO_RESUME covers 4/6/7 by held items): the quest JOURNAL
  *  (quest_biohazard/scripts/biohazard_journal.rs2) -> %biohazard, first match wins (latest first) */
 const BIO_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 16], [/confront the\s+King of East Ardougne/i, 15], [/see what Elena thinks of this/i, 14],
@@ -247,7 +247,7 @@ async function toRimmington(c: Ctx, need: (ok: boolean, label: string) => void):
     dismiss(bot);
     need(await opLocUntil(c, PLANK_SARIM, 1, () => bot.minusedlevel === 0, { label: 'plank-sarim' }), 'plank-sarim');
 }
-/** stages 10-15 on a resume (the fresh path below is unchanged) */
+/** stages on a resume (the fresh path below is unchanged) */
 async function lateBody(c: Ctx, need: (ok: boolean, label: string) => void, st: number): Promise<void> {
     const bot = c.bot;
     if (st <= 10) {
@@ -303,14 +303,15 @@ async function lateBody(c: Ctx, need: (ok: boolean, label: string) => void, st: 
         need(await opLocUntil(c, CASTLE_STAIRS, 1, () => bot.minusedlevel === 1, { label: 'castle-up' }), 'castle-up');
     }
     const thv0 = bot.stat('thieving').xp;
-    need(await talkTo(c, LATHAS, LATHAS_AT, [/^I don't understand\.\.\.$/], () => bot.stat('thieving').xp > thv0, { label: 'lathas' }), 'lathas');
+    const bioDone = () => { try { return (bot as any).questState('biohazard').status === 'COMPLETE'; } catch { return false; } };   // lathas-talk: thieving xp may be at its cap
+    need(await talkTo(c, LATHAS, LATHAS_AT, [/^I don't understand\.\.\.$/], () => bot.stat('thieving').xp > thv0 || bioDone(), { label: 'lathas' }), 'lathas');
     dismiss(bot);
 }
 
 async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
     const bot = c.bot;
     const need = (ok: boolean, label: string) => { if (dead()) fail(c, `${label} (DIED)`); if (!ok) fail(c, label); failHook(`biohazard:${label}`); };
-    // session 10: on a retry past the distillator, the journal stage drives the rest (BIO_LATE_RESUME=0 reverts)
+    // on a retry past the distillator, the journal stage drives the rest (BIO_LATE_RESUME=0 reverts)
     if (isResuming(bot) && process.env.BIO_LATE_RESUME !== '0' && process.env.BIO_RESUME !== '0') {
         dismiss(bot);
         const js = await journalStage(bot, 'biohazard', BIO_STAGES, 0, s => console.log(`[biohazard] ${s}`));
@@ -319,7 +320,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
     }
     for (const it of SUPPLY) if (bot.count(it.name) < it.n) fail(c, `missing ${it.name} ${bot.count(it.name)}/${it.n}`);
     const returnBy = (globalThis as any).process?.env?.BIO_RETURN === 'kilron' ? 'kilron' : 'manhole';
-    // session 8 STAGE RESUME (the module had none: every retry died at 'elena-start', qt19-qt31). %biohazard is not
+    // STAGE RESUME (the module had none: every retry died at 'elena-start', a sim run-a sim run). %biohazard is not
     // transmitted, so the stage is read from what we hold: distillator = found_distillator (7: out of the HQ, back east);
     // doctor's gown = poisoned_stew (6: the HQ; in our order the gown comes after the stew); the pigeon cage = released_pigeons
     // (4: Omart). East of the wall at stage 6/7 Omart lets us over again (omart.rs2:6-9). BIO_RESUME=0 reverts.
@@ -395,14 +396,14 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
         need(bot.count('doctor_gown') > 0 || bot.isWorn(objId('doctor_gown')), 'doctor-gown'); mark(c, 'doctor-gown');
         need(await wear(bot, ['doctor_gown']), 'wear-gown');
     }
-    // session 6 (allchaos qt2m 'hq-up' 552 t at (2540,3327)): the HQ's inner door 1530 (2546,3325, east edge) between the
+    // (a chaos run 'hq-up' 552 t at (2540,3327)): the HQ's inner door 1530 (2546,3325, east edge) between the
     // entrance room and the stairs room was shut by the chaos doors; the walker went round outside and every stairs op
     // was discarded. Open it from our side when the door tracker says it is closed. BIO_HQ_INNER=0 reverts.
     const innerDoor = async (stand: { x: number; z: number }) => {
         const shut = () => !!bot.doorTracker?.closedDoorAt(0, 2546, 3325);
         if (process.env.BIO_HQ_INNER === '0' || bot.minusedlevel !== 0 || !shut()) return;
         if (cheb(bot.tile(), stand) > 0) await bot.walkTo(stand.x, stand.z, { maxTicks: 40, log: false });
-        // fix 177 (allchaos qt20m: 4 ops from the DIAGONAL tile (2547,3324) with a mourner in the doorway: STILL shut): stand on
+        // (a chaos run: 4 ops from the DIAGONAL tile (2547,3324) with a mourner in the doorway: STILL shut): stand on
         // the exact tile (walkTo's default 'near' accepted the diagonal) and keep trying while the doorway npc wanders off.
         const tries = process.env.BIO_HQ_RAW === '0' ? 4 : 10;
         for (let k = 0; k < tries && shut(); k++) {
@@ -418,7 +419,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
         need(await opLocUntil(c, HQ_DOOR_S, 1, () => inHQ0(bot), { label: 'hq-door', stand: { x: 2551, z: 3320 }, answers: [/.*/] }), 'hq-door');
         dismiss(bot);
         await srvProbe(bot, 'after hq-door');
-        // session 6 (allchaos qt11m 'hq-up' 2,613 t ON the south door tile (2551,3320): hq-door's done (inHQ0) is already true
+        // (a chaos run 'hq-up' 2,613 t ON the south door tile (2551,3320): hq-door's done (inHQ0) is already true
         // there and every stairs op from the doorway was discarded): one step inside first. BIO_HQ_INNER=0 reverts.
         if (process.env.BIO_HQ_INNER !== '0' && bot.minusedlevel === 0 && bot.tile().x === 2551 && bot.tile().z === 3320) {
             for (let k = 0; k < 3 && bot.tile().z === 3320; k++) { await bot.walkTo(2551, 3321, { near: 0, maxTicks: 8, log: false }); }
@@ -426,7 +427,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
         }
         const fsmOk = process.env.BIO_HQ_FSM !== '0' && bot.minusedlevel === 0 && inHQ0(bot) && await crossInnerDoor(bot);
         if (!fsmOk) await innerDoor({ x: 2547, z: 3325 });
-        // fix 172 (allchaos qt19m 'hq-up' 564 t: inner door 1530 OPEN (leaf 1531 on 2547,3325) by the chaos doors; the live planner
+        // (a chaos run 'hq-up' 564 t: inner door 1530 OPEN (leaf 1531 on 2547,3325) by the chaos doors; the live planner
         // walls the open leaf and routed out through the south door, wedged, wandered round outside). The static path through the
         // inner doorway is 9 tiles: send it raw (server collision decides) into the stairs room; if that does not get us past the
         // doorway, toggle the leaf (op1) and try again, twice. BIO_HQ_RAW=0 reverts.
@@ -434,8 +435,8 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
             let r = await bot.stepTo(2545, 3325, 20);
             if (!r.ok) { await srvProbe(bot, 'raw path stuck'); await clearCorridor(bot, 'raw path'); r = await bot.stepTo(2545, 3325, 20); }
             if (!r.ok) console.log(`[biohazard] raw path stuck at ${JSON.stringify(bot.tile())}: inner door ${bot.doorTracker?.closedDoorAt(0, 2546, 3325) ? 'shut' : 'open/unknown'}, live loc 2546,3325=${bot.liveLocs.get('0,2546,3325')} 2547,3325=${bot.liveLocs.get('0,2547,3325')}, npcs ${JSON.stringify(nearNpcs(bot, { x: 2547, z: 3325 }))}`);
-            // qt23/qt23f: stuck at (2547,3324) with the chaos-OPEN leaf 1531 standing on (2547,3325); one close + step got through
-            // in qt23f, two toggles (close, re-open) did not in qt23: up to 6 toggles, a pause for the doorway mourners between
+            // sim runs: stuck at (2547,3324) with the chaos-OPEN leaf 1531 standing on (2547,3325); one close + step got through
+            // in a sim run, two toggles (close, re-open) did not in a sim run: up to 6 toggles, a pause for the doorway mourners between
             for (let k = 0; k < 6 && bot.tile().x >= 2547 && inHQ0(bot); k++) {
                 const lf = bot.doorTracker?.closedDoorAt(0, 2546, 3325) ? { x: 2546, z: 3325, id: 1530 } : { x: 2547, z: 3325, id: 1531 };
                 await clearCorridor(bot, `toggle ${k + 1}`);
@@ -452,17 +453,17 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
         need(await opLocUntil(c, HQ_DOOR_UP, 1, () => bot.minusedlevel === 1 && bot.tile().x >= 2547, { label: 'hq-door-up', stand: { x: 2546, z: 3325 } }), 'hq-door-up');
         // the sick mourners (npc 370, cl 13, mourner.rs2:35-80): melee sets %npc_aggressive_player (player_melee.rs2:49), the
         // death queue then gives the key (mourner.rs2:68-80)
-        // session 11 fix 365 (qx190m/qx191m 'mourner-key failed at (2551,3326,L1)', +817/+804 t, same batch): the pick below was
+        // ('mourner-key failed at (2551,3326,L1)', +817/+804 t, same batch): the pick below was
         // re-made every 4 t from npcsOf (distance order, ties by slot) and flipped to a 2nd mourner after the first hit (the 1st
         // stepped to x 2552, or a d1 tie). The 1st fought back; this room is single-way, so every OPNPC on the 2nd was refused
-        // ('I'm already under attack!', player_combat.rs2:116-119; optrace 'target cleared' every 4 t from eng-qx190 t21743) and each
+        // ('I'm already under attack!', player_combat.rs2:116-119; optrace 'target cleared' every 4 t from eng-a sim run t21743) and each
         // re-op cancelled our retaliation: 120 tries, hp 76 -> 62, no kill. Stay on the mourner fighting us (adjacent, facing a
         // player) or the last one attacked. BH_STICKY=0 reverts.
         let lastM = -1;
         for (let k = 0; k < 120 && !bot.count('mournerkeytw'); k++) {
             if (dead()) fail(c, 'mourner fight (DIED)');
             dismiss(bot);
-            // route runner (fix 136, qrq9m 'mourner-key' after 480 t, no detail): after 20 tries also any sick mourner within 8 on
+            // route runner ('mourner-key' after 480 t, no detail): after 20 tries also any sick mourner within 8 on
             // this floor; a diagnostic line every 30 tries
             const all = npcsOf(bot, SICK_MOURNER);
             const sticky = process.env.BH_STICKY === '0' ? undefined
@@ -477,7 +478,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
         need(await opLocUntil(c, HQ_CRATE, 1, () => bot.count('distillator') > 0, { label: 'crate', maxTicks: 4 }), 'crate');
     }
     // 7. out of the HQ
-    // session 8 (allchaos qt35m: 'hq-door-out' failed in the mourner-crowded corridor after the crate; its retry teleported to
+    // (a chaos run: 'hq-door-out' failed in the mourner-crowded corridor after the crate; its retry teleported to
     // Ardougne WITH the distillator and finished in 721 t): the distillator survives a teleport (only the plague sample is
     // deleted, teleport.rs2:94-97), so leave by Ardougne Teleport straight to Elena: no inner door, no south door, no manhole
     // and sewer. Needs 2 law + 2 water on top of the Varrock-return pair (the travel kit carries 12+). BIO_OUT=walk reverts.
@@ -578,6 +579,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
     // completion observable: the reward thieving xp (quest_biohazard.rs2:159; qp is recounted from all quest varps, so a
     // sim-set prerequisite can move it earlier)
     const thv0 = bot.stat('thieving').xp;
-    need(await talkTo(c, LATHAS, LATHAS_AT, [/^I don't understand\.\.\.$/], () => bot.stat('thieving').xp > thv0, { label: 'lathas' }), 'lathas');
+    const bioDone = () => { try { return (bot as any).questState('biohazard').status === 'COMPLETE'; } catch { return false; } };   // lathas-talk: thieving xp may be at its cap
+    need(await talkTo(c, LATHAS, LATHAS_AT, [/^I don't understand\.\.\.$/], () => bot.stat('thieving').xp > thv0 || bioDone(), { label: 'lathas' }), 'lathas');
     dismiss(bot);
 }

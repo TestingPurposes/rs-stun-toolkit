@@ -55,7 +55,7 @@ export async function run(bot: SpeedBot, o: HmOpts = {}): Promise<RunResult> {
     const t0 = bot.tickCount, qp0 = qp(bot), v = o.log !== false;
     const at = (k: string) => { stamp(bot, t0, k, v); failHook(k); };
     let done = false;
-    // session 10: on a retry / resume, the phase from the quest JOURNAL (hauntedmine_journal.rs2) and what we hold, over the
+    // on a retry / resume, the phase from the quest JOURNAL (hauntedmine_journal.rs2) and what we hold, over the
     // persisted phase mark (route-legs phaseRun). HM_RESUME=0 = the phase mark only, as before.
     if (isResuming(bot) && process.env.HM_RESUME !== '0') {
         const jf = await hmResumeFrom(bot, o.from);
@@ -92,6 +92,7 @@ async function hmResumeFrom(bot: SpeedBot, mark: string | undefined): Promise<st
     if (st >= 7) return bossLevel ? 'boss' : 'stairs';
     // 3-6: the fungus must reach the dark stairs; it crumbles on the surface (hauntedmine_fungus.rs2)
     if (st >= 3) {
+        if (mark === 'puzzle') return inBox(bot, 2752, 4480, 2815, 4543) ? 'puzzle' : 'toA';   // max-qp-tail: the cart is not sent yet
         if (fungus) return liftLevel && st >= 5 ? 'stairs' : 'lift';
         if (mark === 'toC' || mark === 'puzzle') return mark;   // the fungus rides the cart / the puzzle half done
         return 'toA';
@@ -180,6 +181,8 @@ async function body(bot: SpeedBot, o: HmOpts, at: (k: string) => void): Promise<
         });
         if (!bot.dialogOptions().some(x => /Can I borrow your key/.test(x.text))) fail(bot, 'zealot: key not heard about');
         dismiss(bot); await bot.tick(1);
+        // keep-in-bank: zealot.rs2 [opnpc3] adds the key without a look at the room: with 28 of 28 it falls to the ground
+        if (bot.free() < 1 && process.env.HM_KEY_ROOM !== '0' && !(await (await import('../../make-room.js')).makeRoom(bot, 1, "the zealot's lift key"))) fail(bot, 'no free slot for the lift key');
         for (let k = 0; k < 4 && !has(bot, 'hauntedmine_lift_key'); k++) {
             const n = npcsOf(bot, ZEALOT)[0]; if (!n) fail(bot, 'zealot gone');
             routeNextTo(bot, n); bot.opNpc(n.idx, 3); bot.queueFlush();
@@ -211,7 +214,10 @@ async function body(bot: SpeedBot, o: HmOpts, at: (k: string) => void): Promise<
         if (in4370(bot)) await climb(bot, 4968, 2789, 4486, () => in4270(bot), 'ladder A up');
         if (in4270(bot)) { await crossCorridor(bot, false); await climb(bot, 4970, 2734, 4503, () => in4371(bot), 'ladder 42_70 S up'); }
         if (in4371(bot)) await climb(bot, 4966, 2782, 4569, () => in53(bot), 'ladder 43_71 W up');
+        const back = in53(bot) || (bot.tile().x <= 3432 && bot.tile().z >= 3223 && bot.tile().z <= 3236);   // max-qp-tail: the back entrances' own ground
         if (in53(bot)) await climb(bot, 4922, 3408, 9623, () => surface(bot), 'back entrance 2 out');
+        // a resume from a bank stands on the front side, which has no way to the back entrances: the secondary entrance leads to the same tunnel
+        if (surface(bot) && !back) { await overCarts(); await climb(bot, 4913, 3440, 3232, () => in53(bot), 'secondary entrance (resume)'); }
         if (surface(bot)) await climb(bot, 4914, 3430, 3233, () => in53(bot), 'back entrance 1');
         if (in53(bot)) await climb(bot, 4965, 3413, 9633, () => in4371(bot), 'ladder 53_150 east');
         if (in4371(bot)) await climb(bot, 4969, 2797, 4599, () => in4270(bot), 'ladder 43_71 east');
@@ -244,6 +250,14 @@ async function body(bot: SpeedBot, o: HmOpts, at: (k: string) => void): Promise<
         if (!(await opLocReach(bot, lift, 1, () => inBox(bot, 2688, 4416, 2751, 4479), { maxTicks: 60 }))) fail(bot, 'lift');
         at('lift');
     }
+    if (surface(bot)) {   // max-qp-tail: a resume past the lift that starts at a bank (the valve stays open): front way in, down to the lift again
+        await overCarts(); await climb(bot, 4913, 3440, 3232, () => in53(bot), 'secondary entrance (lift)');
+        await climb(bot, 4965, 3413, 9633, () => in4371(bot), 'ladder 53_150 east (lift)'); await climb(bot, 4969, 2797, 4599, () => in4270(bot), 'ladder 43_71 east (lift)');
+        if (bot.tile().z > 4528) await passCart1548(bot);
+        await climb(bot, 4967, 2732, 4529, () => in4370(bot), 'ladder to B (lift)');
+        if (!(await opLocReach(bot, locAt(4937, 2807, 4494, 0), 1, () => inBox(bot, 2688, 4416, 2751, 4479), { maxTicks: 200 }))) fail(bot, 'lift (resume)');
+        at('lift');
+    }
     if (P('stairs')) {
         dismiss(bot);
         const stairs = locAt(4971, 2746, 4436, 0);
@@ -256,24 +270,24 @@ async function body(bot: SpeedBot, o: HmOpts, at: (k: string) => void): Promise<
     if (P('boss')) {
         // the room's pickaxe attack is the only hazard a prayer softens: Protect from Missiles caps it at 10 instead of 15
         // (hauntedmine_boss_ghost.rs2 boss_pickaxe_attack)
-        // TEST (fix 282b proof): HM_TEST_BAIL=1 drops every food before the fight -> the bail at <= 50% hp, alive
+        // TEST (proof): HM_TEST_BAIL=1 drops every food before the fight -> the bail at <= 50% hp, alive
         if (process.env.HM_TEST_BAIL === '1') { const f = FOODS.filter(x => has(bot, x)); if (f.length) { await bot.dropAll(f); console.log(`[hm] TEST bail: dropped ${f.join(',')}`); } }
         stop = prayGuard(bot, 'protectfrommissiles');
         try { await bossFight(bot, at); } finally { stop(); }
     }
     if (P('reward')) {
         const keyNpc = () => npcsOf(bot, BOSS_KEY)[0];
-        // session 11 fix 274 (qx26 'no reward key' x2 at 2794,4462): the boss died with us NORTH of the key's crate
+        // ('no reward key' x2 at 2794,4462): the boss died with us NORTH of the key's crate
         // (2788,4462); routeNextTo plans to the crate tile itself (blocked), the route ended at 2794,4462 and the server's
         // naive opnpc approach never got adjacent: 6 + 6 tries without one op landing. Walk to the proven stand tile SOUTH
         // of the crate (2788,4454, where the take that started the fight stands) with a full walkOp first, then op.
-        // HM_KEY_STAND=0 reverts; HM_TEST_NORTH=1 (test only) walks to 2794,4462 first to reproduce the qx26 spot.
+        // HM_KEY_STAND=0 reverts; HM_TEST_NORTH=1 (test only) walks to 2794,4462 first to reproduce the sim run spot.
         const STAND = { x: 2788, z: 4454 };
         if (process.env.HM_TEST_NORTH === '1' && !has(bot, 'hauntedmine_reward_key')) {
             await walkOp(bot, { x: 2794, z: 4462 }, null, () => cheb(bot.tile(), { x: 2794, z: 4462 }) === 0, { maxTicks: 40 });
             console.log(`[hm] TEST: at ${bot.tile().x},${bot.tile().z} before the reward key`);
         }
-        // fix 274b (fork qyo02, pack 28/28: every take showed the 'You take the key' page 356 and no key): with a full pack
+        // (pack 28/28: every take showed the 'You take the key' page 356 and no key): with a full pack
         // inv_add drops the key on the floor (InvOps INV_ADD overflow -> addObj, 200 t) and npc_del + respawnrate=1 puts the
         // key npc straight back, so the loop took 6 keys onto the floor. Free a slot first (eat a shark when hurt, else drop
         // mortton leftovers/junk, else a shark) and pick up a reward key lying near us. HM_KEY_SLOT=0 reverts.
@@ -313,7 +327,7 @@ async function body(bot: SpeedBot, o: HmOpts, at: (k: string) => void): Promise<
             if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); await bot.tick(1); }
             await floorKey();
         }
-        // TEST (fix 274b proof): HM_TEST_FLOOR=1 drops the taken key once (as the full-pack overflow leaves it) -> floorKey
+        // TEST (proof): HM_TEST_FLOOR=1 drops the taken key once (as the full-pack overflow leaves it) -> floorKey
         if (process.env.HM_TEST_FLOOR === '1' && has(bot, 'hauntedmine_reward_key')) {
             await settlePage();
             await bot.dropAll(['hauntedmine_reward_key']); await bot.tick(2);
@@ -343,7 +357,7 @@ async function body(bot: SpeedBot, o: HmOpts, at: (k: string) => void): Promise<
         at('stage10');
     }
     // the crystal
-    // fix 274c (a full pack fails with 'crystal not cut'): the cut needs a free slot for the crystal piece (hauntedmine_crystals.rs2
+    // (a full pack fails with 'crystal not cut'): the cut needs a free slot for the crystal piece (hauntedmine_crystals.rs2
     // :44-47 'not enough inventory space', a game message the cut predicate never sees). Free one first. HM_KEY_SLOT=0 reverts.
     if (process.env.HM_KEY_SLOT !== '0' && bot.free() === 0) {
         const junk = ['rotten_food', 'vial_empty', 'damp_tinderbox', 'serum_book', 'ashes', 'tarrominvial', 'shade_bones1', 'hauntedmine_lift_key', 'shark'].find(x => has(bot, x));
@@ -375,6 +389,21 @@ async function solvePoints(bot: SpeedBot, at: (k: string) => void): Promise<void
     };
     /** run the cart once: 'success' | 'returned' | a SINKS key */
     const test = async (): Promise<string> => {
+        for (let n = 1; process.env.HM_CART !== '0'; n++) {   // hm-cart: success must be seen, silence is not success
+            await openControls();
+            sinkAt = ''; const t = bot.tickCount, ep = bot.dropEpoch; let shut = 0, up = true;
+            bot.ifButton(TEST_BUTTON); bot.queueFlush();
+            const said = () => msgsSince(bot, t).some(m => /sunk|come right back/.test(m));
+            const ran = () => shut >= 2 && (up || inDialog(bot)) && bot.dropEpoch === ep;
+            await bot.until(() => { const o = bot.mainModalId === CONTROLS; if (up && !o) shut++; up = o; return said() || ran() || bot.tickCount - t > 20; }, 22);
+            const m = msgsSince(bot, t).join(' | ');
+            if (/come right back/.test(m)) return 'returned';
+            if (/sunk/.test(m)) return SINKS[sinkAt] ?? `sink?${sinkAt}`;
+            if (ran()) return 'success';
+            console.log(`[hm] cart test: no result after ${bot.tickCount - t} t (panel closed ${shut}x, modal ${bot.mainModalId}, reconnects ${bot.dropEpoch - ep}), again`);
+            if (n >= 5) fail(bot, 'points: the cart never ran');
+            bot.closeModal(); bot.queueFlush(); await bot.tick(2); bot.mainModalId = -1;
+        }
         await openControls();
         sinkAt = ''; const since = bot.tickCount;
         bot.ifButton(TEST_BUTTON); bot.queueFlush();
@@ -385,6 +414,11 @@ async function solvePoints(bot: SpeedBot, at: (k: string) => void): Promise<void
         return 'success';
     };
     // the fungus first (the pool is next to the ladder): it is only put in the cart once the route is right
+    if (!has(bot, 'glowing_fungus') && bot.free() < 1 && process.env.HM_FUNGUS_ROOM !== '0') {
+        const s = bot.inv().find(x => x.obj === objId('shark'));
+        console.log(`[hm] no free slot for the fungus: ${s ? 'one shark less' : 'and no shark held'}`);
+        if (s) { if (bot.stat('hitpoints').level - bot.stat('hitpoints').cur >= 20) bot.opHeld1(s.obj, s.slot); else bot.dropItem(s.obj, s.slot); bot.queueFlush(); await bot.until(() => bot.free() > 0, 5); }
+    }
     if (!has(bot, 'glowing_fungus')) {
         // the pool's edge fungi (2792,4494)/(2793,4494) answer from region A (2792,4495); picked ones respawn later
         for (const c of [{ id: 4933, x: 2792, z: 4494 }, { id: 4932, x: 2793, z: 4494 }, { id: 4932, x: 2793, z: 4493 }]) {
@@ -430,10 +464,10 @@ async function solvePoints(bot: SpeedBot, at: (k: string) => void): Promise<void
 }
 
 /** Take the key: Treus Dayth appears and moves between room sections (faded = unattackable); attack him whenever he
- *  is solid. Room hazards (carts, cranes, pickaxes) hit up to 10-15 a third of the time; eat at 50%. */
+ *  is solid. Room hazards (carts, cranes, pickaxes) hit up to a third of the time; eat at 50%. */
 async function bossFight(bot: SpeedBot, at: (k: string) => void): Promise<void> {
     const door = locAt(4962, 2799, 4453, 0);
-    // session 11 fix 282b (qyo09 / qyr05 seed 10305: the first attempt burned 12 sharks in 900 t, the retry started in the
+    // (a sim run / a sim run seed 10305: the first attempt burned 12 sharks in 900 t, the retry started in the
     // room at 47 hp with 3 and DIED): the room hazards only hurt inside the fight zone (hauntedmine_damage_queue returns
     // unless ~hauntedmine_in_bossfight = x 2775..2798), so leave through the boss door (x > 2798) before failing: out of
     // food at <= 50% hp, or the time cap. A retry with no food and < 60% hp fails at the door instead of walking in to
@@ -468,10 +502,10 @@ async function bossFight(bot: SpeedBot, at: (k: string) => void): Promise<void> 
     }
     at('boss');
     let target = -1, last = -99, lastSeen = bot.tickCount, lastProbe = -99, lastMove = bot.tickCount, lastTile = '';
-    // session 11 fix 400a (probe gate, see the probe line): ctrT = the last tick we were NOT at the centre with Treus unseen
+    // (probe gate, see the probe line): ctrT = the last tick we were NOT at the centre with Treus unseen
     const PROBE_CTR = process.env.HM_PROBE_CTR !== '0', PROBE_CTR_TEST = process.env.HM_PROBE_CTR_TEST === '1';
     let ctrT = bot.tickCount;
-    // session 11 fix 380 (qx247m / qx284m 'Treus Dayth not dead after 900 t'; 23/211 r-qx fights had Treus vanish with no kill
+    // (a sim run / a sim run 'Treus Dayth not dead after 900 t'; 23/211 r-qx fights had Treus vanish with no kill
     // text and the probe's key op respawn him at 100 hp (boss_key opnpc1: stage still boss_found, boss gone -> npc_add): those
     // fights ran 583-989 t vs ~430, and all 6 'not dead after 900 t' fails are among them): a hit queues his ai_queue1 hop (50%,
     // boss_move: changetype_keepall to hauntedmine_boss_ghost_faded for the run) and our next cast, fired 1-2 t later (5 t
@@ -482,16 +516,16 @@ async function bossFight(bot: SpeedBot, at: (k: string) => void): Promise<void> 
     // any hp and logs every cast against his last hit / move.
     const FADE = process.env.HM_FADE !== '0', FADE_TEST = process.env.HM_FADE_TEST === '1';
     let fIdx = -1, fHits = 0, fHitT = -99, fKey = '', fKeyT = -99, fHp = -1, fHold = false, fXp = -1;
-    // session 11 fix 403 (zombie discipline, the gate after the 380 hold): state + the safe spots 4 / 5 = boss_move ends
+    // (zombie discipline, the gate after the 380 hold): state + the safe spots 4 / 5 = boss_move ends
     // map_findsquare_inzone(0_43_69_27_38, 0_43_69_29_38) and (0_43_69_35_27, 0_43_69_35_29) (hauntedmine_boss_ghost.rs2:330-341)
-    const ZOMB = process.env.HM_ZOMBIE403 !== '0', ZOMB_TEST = process.env.HM_ZOMBIE403_TEST === '1';
-    const Z403C = ZOMB && process.env.HM_ZOMBIE403C !== '0', Z403C_TEST = process.env.HM_ZOMBIE403C_TEST === '1';
-    const Z403D = ZOMB && process.env.HM_ZOMBIE403D !== '0';   // session 11 fix 403d (REACH not wiped by 403 waits)
+    const ZOMB = process.env.HM_ZOMBIE_WAIT !== '0', ZOMB_TEST = process.env.HM_ZOMBIE_TEST === '1';
+    const Z403C = ZOMB && process.env.HM_ZOMBIE_PROBE !== '0', Z403C_TEST = process.env.HM_ZOMBIE_PROBE_TEST === '1';
+    const Z403D = ZOMB && process.env.HM_ZOMBIE_REACH !== '0';   // (REACH not wiped by 403 waits)
     let zT = -1, zLast = -99, zKeyT = -99, zHops = 0, zStop = false, zGo = true;
     const hmSafe = (x: number, z: number) => (x >= 2778 && x <= 2782 && z >= 4453 && z <= 4455) || (x >= 2786 && x <= 2788 && z >= 4442 && z <= 4445);
     // second proof: once he is gone for 30 t, try the key (stage >= 9 hands it over; alive he refuses: boss_key opnpc1)
-    // fix 282c (fork qyr13 seed 10603: Treus died unnoticed (no 'killing strike' text seen), then ~450 t idle at the centre
-    // probing the key every 20 t: INFERRED pack 28/28, each take dropped the key on the floor (fix 274b); the retry took it
+    // (a sim run seed 10603: Treus died unnoticed (no 'killing strike' text seen), then ~450 t idle at the centre
+    // probing the key every 20 t: INFERRED pack 28/28, each take dropped the key on the floor; the retry took it
     // in 11 t): before a probe, free a slot (eat when hurt, else drop junk; never a shark here: he may still be up) and pick
     // up a reward key lying near us. HM_PROBE=0 reverts.
     const PROBE = process.env.HM_PROBE !== '0';
@@ -513,10 +547,10 @@ async function bossFight(bot: SpeedBot, at: (k: string) => void): Promise<void> 
         }
         const k = npcsOf(bot, BOSS_KEY)[0]; if (!k) return; routeNextTo(bot, k); bot.opNpc(k.idx, 1); bot.queueFlush();
     };
-    // session 11 fix 282a (qyo09 / qyr05 seed 10305 'Treus Dayth not dead after 900 t': from +420 t to the cap he stood at
+    // (a sim run / a sim run seed 10305 'Treus Dayth not dead after 900 t': from +420 t to the cap he stood at
     // 2793,4452 (spot 0, on the cart track x=2793) with us at 2793,4454, d2, no combat xp for 480 t): attackFrom always
     // picks the SHORTEST cardinal neighbour, (2793,4453), which a mine cart (hauntedmine_boss_cart, blockwalk=all) holds
-    // (INFERRED there; fork qyr06 logged a cart on 2793,4453 at the next stall) ; the step is refused, the OPNPC2 approach
+    // (INFERRED there; a sim run logged a cart on 2793,4453 at the next stall) ; the step is refused, the OPNPC2 approach
     // never completes, and he only moves when hit (ai_queue1). 282a:
     // no combat xp and he has not moved for 16 t while he is within 2 -> walk to another cardinal neighbour no npc stands
     // on (path planned with the npcs as blockers), tried ones rested 60 t. HM_REACH=0 reverts.
@@ -528,35 +562,35 @@ async function bossFight(bot: SpeedBot, at: (k: string) => void): Promise<void> 
         { const k = `${bot.tile().x},${bot.tile().z}`; if (k !== lastTile) { lastTile = k; lastMove = bot.tickCount; } }
         if (npcsOf(bot, BOSS).length || cheb(bot.tile(), { x: 2788, z: 4456 }) > 2) ctrT = bot.tickCount;
         if (npcsOf(bot, BOSS).length) lastSeen = bot.tickCount;
-        // session 11 fix 380 (gone at a lethal hp = died, solid (key) or faded (respawn): probe after 4 t, not 30)
-        // session 11 fix 400a (qx403m: probes 1-2 fired while Treus was ALIVE out of our 15-tile view (hp 14 / 3, back with the
+        // (gone at a lethal hp = died, solid (key) or faded (respawn): probe after 4 t, not 30)
+        // (probes 1-2 fired while Treus was ALIVE out of our 15-tile view (hp 14 / 3, back with the
         // same hp 16 t later); the key's ~hauntedmine_boss_find looks only 10 tiles round 2788,4454, so with him on 2787,4443
         // (spot 5) a probe npc_adds a second 100-hp Treus): probe only after 3 t at the centre (2788,4456 +-2: every spot in
         // view) with him unseen (the centre walk below takes us there); 60 t unseen anywhere still probes. HM_PROBE_CTR=0 reverts.
         else if (bot.tickCount - lastSeen > (FADE && fHp >= 0 && fHp <= 35 ? 4 : 30) && bot.tickCount - lastProbe > 20
-            && (!PROBE_CTR || bot.tickCount - ctrT >= 3 || bot.tickCount - lastSeen > 60)) { lastProbe = bot.tickCount; console.log(`[hm] 380: Treus gone ${bot.tickCount - lastSeen} t, last hp ${fHp}${PROBE_CTR ? `, 400a: centre ${bot.tickCount - ctrT} t` : ''}`); await probeKey(); }
-        else if (PROBE_CTR_TEST && bot.tickCount - lastSeen === 5) console.log(`[hm] 400a TEST: probe deferred, me ${bot.tile().x},${bot.tile().z}, centre ${bot.tickCount - ctrT} t`);
+            && (!PROBE_CTR || bot.tickCount - ctrT >= 3 || bot.tickCount - lastSeen > 60)) { lastProbe = bot.tickCount; console.log(`[hm] Treus gone ${bot.tickCount - lastSeen} t, last hp ${fHp}${PROBE_CTR ? `, centre ${bot.tickCount - ctrT} t` : ''}`); await probeKey(); }
+        else if (PROBE_CTR_TEST && bot.tickCount - lastSeen === 5) console.log(`[hm] TEST: probe deferred, me ${bot.tile().x},${bot.tile().z}, centre ${bot.tickCount - ctrT} t`);
         if (bot.tickCount - t0 > 900) { if (BAIL) await bail('Treus Dayth not dead after 900 t'); fail(bot, 'Treus Dayth not dead after 900 t'); }
         if (BAIL && food() === 0 && hpPct() <= 0.5) await bail('Treus: out of food');
         const lvl = levelUpOpen(bot);
         if (bot.chatModalId !== -1 && !lvl) { if (inDialog(bot) && !bot.dialogOptions().length) bot.resumeDialogPage(); else dismiss(bot); bot.queueFlush(); }
         const g = npcsOf(bot, 1540)[0];
-        // session 11 fix 380 (his hitsplats / tile / type, solid or faded)
+        // (his hitsplats / tile / type, solid or faded)
         const gb = npcsOf(bot, BOSS)[0];
         if (gb) {
             const e: any = (bot as any).npcs[gb.idx];
             if (gb.idx !== fIdx) { fIdx = gb.idx; fHits = e?.hitCount ?? 0; fKey = ''; fHp = -1; }
-            // session 11 fix 403c (qx468m 900-t bail with 403 on: '403 zombie' re-fired at +326 with Treus still on spot 4
+            // (a sim run 900-t bail with 403 on: '403 zombie' re-fired at +326 with Treus still on spot 4
             // 2780,4454, no hop and no death = no real hit; he had been out of our view (> 15 tiles, rsbuf info.ts:310) and
             // came back: the client re-acquires the slot (LeanNpc.reset: hitCount 0, lastHitCycle -1), 0 !== fHits counted as a
             // fresh hp-0 splat, restarted 403's age (40 t of free attacks) and opened the 3-8 t gap before the gate; a cast
-            // knocked him off spot 4, and the chain ran to a zombie-hit deletion (+576), a respawn and the cap. Same in qx471m
+            // knocked him off spot 4, and the chain ran to a zombie-hit deletion (+576), a respawn and the cap. Same in a sim run
             // +241.) A count that DROPS with no splat seen is a view re-entry, not a hit: resync, keep fHitT (right after a
-            // probe it is the probe's 100-hp npc_add: forget fHp). HM_ZOMBIE403C=0 reverts; HM_ZOMBIE403C_TEST=1 logs it.
+            // probe it is the probe's 100-hp npc_add: forget fHp). HM_ZOMBIE_PROBE=0 reverts; HM_ZOMBIE_PROBE_TEST=1 logs it.
             if (e && e.hitCount !== fHits) {
                 const reent = Z403C && e.hitCount < fHits && e.lastHitCycle < 0;
                 if (reent && bot.tickCount - lastProbe <= 15) fHp = -1;
-                if (Z403C_TEST && reent) console.log(`[hm] 403c TEST +${bot.tickCount - t0}: Treus back in view at ${gb.x},${gb.z} (hits ${fHits} -> ${e.hitCount}): not a hit${fHp < 0 ? ' (after a probe: hp reset)' : ''}`);
+                if (Z403C_TEST && reent) console.log(`[hm] TEST +${bot.tickCount - t0}: Treus back in view at ${gb.x},${gb.z} (hits ${fHits} -> ${e.hitCount}): not a hit${fHp < 0 ? ' (after a probe: hp reset)' : ''}`);
                 fHits = e.hitCount; if (!reent) fHitT = bot.tickCount;
             }
             if (e && e.lastHitCycle >= 0) fHp = e.hpCur;
@@ -585,35 +619,35 @@ async function bossFight(bot: SpeedBot, at: (k: string) => void): Promise<void> 
         // Crumble Undead (magic 39) hits him from range and almost always (magicdefence -5, undead=true;
         // crumble_undead.rs2), so no chasing after every hop; melee is the fallback
         const canCast = bot.stat('magic').cur >= 39 && bot.count('chaosrune') >= 1 && bot.count('earthrune') >= 2 && bot.count('airrune') >= 2;
-        // session 11 fix 380 (the hold: one more hit may kill him -> only while he stands solid and still; 15 = crumble max, 35 melee)
-        if (FADE_TEST) { const mx = bot.stat('magic').xp; if (fXp >= 0 && mx !== fXp) console.log(`[hm] 380 TEST cast +${bot.tickCount - t0}: Treus ${fKey} hp ${fHp}, since hit ${bot.tickCount - fHitT} t, since move ${bot.tickCount - fKeyT} t`); fXp = mx; }
+        // (the hold: one more hit may kill him -> only while he stands solid and still; 15 = crumble max, 35 melee)
+        if (FADE_TEST) { const mx = bot.stat('magic').xp; if (fXp >= 0 && mx !== fXp) console.log(`[hm] TEST cast +${bot.tickCount - t0}: Treus ${fKey} hp ${fHp}, since hit ${bot.tickCount - fHitT} t, since move ${bot.tickCount - fKeyT} t`); fXp = mx; }
         if (FADE && gb && (FADE_TEST || (fHp >= 0 && fHp <= (canCast ? 15 : 35))) && bot.tickCount - Math.max(fHitT, fKeyT) < 3) {
-            if (!fHold) { fHold = true; bot.sendRoute([bot.tile()]); bot.queueFlush(); if (FADE_TEST || fHp <= 15) console.log(`[hm] 380 hold +${bot.tickCount - t0}: Treus ${fKey} hp ${fHp}`); }
+            if (!fHold) { fHold = true; bot.sendRoute([bot.tile()]); bot.queueFlush(); if (FADE_TEST || fHp <= 15) console.log(`[hm] hold +${bot.tickCount - t0}: Treus ${fKey} hp ${fHp}`); }
             target = -1; await bot.tick(1); continue;
         }
         fHold = false;
-        // session 11 fix 403 (qx403m / qx432m / qx445m 900-t bails + the qx445m retry DIED): a fatal hit that hops (ai_queue1 runs
+        // (a sim run / a sim run / a sim run 900-t bails + the sim run retry DIED): a fatal hit that hops (ai_queue1 runs
         // before the damage) dies as the faded type (npc_default_death) and boss_move's next npc_delay overwrites that death
         // script's suspension: a ZOMBIE Treus, alive at hp 0; npc_default_damage ignores every hit at hp 0 (npc_combat.rs2:80)
         // until his +1 hp regen (Npc.processRegen, 100 undelayed turns), so our casts only burn runes and hop him, and the first
-        // hit after the regen is a new lethal hit (~half die faded again). r-qx305-463: 39 zombie lives in 121 fights, 7 of the
+        // hit after the regen is a new lethal hit (~half die faded again). r-a sim run: 39 zombie lives in 121 fights, 7 of the
         // 17 respawns (100 hp, +339 t) came from such a zombie hit; fatal splats on spots 4/5 gave stage 9 21/22 times
         // (spots 0-3: 49/93). 403: still up 8 t after an hp-0 splat, no kill text = zombie: off spots 4/5 attack as before for
         // 40 t (free hops), then a 4-t attack window per 15 t; on spot 4/5 hold until the regen is certain (110 t + 5 t per hop),
-        // then strike; free after 260 t. HM_ZOMBIE403=0 reverts; HM_ZOMBIE403_TEST=1 logs every attack / wait switch.
-        // session 11 fix 403c (2/2): an hp-0 splat on spot 4/5 -> the gate from 3 t, not 8 (in qx468m's 3-8 t gap a cast hopped
+        // then strike; free after 260 t. HM_ZOMBIE_WAIT=0 reverts; HM_ZOMBIE_TEST=1 logs every attack / wait switch.
+        // (2/2): an hp-0 splat on spot 4/5 -> the gate from 3 t, not 8 (in a sim run's 3-8 t gap a cast hopped
         // him off spot 4): by then he is dying (kill text ends the loop), deleted, or a zombie that a hit can only move away
         if (ZOMB && gb && fHp === 0 && fHitT >= 0 && bot.tickCount - fHitT >= (Z403C && hmSafe(gb.x, gb.z) ? 3 : 8) && !dead()) {
-            if (zT !== fHitT) { zT = fHitT; zLast = -99; zKeyT = fKeyT; zHops = 0; zGo = true; console.log(`[hm] 403 zombie +${bot.tickCount - t0}: Treus ${fKey} still up ${bot.tickCount - fHitT} t after an hp-0 splat`); }
+            if (zT !== fHitT) { zT = fHitT; zLast = -99; zKeyT = fKeyT; zHops = 0; zGo = true; console.log(`[hm] zombie +${bot.tickCount - t0}: Treus ${fKey} still up ${bot.tickCount - fHitT} t after an hp-0 splat`); }
             if (fKeyT !== zKeyT) { zKeyT = fKeyT; zHops++; }
             const a = bot.tickCount - zT, safe = hmSafe(gb.x, gb.z);
             let go = a >= 260 || (safe ? a >= 110 + 5 * zHops : a < 40);
             if (!go && !safe) { const s = bot.tickCount - zLast; if (s >= 15) zLast = bot.tickCount; go = s >= 15 || s < 4; }
-            if (ZOMB_TEST && go !== zGo) console.log(`[hm] 403 TEST +${bot.tickCount - t0}: ${go ? 'attack' : 'wait'} (age ${a} t, hops ${zHops}, Treus ${fKey}, safe ${safe})`);
+            if (ZOMB_TEST && go !== zGo) console.log(`[hm] TEST +${bot.tickCount - t0}: ${go ? 'attack' : 'wait'} (age ${a} t, hops ${zHops}, Treus ${fKey}, safe ${safe})`);
             zGo = go;
             if (!go) {
                 if (!zStop) { zStop = true; bot.sendRoute([bot.tile()]); bot.queueFlush(); }
-                // fix 403d (proof404 z404b: 11 off-spot windows +434..+602 with 0 casts, REACH silent until the gate freed at 260 t):
+                // (proof404 z404b: 11 off-spot windows +434..+602 with 0 casts, REACH silent until the gate freed at 260 t):
                 // a wait tick must neither count as 'no progress' nor wipe it -> shift progT, so REACH sees only window ticks.
                 progT = Z403D ? progT + 1 : bot.tickCount; target = -1; await bot.tick(1); continue;
             }

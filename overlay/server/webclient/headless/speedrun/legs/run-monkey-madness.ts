@@ -43,7 +43,7 @@ type Item = { name: string; n: number };
 // the runner adapter's phase-2 kit of 10 sharks, legs/qp/route/route-legs.ts mm)
 const ROUTE_PROFILE = process.env.MM_PROFILE === 'route';
 const MM0: Item[] = [...MM_SUPPLY, { name: 'shark', n: ROUTE_PROFILE ? 10 : 12 }, { name: '4doseprayerrestore', n: 4 }, { name: '3doseantipoison', n: 1 }];
-const MMD: Item[] = ROUTE_PROFILE ? [...MM_DEMON_SUPPLY.map(i => i.name === 'shark' ? { ...i, n: 16 } : i.name === 'lawrune' ? { ...i, n: i.n + 2 } : i), { name: '4doseprayerrestore', n: 4 }] : MM_DEMON_SUPPLY;
+const MMD: Item[] = ROUTE_PROFILE ? [...MM_DEMON_SUPPLY.map(i => i.name === 'shark' ? { ...i, n: 16 } : i.name === 'lawrune' ? { ...i, n: i.n + 2 } : i), { name: '4doseprayerrestore', n: 4 }] : [...MM_DEMON_SUPPLY, { name: '4doseprayerrestore', n: 4 }];
 const NARNODE = { x: 2464, z: 9896 };
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -104,7 +104,7 @@ const phaseOf = (s: string | undefined) => { const i = ORDER.indexOf(s ?? 'start
 if (sim) {
     dropAllOf(bot, [...KIT_JUNK, 'airrune', 'waterrune']); await bot.tick(3);   // a fresh account still holds the 18-slot tutorial kit (runes too: 2 slots)
     for (const [v, val] of [['grandtree', 160], ['treequest', 9]] as const) { await bot.cheat(`setvar ${v} ${val}`); await bot.tick(1); }
-    // a mid-level account (the speedrun trainee had att 99 / str 83 / hp 72 / mage 80 / pray 99 / agil 75 but DEFENCE 1, and at
+    // a mid-level account (our test account had att 99 / str 83 / hp 72 / mage 80 / pray 99 / agil 75 but DEFENCE 1, and at
     // defence 1 the atoll's gorillas + archers eat all 10 sharks before chapter 3: defence ~70 is what makes 10 sharks enough)
     if (ROUTE_PROFILE) await localSetup(bot, { stats: { attack: 99, strength: 88, defence: 88, hitpoints: 77, ranged: 68, magic: 94, prayer: 81, agility: 85, crafting: 50, thieving: 78 } });
     else {
@@ -136,8 +136,8 @@ if (P <= 2) {
     await supply('before phase 2', MM0.filter(i => !usedAt[i.name] || at <= ORDER.indexOf(usedAt[i.name]!)));
     await phase('phase 2 (Karamja -> Ape Atoll -> stronghold)', { startAt: P === 2 ? START : 'karamja', stopAt: 'hangar2' });
 }
-// the route adapter drops what phase 3 never uses before its demon kit (route-legs.ts mm, fix 61)
-if (ROUTE_PROFILE) { dropAllOf(bot, ['vial_empty', 'mm_monkey_amulet_mould', 'banana', 'ball_of_wool', 'gold_bar', 'mm_normal_monkey_bones', '1doseantipoison', '2doseantipoison', '3doseantipoison']); await bot.tick(3); }
+// drop what phase 3 never uses, so that the demon kit fits (28 slots)
+{ dropAllOf(bot, ['vial_empty', 'mm_monkey_amulet_mould', 'banana', 'ball_of_wool', 'gold_bar', 'mm_normal_monkey_bones', '1doseantipoison', '2doseantipoison', '3doseantipoison']); await bot.tick(3); }
 await supply('before phase 3', MMD);
 await phase('phase 3 (Jungle Demon -> reward)', { startAt: P === 3 && START ? START : 'hangar2' });
 console.log(`[mm] QUEST COMPLETE in ${bot.tickCount - t0} ticks`);

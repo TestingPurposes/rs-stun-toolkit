@@ -1,0 +1,25 @@
+diff --git a/server/engine/src/engine/script/handlers/InvOps.ts b/server/engine/src/engine/script/handlers/InvOps.ts
+index 6faeb9ebc8ced3d62a822f10d6e578d4eb5ea2ea..52dd79a74ac1e1870ef72e8f0ea118e3d882d06d 100644
+--- a/server/engine/src/engine/script/handlers/InvOps.ts
++++ b/server/engine/src/engine/script/handlers/InvOps.ts
+@@ -17,6 +17,8 @@ import { CategoryTypeValid, check, CoordValid, DurationValid, InvTypeValid, Numb
+ import World from '#/engine/World.js';
+ import { WealthEventType } from '#/server/logger/WealthEventType.js';
+ 
++const SIM_LOG_FULL = Number(process.env.SIM_LOG_FULL ?? -1);
++
+ const InvOps: CommandHandlers = {
+     // inv config
+     [ScriptOpcode.INV_ALLSTOCK]: state => {
+@@ -73,6 +75,11 @@ const InvOps: CommandHandlers = {
+ 
+         const player = state.activePlayer;
+         const overflow = count - player.invAdd(invType.id, objType.id, count);
++        // rs-sdk OFFLINE SIM: SIM_LOG_FULL=<n> (default off) logs every script hand-over that landed on the ground or left at most n free slots
++        if (SIM_LOG_FULL >= 0 && invType.debugname === 'inv') {
++            const free = player.invFreeSpace(invType.id);
++            if (overflow > 0 || free <= SIM_LOG_FULL) console.log(`[full-pack] ${player.username} t${World.currentTick} ${overflow > 0 ? 'GROUND' : 'tight'} ${objType.debugname} x${count} free ${free} at ${player.x},${player.z},${player.level} by ${state.script.name}`);
++        }
+         if (overflow > 0) {
+             if (!objType.stackable || overflow === 1) {
+                 for (let i = 0; i < overflow; i++) {

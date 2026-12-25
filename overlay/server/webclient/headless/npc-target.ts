@@ -18,8 +18,8 @@
 // A name query is not automatically right, and three specific ways it goes wrong are already known:
 //   * `Guard` resolves to **23 DISTINCT IDS** — a brain that fights "Guard" fights twenty-three
 //     different npcs across the map, at different levels, some of which will kill it;
-//   * the hill giant's display name is `Giant`, not "Hill giant" — a `/hill giant/i` query matches
-//     NOTHING and the brain silently finds no targets, which looks exactly like an empty camp;
+//   * display names change with the content (the hill giant was `Giant` on older bases and is `Hill giant`
+//     now) — a query for the wrong one matches NOTHING and the brain silently finds no targets, which looks exactly like an empty camp;
 //   * a type can resolve and still be PLACED ZERO TIMES (npc 26), so a non-empty id list is not
 //     evidence that anything exists to fight.
 // So resolution is paired with a placement census and returns a verdict a caller must look at. The
@@ -113,7 +113,7 @@ export function resolveTarget(pattern: string | RegExp): TargetResolution {
           (unattackable.length ? ` | ⛔ ${unattackable.length} matching type(s) advertise NO 'Attack' op: ${unattackable.map(t => t.id).join(',')}` : '') +
           (live.length > 3 ? ` | ⛔ THIS NAME IS AMBIGUOUS (${live.length} distinct ids) — 'Guard' is 23 of them, at wildly different levels. Narrow the pattern.` : '')
         : types.length === 0
-            ? `⛔ npc-target '${label}' MATCHED NO NPC TYPE AT ALL. Check the DISPLAY name — the hill giant is named 'Giant', not 'Hill giant', and a query that matches nothing looks exactly like an empty camp.`
+            ? `⛔ npc-target '${label}' MATCHED NO NPC TYPE AT ALL. Check the DISPLAY name in the npc configs: a query that matches nothing looks exactly like an empty camp.`
             : `⛔ npc-target '${label}' matched ${types.length} type(s) but NONE is both placed and attackable ` +
               `(unplaced: ${unplaced.map(t => t.id).join(',') || '-'}; unattackable: ${unattackable.map(t => t.id).join(',') || '-'})`;
 

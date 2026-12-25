@@ -1,0 +1,2 @@
+# byte for byte: the installer compares checksums, and the shell scripts need LF
+* -text

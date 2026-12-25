@@ -2,7 +2,7 @@
 // combat block leaves hitpoints short of 99). LOCAL ONLY. Content: scripts/quests/quest_ball/*, area_taverly/boy.rs2.
 //
 // PRECONDITIONS: anywhere a Falador teleport works (runes: law 1, air 3, water 1), pack holds `cheese` x1 and
-//   `leather_gloves` x1 (the cellar gate shocks bare hands), prayer > 0 (Protect from Melee for the fight; the trainee
+//   `leather_gloves` x1 (the cellar gate shocks bare hands), prayer > 0 (Protect from Melee for the fight; the account
 //   comes from the Waterfall at hp ~10, def 1, att/str 83 — unarmed punches kill the four forms, 144 hp in total).
 // EXIT STATE: next to the boy in Taverley (2928,3456), hitpoints +158,125 xp, quest points +4.
 // STEPS (state machine; each step re-checked every pass, so a witch catch only repeats what it undid):
@@ -14,13 +14,14 @@
 // the shed key + ball (and resets the quest to "started" unless the diary was read after the back door unlocked).
 import { startEatWatch } from './k-mcannon-quest.js';
 import { SpeedBot, objId, objDebugName, cheb } from '../core.js';
-import { nav, npc, npcsOf, opNpcGo, drive, inDialog, log, trace, walkOp, tele, locAt, opLocGo, useOnLocGo, pickupGo, qp, dismiss, msgsSince, type Tile } from './q-lib.js';
+import { nav, npc, npcsOf, opNpcGo, drive, inDialog, log, logRoute, trace, walkOp, tele, locAt, opLocGo, useOnLocGo, pickupGo, qp, dismiss, msgsSince, type Tile } from './q-lib.js';
 import { isResuming, journalStage, failHook } from './qp/journal.js';
 
-// 2 cheese: a witch catch resets the mouse step. 1 prayer potion: the trainee reaches the shed fight with hitpoints LEVEL 10 and
+// 4 cheese: a witch catch resets the mouse step, and the route retries the leg up to 3x, each try dropping one at the mouse
+// hole (2 can run out by the 3rd try). 1 prayer potion: the account reaches the shed fight with hitpoints LEVEL 10 and
 // prayer 0 (every run so far), so Protect from Melee never went up; R25, A6 and TJ1 died there. A dose before the fight
 // (~31 points at prayer 99) keeps it up; more doses as it runs low.
-export const WITCHHOUSE_SUPPLY = [{ name: 'cheese', n: 2 }, { name: 'leather_gloves', n: 1 }, { name: '4doseprayerrestore', n: 1 }];
+export const WITCHHOUSE_SUPPLY = [{ name: 'cheese', n: 4 }, { name: 'leather_gloves', n: 1 }, { name: '4doseprayerrestore', n: 1 }];
 const BOY = 895, WITCH = 896, RAT = 901, FORMS = [897, 898, 899, 900];
 const BOY_AT = { x: 2928, z: 3456 }, CAUGHT_AT = { x: 2929, z: 3456 };
 const POT = () => locAt(2867, 2900, 3474), FRONT = () => locAt(2861, 2901, 3473), BACK = () => locAt(2862, 2901, 3465);
@@ -36,7 +37,9 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
     await nav();
     const t0 = bot.tickCount, m: Record<string, number | boolean> = {};
     if (o.verbose) trace(bot, t0);
-    const at = (s: string) => { m[s] = bot.tickCount - t0; if (o.verbose) log(bot, t0, `${s} pos=${JSON.stringify(bot.tile())} hp=${bot.stat('hitpoints').cur}`); failHook(`wh:${s}`); };
+    // [wh] lines go to the route log too (logRoute; log() = stdout only)
+    const wh = (s: string) => logRoute(bot, t0, `[wh] ${s}`);
+    const at = (s: string) => { m[s] = bot.tickCount - t0; if (o.verbose) wh(`${s} pos=${JSON.stringify(bot.tile())} hp=${bot.stat('hitpoints').cur}`); failHook(`wh:${s}`); };
     const qp0 = qp(bot), maxTicks = o.maxTicks ?? 2500;
     const seen = new Set<string>();   // quest milestones from game messages (the quest varp is not transmitted)
     let since = bot.tickCount;   // messages only count after the last reset (a witch catch undoes the back door)
@@ -64,9 +67,13 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
     };
     // walk to the stand tile (core walkTo: navgrid + door opener), THEN the op, then wait for its effect. walkOp's
     // route-with-op re-sent the op every tick inside this house and the server discarded them all (WH1-WH4 stalls).
-    const step = async (label: string, dest: Tile, op: () => void | boolean, done: () => boolean, maxT = 120, level?: number) => {
+    // fix wh-resume: a step that fails WH_STEP_FAILS (8) times in a row throws (live: the cupboard op failed every pass for
+    // 2,400 t because the magnet sat in the BANK; obj_gettotal counts the bank, quest_ball.rs2:67). The route retries/stops.
+    const fails = new Map<string, number>(), FAILS_MAX = Number(process.env.WH_STEP_FAILS ?? 8);
+    const failed = (label: string) => { const n = (fails.get(label) ?? 0) + 1; fails.set(label, n); if (n >= FAILS_MAX) throw new Error(`witchhouse: step ${label} made no progress ${n}x at ${JSON.stringify(bot.tile())}`); };
+    const step = async (label: string, dest: Tile, op: () => unknown, done: () => boolean, maxT = 120, level?: number) => {
         dismiss(bot);
-        if (done()) { at(label); return true; }
+        if (done()) { fails.delete(label); at(label); return true; }
         for (let k = 0; k < 3 && (cheb(bot.tile(), dest) > 0 || bot.minusedlevel !== (level ?? bot.minusedlevel)); k++) {
             const w = await bot.walkTo(dest.x, dest.z, { level: level ?? bot.minusedlevel, near: 0, maxTicks: maxT, log: !!process.env.WH_LOG });
             if (cheb(bot.tile(), dest) === 0) break;
@@ -78,7 +85,7 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
                 const [l, x, z] = key.split(',').map(Number);
                 if (l === bot.minusedlevel && Math.max(Math.abs(x! - me.x), Math.abs(z! - me.z)) <= 1) { bot.opLoc(x!, z!, id, 1); bot.queueFlush(); await bot.tick(3); closed = true; m.doorsClosed = ((m.doorsClosed as number) ?? 0) + 1; break; }
             }
-            if (!closed && !w.ok) { if (o.verbose) log(bot, t0, `${label}: walk failed ${JSON.stringify(w)}`); return false; }
+            if (!closed && !w.ok) { wh(`${label}: walk failed ${JSON.stringify(w)}`); failed(label); return false; }
         }
         for (let k = 0; k < 3 && !done(); k++) {
             const r = op(); if (r === false) break;
@@ -86,7 +93,7 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
             await drive(bot, () => !inDialog(bot) || done(), [/.*/], 6);
         }
         const ok = done();
-        if (ok) at(label); else if (o.verbose) log(bot, t0, `${label}: op had no effect at ${JSON.stringify(bot.tile())}`);
+        if (ok) { fails.delete(label); at(label); } else { wh(`${label}: op had no effect at ${JSON.stringify(bot.tile())}`); failed(label); }
         return ok;
     };
     // GARDEN LOOP (navgrid, WH20): back door (2901,3465) -> x 2901 column -> z 3460 corridor -> x 2933 column -> z 3466
@@ -178,27 +185,66 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
         await waitWitch(westOk, 'west-col');
         await step('back-door', { x: 2901, z: 3466 }, () => opLocGo(bot, BACK(), 1, { x: 2901, z: 3466 }), () => inGarden(), 40);
     };
-    // session 11 (so the route may retry Witch's House): the milestones the state machine learns from game messages ('started',
+    // (so the route may retry Witch's House): the milestones the state machine learns from game messages ('started',
     // 'backdoor', 'defeated') are lost with a failed attempt; on a retry read them from the quest JOURNAL (ball_journal.rs2:
     // the open task names the stage; a witch catch already reset 'mouse door unlocked' server-side). WH_RESUME=0 = as before.
-    if (isResuming(bot) && process.env.WH_RESUME !== '0') {
+    // fix wh-resume: a NEW route process (--existing relaunch after a 'cheese x2' park) is not a route
+    // retry, so isResuming() was false and the module assumed a fresh quest. Now the journal is read on EVERY attempt (~3 t;
+    // WH_JOURNAL_ALWAYS=0 = only on route retries, as before): the stage comes from the quest varp, not the route's assumption.
+    let S = -1;
+    if ((isResuming(bot) || process.env.WH_JOURNAL_ALWAYS !== '0') && process.env.WH_RESUME !== '0') {
         if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
-        const S = await journalStage<number>(bot, 'ball', [
+        S = await journalStage<number>(bot, 'ball', [
             [/QUEST COMPLETE/i, 5], [/shapeshifter\s+is dead/i, 4], [/how to unlock the back door/i, 3],
             [/found a\s+magnet\s+in a cupboard/i, 2], [/find a way into the\s+garden/i, 1],
-        ], 0, s2 => log(bot, t0, `[wh] ${s2}`));
+        ], 0, s2 => wh(s2));
         if (S === 5) { m.ok = true; m.resumed = true; return m; }
         if (S >= 1) started = true;
         if (S >= 3) seen.add('backdoor');
         if (S >= 4) seen.add('defeated');
         m.resumeStage = S;
-        log(bot, t0, `[wh] resume at stage ${S} (started ${started}, ${[...seen].join(',') || '-'}; magnet ${bot.count(MAGNET)}, key ${bot.count(KEY)}, shed key ${bot.count(SHEDKEY)}, ball ${bot.count(BALL)}, cheese ${bot.count(CHEESE)})`);
+        wh(`resume at stage ${S} (started ${started}, ${[...seen].join(',') || '-'}; magnet ${bot.count(MAGNET)}, key ${bot.count(KEY)}, shed key ${bot.count(SHEDKEY)}, ball ${bot.count(BALL)}, cheese ${bot.count(CHEESE)}; bank: magnet ${bot.bankCount(MAGNET)}, shed key ${bot.bankCount(SHEDKEY)})`);
     }
+    // THE CUPBOARD WEDGE: the cupboard (quest_ball.rs2:67) and the fountain (:163) hand out the magnet / shed key only when the
+    // player has none ANYWHERE (obj_gettotal = pack + bank + worn). A parked attempt's magnet was deposited by a later bank
+    // visit, so the cupboard said "You don't find anything interesting" forever (2 x 2,400 t at its stand tile 2899,9873).
+    // So: an item the quest still needs that sits in the bank is withdrawn at Falador west (near the teleport landing).
+    const FALA_W = { x: 2946, z: 3369 };
+    let fetches = 0;
+    const bankFetch = async (names: number[], why: string) => {
+        if (++fetches > 3) throw new Error(`witchhouse: bank fetch #${fetches} (${why}) - giving up`);
+        wh(`bank fetch (${why}): ${names.map(objDebugName).join(',')} from falador-w`);
+        const w = await bot.walkTo(FALA_W.x, FALA_W.z, { level: 0, near: 2, maxTicks: 400 });
+        if (cheb(bot.tile(), FALA_W) > 6) throw new Error(`witchhouse: walk to falador-w bank failed ${JSON.stringify(w)} at ${JSON.stringify(bot.tile())}`);
+        const ob = await bot.openBank({ radius: 10 });
+        if (!ob.ok) throw new Error(`witchhouse: falador-w bank did not open (${ob.message})`);
+        await bot.tick(1);
+        for (const id of names) {
+            if (bot.count(id) > 0) continue;
+            if (bot.bankCount(id) <= 0) { wh(`bank fetch: no ${objDebugName(id)} in the bank either`); continue; }
+            if (bot.free() <= 0) throw new Error(`witchhouse: pack full, cannot withdraw ${objDebugName(id)}`);
+            await bot.withdraw(id, 1); await bot.until(() => bot.count(id) > 0, 3);
+        }
+        bot.closeBank(); bot.queueFlush(); await bot.tick(1);
+        wh(`bank fetch done: magnet ${bot.count(MAGNET)}, shed key ${bot.count(SHEDKEY)}`);
+        m.bankFetch = fetches;
+    };
+    // the quest-held items a stage still needs: stage 2 (magnet found, mouse not done) the magnet; stage 3 (back door open,
+    // forms alive) the shed key. A held one is fine; else the bank's (known from the route's bank visit), or the cupboard /
+    // fountain refusal below (= it must be in the bank).
+    const wantFromBank = (): number[] => {
+        const w: number[] = [];
+        if (!seen.has('backdoor') && !bot.count(MAGNET) && (S === 2 || bot.bankCount(MAGNET) > 0)) w.push(MAGNET);
+        if (seen.has('backdoor') && !seen.has('defeated') && !bot.count(SHEDKEY) && bot.bankCount(SHEDKEY) > 0) w.push(SHEDKEY);
+        return w;
+    };
+    let pendingFetch: number[] = [];
     if (o.teleport ?? true) {
         const tr = await tele(bot, 'falador_teleport');
         if (!tr.ok) throw new Error(`falador teleport failed at ${JSON.stringify(bot.pos())}`);
         at('tele');
     }
+    { const w0 = wantFromBank(); if (w0.length) await bankFetch(w0, `stage ${S}, held by the bank`); }
     while (qp(bot) === qp0 && bot.tickCount - t0 < maxTicks) {
         mark(); if (bot.tickCount === lastIter) await bot.tick(1); lastIter = bot.tickCount;   // never spin without a tick (WH14 logged 138M lines)
         // witch catch: we were in the garden and now stand at her drop-off point -> quest back to "started" (back door
@@ -207,6 +253,17 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
             onCaught();   // the catch only resets 'mouse door unlocked' (witch.rs2)
         }
         wasGarden = inGarden();
+        // 0. an item the cupboard/fountain refused because the bank holds it: out of the house, then the bank
+        if (pendingFetch.length) {
+            if (inCellar()) {
+                if (bot.tile().x <= 2902) { await step('gate-out', { x: 2902, z: 9873 }, () => { bot.opLoc(2902, 9873, 2866, 1); bot.queueFlush(); }, () => bot.tile().x >= 2903, 30); continue; }
+                await step('ladder-up', { x: 2907, z: 9875 }, () => opLocGo(bot, LADDER_UP(), 1), () => !inCellar(), 30); continue;
+            }
+            if (inGarden()) { await gardenHop('backdoor'); continue; }
+            if (inHouse()) { await step('front-out', { x: 2901, z: 3473 }, () => opLocGo(bot, FRONT(), 1, { x: 2901, z: 3473 }), () => !inHouse(), 30); continue; }
+            const pf = pendingFetch; pendingFetch = [];
+            await bankFetch(pf, 'refused in-game'); continue;
+        }
         // 1. the boy: start, or hand the ball in
         if (!started || bot.count(BALL)) {
             if (bot.count(BALL) && (inGarden() || inHouse())) {
@@ -233,7 +290,9 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
             if (bot.count(GLOVES) && !bot.isWorn(GLOVES)) { bot.opHeld2(GLOVES, bot.slot(GLOVES)); bot.queueFlush(); await bot.tick(1); }
             if (bot.tile().x > 2902) { await step('gate-in', { x: 2903, z: 9873 }, () => { bot.opLoc(2902, 9873, 2866, 1); bot.queueFlush(); }, () => bot.tile().x <= 2902, 30); continue; }   // the gate puts you ON its tile (2902)
             // the opened cupboard (2869) is a dynamic loc (loc_change), not in the static scene: op it by id
-            await step('cupboard', { x: 2899, z: 9873 }, () => { const open = bot.liveLocs.get(`0,2898,9873`) === 2869; bot.opLoc(2898, 9873, open ? 2869 : 2868, 1); bot.queueFlush(); }, () => bot.count(MAGNET) > 0, 20);
+            const tc = bot.tickCount;
+            const got = await step('cupboard', { x: 2899, z: 9873 }, () => { const open = bot.liveLocs.get(`0,2898,9873`) === 2869; bot.opLoc(2898, 9873, open ? 2869 : 2868, 1); bot.queueFlush(); }, () => bot.count(MAGNET) > 0, 20);
+            if (!got && msgsSince(bot, tc).some(t => /don't find anything interesting/i.test(t))) { wh('cupboard: "nothing interesting" = the magnet is in the bank'); pendingFetch = [MAGNET]; }
             continue;
         }
         // 4. cheese on the mouse hole, magnet on the mouse: the back door unlocks
@@ -242,11 +301,17 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
                 if (bot.tile().x <= 2902) { await step('gate-out', { x: 2902, z: 9873 }, () => { bot.opLoc(2902, 9873, 2866, 1); bot.queueFlush(); }, () => bot.tile().x >= 2903, 30); continue; }   // gate = wall on the EAST edge of (2902,9873) (shape 0, angle 2): op it from ON that tile ('I can't reach that!' from 2901)
                 await step('ladder-up', { x: 2907, z: 9875 }, () => opLocGo(bot, LADDER_UP(), 1), () => !inCellar(), 30); continue;
             }
+            // resume with the magnet held but standing outside (a relaunch: the key + magnet came back, the fresh path
+            // only enters the house in step 3): the mouse hole is inside, behind the locked front door -> in with the key first
+            if (!inHouse() && !inGarden()) { await step('front-door', { x: 2900, z: 3473 }, () => useOnLocGo(bot, KEY, FRONT(), { x: 2900, z: 3473 }), () => inHouse(), 40); continue; }
             const rat = npc(bot, RAT);
             if (!rat) {
-                if (!bot.count(CHEESE)) throw new Error('witchhouse: out of cheese');
+                if (!bot.count(CHEESE)) { wh(`out of cheese (magnet ${bot.count(MAGNET)}, key ${bot.count(KEY)})`); throw new Error('witchhouse: out of cheese'); }
                 const c0 = bot.count(CHEESE);
-                await step('cheese', { x: 2902, z: 3467 }, () => { bot.dropItem(CHEESE, bot.slot(CHEESE)); bot.queueFlush(); }, () => bot.count(CHEESE) < c0, 30);
+                // drop ONLY inside the mouse zone (x 2901-2903, z 3466-3467, inside the house): sim whc11 resumed outside, the walker
+                // stopped at (2899,3467) beyond the west wall and both cheese were dropped there ('out of cheese', as a bot live)
+                const inZone = () => { const t = bot.tile(); return inHouse() && t.x >= 2901 && t.x <= 2903 && t.z >= 3466 && t.z <= 3467; };
+                await step('cheese', { x: 2902, z: 3467 }, () => { if (!inZone()) return false; bot.dropItem(CHEESE, bot.slot(CHEESE)); bot.queueFlush(); }, () => bot.count(CHEESE) < c0, 30);
                 await bot.until(() => !!npc(bot, RAT), 4); await drive(bot, () => !inDialog(bot), [/.*/], 6);
                 continue;
             }
@@ -263,7 +328,9 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
         if (!bot.count(SHEDKEY) && !seen.has('defeated')) {
             if (!inGarden()) { await enterGarden(); continue; }
             if (cheb(bot.tile(), FN) > 1) { await gardenHop('fountain'); continue; }
-            await step('fountain', FN, () => opLocGo(bot, FOUNTAIN(), 2), () => bot.count(SHEDKEY) > 0, 30);
+            const tf = bot.tickCount;
+            const gotK = await step('fountain', FN, () => opLocGo(bot, FOUNTAIN(), 2), () => bot.count(SHEDKEY) > 0, 30);
+            if (!gotK && msgsSince(bot, tf).some(t => /nothing in the fountain/i.test(t))) { wh('fountain: "nothing in the fountain" = the shed key is in the bank'); pendingFetch = [SHEDKEY]; }
             m.fountain = true; continue;
         }
         // 6. shed (witch west) + the four forms
@@ -287,7 +354,7 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
             }
             if (o.verbose) log(bot, t0, `shed fight: protect ${bot.isPrayerActive('protectfrommelee')} prayer ${bot.stat('prayer').cur}`);
             let target = -1, lastOp = -99, lastSip = bot.tickCount;
-            // session 11 fix 334 (qx110p: witchhouse FAILED 2,642 t): the wolf died at engine t8600 inside a 4 t reconnect (drop
+            // (witchhouse FAILED 2,642 t): the wolf died at engine t8600 inside a 4 t reconnect (drop
             // at engine 8598), so 'You finally kill the shapeshifter once and for all' (witches_experiement.rs2:47) never arrived
             // and this loop waited out 400 t again and again with no form left, up to maxTicks. The forms chain in the same tick
             // (npc_del + npc_add, witches_experiement.rs2:3-30): seen a form, then none for 6 t = the chain ended -> ask the
@@ -306,7 +373,7 @@ export async function witchHouseLeg(bot: SpeedBot, o: { verbose?: boolean; maxTi
             }
             bot.deactivatePrayer('protectfrommelee'); bot.queueFlush(); stopEat();
             if (formsGone && !seen.has('defeated')) {
-                const S = await journalStage<number>(bot, 'ball', [[/QUEST COMPLETE/i, 5], [/shapeshifter\s+is dead/i, 4]], 0, s2 => log(bot, t0, `[wh] 334: ${s2}`));
+                const S = await journalStage<number>(bot, 'ball', [[/QUEST COMPLETE/i, 5], [/shapeshifter\s+is dead/i, 4]], 0, s2 => log(bot, t0, `[wh] ${s2}`));
                 if (S >= 4) seen.add('defeated');
             }
             at('defeated'); continue;

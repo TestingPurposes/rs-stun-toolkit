@@ -1,12 +1,12 @@
 diff --git a/server/vendor/rsmod-pathfinder/rsmod-pathfinder.js b/server/vendor/rsmod-pathfinder/rsmod-pathfinder.js
-index 4f4033fd77ea94a7c89caa22aeef4de28f53497e..29933bea34bdec94cf1bb1687684470346de0727 100644
+index 4f4033fd77ea94a7c89caa22aeef4de28f53497e..f2f4a2d2b64bb57aed4bfd781f46178bae341c77 100644
 --- a/server/vendor/rsmod-pathfinder/rsmod-pathfinder.js
 +++ b/server/vendor/rsmod-pathfinder/rsmod-pathfinder.js
 @@ -553,3 +553,67 @@ module.exports.__wasm = wasm;
  
  wasm.__wbindgen_start();
  
-+// ---- our private repo WASM TRAP GUARD --------------------------------
++// ---- toolkit: wasm trap guard --------------------------------
 +// A wasm trap never unwinds the shadow stack: __stack_pointer stays ~240 B lower after every trap, so a run of
 +// traps (live: a failed memory.grow, "Unreachable code") exhausts the 1 MB stack after ~4,370 of them and from then
 +// on EVERY call is "Out of bounds memory access", forever, even once memory is free again. The only cure is a

@@ -56,7 +56,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     } finally { dw.stop(); bot.holdDialogs = false; }
 }
 
-/** itgronigen_journal.rs2 -> %itgronigen step (0 not started .. 6 sent to the dome, 7 complete), latest first (session 10) */
+/** itgronigen_journal.rs2 -> %itgronigen step (0 not started .. 6 sent to the dome, 7 complete), latest first */
 const OBS_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 7], [/has gone ahead to the Observatory/i, 6], [/Fine by me!/i, 5], [/1 lens mould/i, 4],
     [/1 molten glass/i, 3], [/1 bronze bar/i, 2], [/3 wooden planks/i, 1], [/I can start this quest/i, 0],
@@ -65,7 +65,7 @@ const OBS_STAGES: Array<[RegExp, number]> = [
 async function body(c: Ctx, dead: () => boolean): Promise<void> {
     const bot = c.bot;
     const need = (ok: boolean, label: string) => { if (dead()) fail(c, `${label} (DIED)`); if (!ok) fail(c, label); failHook(label); };
-    // session 10: on a retry / resume, the professor's stage from the quest JOURNAL; the hand-ins (and the supply check) behind
+    // on a retry / resume, the professor's stage from the quest JOURNAL; the hand-ins (and the supply check) behind
     // it are skipped, the dungeon too once the lens is made. 0 on a fresh attempt. OBS_RESUME=0 reverts.
     let st = 0;
     if (isResuming(bot) && process.env.OBS_RESUME !== '0') {

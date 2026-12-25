@@ -8,7 +8,7 @@
 //   1. THE SLOT LEAK (the cake-husk precedent). A multi-stage consumable we only half-handled filled 28
 //      slots, and a FULL backpack makes the engine throw fresh loot ON THE FLOOR. Bones are
 //      the same shape: 18 buryable ids, none stackable, plus 18 unburyable LOOKALIKES (cert_* notes carry
-//      the base item's NAME, and mm_* decoys show a "Bury" option that does nothing). A name-matching bot
+//      the base item's NAME, and mm_* look-alikes show a "Bury" option that does nothing). A name-matching bot
 //      leaks slots forever and looks fine.
 //   2. THE STYLE-BEFORE-WIELD BUG. IfButtonHandler rejects the attack-style click unless the component is
 //      visible, and the combat tab is only bound to the weapon's style interface once a weapon of that
@@ -81,7 +81,7 @@ describe('build item 1 — the bury table itself (enumerated from source, not fr
         expect(BURYABLE_BONES.get(536)).toBe(720);         // dragon_bones
         expect(BURYABLE_BONES.get(2530)).toBe(45);         // newbiebones (own trigger)
     });
-    test('the notes and the mm_* decoys are BLACKLISTED, never buryable', () => {
+    test('the notes and the mm_* look-alikes are BLACKLISTED, never buryable', () => {
         // cert_* = id+1 and inherits the base NAME (ObjType.ts:308) with no iop -> OpHeldHandler drops the
         // packet. mm_* ninja/gorilla/zombie bones sit in category=6, so `_bones` never fires.
         for (const id of [CERT_BIG_BONES, 527, 3184, MM_DECOY, 3179]) {
@@ -157,7 +157,7 @@ describe('build item 1 — take then bury', () => {
         const ticks = await h!.run(8);
         expect(of(ticks, 'opheld').filter(a => a.op === ClientProt.OPHELD1).length).toBe(0);   // zero pointless buries
         expect(bot.bonesHeld()).toBe(0);
-        expect(bot.boneNotesHeld()).toBe(6);                                    // 5 notes + 1 decoy, VISIBLE
+        expect(bot.boneNotesHeld()).toBe(6);
         expect(of(ticks, 'opnpc').filter(a => a.op === 2).length).toBeGreaterThan(0);   // and it keeps fighting
     });
 
@@ -276,7 +276,6 @@ describe('build item 2 — attack style, food threshold, spare weapon', () => {
         expect(bot.styleConfirmed).toBe(true);
         expect(bot.styleFailed).toBe(false);
 
-        // ...and the re-arm is still real: drop com_mode the way a RELOG does (SCOPE_TEMP -> 0) and the
         // bot must notice and re-select. This is the case the old assertion was reaching for.
         // (queueVarp is a PRE packet, so the bot sees com_mode=0 on the very next tick and reacts on
         // that same tick — the window must include it.)

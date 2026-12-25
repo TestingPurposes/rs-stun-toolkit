@@ -223,7 +223,7 @@ describe('driveGearBuy', () => {
         let done: boolean | null = null;
         driveGearBuy(b, { npc: 551, at, buy: 1301 }, { shouldStop: () => false, log: (s: string) => console.log("[gbtest] " + s) }).then(v => { done = v; });
         for (let i = 0; i < 2000 && done === null; i++) { await h.tick(); await new Promise(r => setTimeout(r, 25)); }   // the driver sleeps in real time
-        expect(done).toBe(true);
+        expect(done as boolean | null).toBe(true);
         expect(b.countOf(1301)).toBe(0);                                   // left the pack ...
         expect(world.playersByIndex.get(27)!.worn.get('rhand')?.id).toBe(1301);   // ... into the worn slot (server side)
         expect(b.countOf(SUP_OBJ.COINS)).toBe(5000 - 3200);

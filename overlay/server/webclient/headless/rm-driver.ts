@@ -19,12 +19,12 @@ const BASEMENT_STEPS = new Set([1, 4]);   // steps whose NPC (Sedridor) is in th
 // the wedge rungs to open:
 //   - Lumbridge castle front door (1516/1519 @3217,3218-3219, angle west): open, its leaves stand on (3216,3218)
 //     with a SOUTH wall and on (3216,3219) with a NORTH wall. The planned step (3216,3218)->(3216,3217) is refused:
-//     acct12 sat 25 min on (3216,3218) re-planning the same route (sim seed 33 reproduces it).
+//     a bot sits on (3216,3218) re-planning the same route (sim seed 33).
 //   - Lumbridge castle door 1536 @3215,3211 (angle north): open, its leaf stands on (3215,3212) with an EAST wall.
 //   - Duke Horacio's room door 1536 @3207,3222 L1 (angle east): open, its leaf stands on (3208,3222) with a SOUTH wall,
 //     so leaving the Duke (3208,3221)->(3208,3222) is refused (sim seed 33: escapeCastle wedged there 250 ticks).
 //   - Sedridor's room door 1530 @3108,9570 (angle west): open, its leaf stands on (3107,9570) with a NORTH wall, so
-//     (3106,9571)/(3107,9571)->(3107,9570) is refused (acct13 ended parked on (3107,9571)).
+//     (3106,9571)/(3107,9571)->(3107,9570) is refused (a bot ended parked on (3107,9571)).
 // Walling those edges permanently costs nothing: each has a same-length detour one tile over, which also serves
 // when the door is closed (the wedge rung then opens it from the detour tile). Directed blocks on the shared rsmod
 // map (navgrid + rsmod honour them; edge-blocks re-applies them after any re-init). Idempotent.
@@ -183,7 +183,7 @@ async function driveRuneMysteriesInner(bot: any, o: RmDriveOpts): Promise<boolea
         console.log(`[rm-auto] starting on the Al Kharid side @ (${pos()}) — walking to Varrock East first (no toll)`);
         bot.travelEnabled = false;
         // Near the toll gate the planner routes Varrock-ward THROUGH the gate (shortest) and wedges "TOLL-BROKE"
-        // ( runs starting at (3268,3227)). Go east to the fire-ruins stand first — from there the route north
+        // (runs starting at (3268,3227)). Go east to the fire-ruins stand first — from there the route north
         // is the toll-free solo route.
         if (bot.tile().x < 3300) {
             (bot as any).startMultiTravel(0, 3312, 3253);
@@ -226,7 +226,7 @@ async function driveRuneMysteriesInner(bot: any, o: RmDriveOpts): Promise<boolea
         if (z() > 9000 && !BASEMENT_STEPS.has(s) && !(bot as any).done) {
             console.log(`[rm-auto] step ${s} is a SURFACE step but we are in the basement @ (${pos()}) — direct ladder climb`);
             bot.travelEnabled = false;
-            await climbOutOfBasement(bot, 30);   // also leaves Sedridor's room by its door (acct13 parked on 3107,9571)
+            await climbOutOfBasement(bot, 30);   // also leaves Sedridor's room by its door
             bot.travelEnabled = true;
             (bot as any).phase = 'travel'; (bot as any).mlStarted = false; (bot as any).attemptSince = -1;
             console.log(`[rm-auto]   direct climb ${z() < 9000 ? 'OK' : 'FAILED'} @ (${pos()})`);
@@ -299,8 +299,8 @@ const inSedridorRoom = (t: { x: number; z: number }) => t.x >= 3100 && t.x <= 31
 const SED_DOOR = { x: 3108, z: 9570, closed: 1530, inside: { x: 3107, z: 9570 } };
 
 /** Direct climb out of the wizard basement from (3104,9576) (ladder 2148 @3103,9576 — see the loop above).
- *  From inside Sedridor's room it first walks to the door's inside tile (3107,9570) and steps out east. acct13 (live)
- *  and probe-rm-basement.ts (sim, door OPEN, from 3107,9571): the open leaf on (3107,9570) walls its north side, the
+ *  From inside Sedridor's room it first walks to the door's inside tile (3107,9570) and steps out east (the sim 
+ *  with the door OPEN, from 3107,9571): the open leaf on (3107,9570) walls its north side, the
  *  planner did not know, the walk parked on (3107,9571), and the launcher's OPLOC of the CLOSED id 1530 was an id miss
  *  on the open door (ACK-NOACK-OPLOC) — underground for good. The leaf wall is now on the map (RM_OPEN_LEAF_WALLS), so
  *  the walk goes round by (3106,9570); a CLOSED door (it swings shut 500 ticks after it was opened) is opped from

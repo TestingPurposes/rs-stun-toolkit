@@ -47,7 +47,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
     return runQuest(bot, QUEST, async st => {
         await nav();
         const has = (n: string) => bot.count(n) > 0;
-        // session 10: on a retry / resume, the contest stage from the quest JOURNAL (fishingcompo_journal.rs2) + the items held:
+        // on a retry / resume, the contest stage from the quest JOURNAL (fishingcompo_journal.rs2) + the items held:
         // the steps behind them are skipped. 0 on a fresh attempt. FISHC_RESUME=0 reverts.
         const at = (k: string) => { st.at(k); failHook(k); };
         let js = 0;   // 1 pass, 2 entered (the garlic spot), 3 won
@@ -88,35 +88,35 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         // wall decoration (shape 5) on the pipe tile's own edge: stand on its tile (from the next tile the OPLOCU is dropped)
         if (!(js >= 1 && !has('garlic')) && !(await useOnLocUntil(bot, 'garlic', pipe, () => !has('garlic') && heard(bot, /stash the garlic/, t), { maxTicks: 60, every: 6, stand: { x: 2638, z: 3446 } }))) fail(bot, 'garlic pipe');
         t = bot.tickCount;
-        // session 11 fix 377b (qx268m 'Bonzo entry' twice -> STOPPED: try 1 paid + stashed, but move_hemenster_pipe finds the
+        // ('Bonzo entry' twice -> STOPPED: try 1 paid + stashed, but move_hemenster_pipe finds the
         // Sinister Stranger only within 8 tiles of US (quest_fishingcompo.rs2:97; he wanders +-5 around 2637,3440, we talk from
         // 2642,3439) -> no spot, %fishingcompo stays 1; try 2 re-stashed the re-withdrawn garlic with the fee paid -> %fishingcompo 3
         // at once (rs2:90-93), so Bonzo only asks 'how are you doing' (bonzo.rs2:9-11,47-51)). Accept that answer; paid but no
         // spot -> click the Sinister spot from beside him: in_hemenster_comp re-runs bonzo_set_places from there
-        // (hemenster_fishing.rs2:110-114). FC_377B=0 reverts. TEST: FC_377B_TEST=1 closes Bonzo's dialog after the fee, before
+        // (hemenster_fishing.rs2:110-114). FC_PAID_SPOT=0 reverts. TEST: FC_PAID_SPOT_TEST=1 closes Bonzo's dialog after the fee, before
         // the spot (= try 1's state); =2 also fails the attempt (the route retry = try 2's path).
-        const fix377b = process.env.FC_377B !== '0', test377 = !isResuming(bot) ? process.env.FC_377B_TEST : undefined;
+        const fix377b = process.env.FC_PAID_SPOT !== '0', test377 = !isResuming(bot) ? process.env.FC_PAID_SPOT_TEST : undefined;
         const placed = () => heard(bot, /beside the pipes|take the area by the pipes/, t) || (fix377b && heard(bot, /still be able to find a bigger fish/, t));
         const paid = () => heard(bot, /nearly everyone is in their place/, t);
         if (js < 2) {
             await talkNpc(bot, BONZO, { x: 2641, z: 3439 }, [/^I'll enter the competition please/], () => placed() || (!!test377 && paid()), { label: 'bonzo1' });
             if (test377 && paid() && !placed()) {
                 bot.closeModal(); bot.queueFlush(); await bot.tick(1);
-                console.log(`[fc] 377b TEST ${test377}: closed Bonzo after the fee, before the spot (%fishingcompo 1)`);
-                if (test377 === '2') fail(bot, 'Bonzo entry (377b TEST 2)');
+                console.log(`[fc] TEST ${test377}: closed Bonzo after the fee, before the spot (%fishingcompo 1)`);
+                if (test377 === '2') fail(bot, 'Bonzo entry (TEST 2)');
             }
             if (!placed()) {
                 if (!fix377b || !paid()) fail(bot, 'Bonzo entry');
                 for (let k = 0; k < 6 && !placed(); k++) {
                     checkAlive(bot);
-                    if (inDialog(bot)) { await chat(bot, [], () => placed() || !inDialog(bot), { label: 'fc 377b spot', maxTicks: 30 }); continue; }
+                    if (inDialog(bot)) { await chat(bot, [], () => placed() || !inDialog(bot), { label: 'fc spot', maxTicks: 30 }); continue; }
                     const s = npc(bot, SINISTER_SPOT);
                     if (!s) { await bot.tick(2); continue; }
                     opNpcGo(bot, s, 1);
                     await bot.until(() => inDialog(bot) || placed(), 15);
                 }
-                console.log(`[fc] fix 377b: paid, no spot from Bonzo -> Sinister spot: ${placed() ? 'pipes assigned' : 'still none'}`);
-                if (!placed()) fail(bot, 'Bonzo entry (377b: paid, no spot)');
+                console.log(`[fc] paid, no spot from Bonzo -> Sinister spot: ${placed() ? 'pipes assigned' : 'still none'}`);
+                if (!placed()) fail(bot, 'Bonzo entry (paid, no spot)');
             }
         }
         if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); }

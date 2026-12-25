@@ -32,6 +32,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 // =====================================================================================================================
 export const DP_OBJ = {
     COINS: 995, TROUT: 333, BREAD: 2309, IRON_BAR: 2351, ASGARNIAN_ALE: 1905, SHARK: 385, STEEL_CLAWS: 3097,
+    PREMADE_SPECIAL: 2028, BLURBERRY_SPECIAL: 2064,   // Harold very drunk: he loses every roll
     COMBINATION: 3102, IOU: 3103, SECRET_MAP: 3104, CLIMBING_BOOTS: 3105, SPIKED_BOOTS: 3107,
     BALL_RED: 3109, BALL_BLUE: 3110, BALL_YELLOW: 3111, BALL_PURPLE: 3112, BALL_GREEN: 3113, CERTIFICATE: 3114,
 } as const;
@@ -401,6 +402,7 @@ export const DP_WANT = {
     eohric: [/^I'm looking for the guard that was on last night\.$/, /^Where is the guard that was on last night staying\?$/],
     haroldDuty: [/^You're the guard that was on duty last night\?$/],
     gamble: [/^Would you like to gamble\?$/],
+    drink: [/^Can I buy you a drink\?$/],
     saba: [/^Do you know of another way up Death Plateau\?$/],                                            // death_saba.rs2:384 option 2
     tenzing: [/^OK, I'll get those for you\.$/],                                                          // death_sherpa.rs2:539 option 1
     dunstan: [/^Yes, but I still want them\.$/],
@@ -448,15 +450,20 @@ export function nextAction(k: DpKnowledge, has: PackView): DpAction {
     }
     // ---- the equipment-room track ----
     if (k.equip < EQ.UNLOCKED_DOOR) {
+        // a Blurberry Special in the pack goes to Harold before the first roll: very drunk, he loses every one
+        const hasSpecial = has(DP_OBJ.PREMADE_SPECIAL) + has(DP_OBJ.BLURBERRY_SPECIAL) > 0;
         switch (k.equip) {
             case EQ.STARTED: return { kind: 'talk', npc: 'eohric', label: 'Eohric: the guard on last night', want: DP_WANT.eohric, probe: { track: 'equip', stage: 10 } };
             case EQ.SPOKEN_HEADSERVANT: return { kind: 'talk', npc: 'harold', label: 'Harold: on duty last night?', want: DP_WANT.haroldDuty, probe: { track: 'equip', stage: 20 } };
             case EQ.SPOKEN_HAROLD: return { kind: 'talk', npc: 'eohric', label: 'Eohric: Harold will not talk', want: DP_WANT.eohric, probe: { track: 'equip', stage: 30 } };
             case EQ.SPOKEN_HEADSERVANT2:
+                if (hasSpecial && has(DP_OBJ.ASGARNIAN_ALE) > 0) return { kind: 'talk', npc: 'harold', label: 'Harold: ale', want: DP_WANT.drink, probe: { track: 'equip', stage: 40 } };
                 return has(DP_OBJ.ASGARNIAN_ALE) > 0
                     ? { kind: 'talk', npc: 'harold', label: 'Harold: ale, then gamble', want: DP_WANT.gamble, probe: { track: 'equip', stage: 40 }, gamble: true }
                     : { kind: 'buy-ale' };
-            case EQ.GIVEN_ALE: return { kind: 'talk', npc: 'harold', label: 'Harold: gamble', want: DP_WANT.gamble, gamble: true };
+            case EQ.GIVEN_ALE:
+                if (hasSpecial) return { kind: 'talk', npc: 'harold', label: 'Harold: Blurberry Special', want: DP_WANT.drink };
+                return { kind: 'talk', npc: 'harold', label: 'Harold: gamble', want: DP_WANT.gamble, gamble: true };
             case EQ.GIVEN_IOU:
                 // Harold re-writes a lost IOU when neither IOU nor combination exists (harold_reclaim_iou)
                 return has(DP_OBJ.IOU) > 0 ? { kind: 'read-iou' }
@@ -629,7 +636,7 @@ export class DeathPlateauBot extends QuestRunnerBot {
         if (this.mainModalId === DP_IF.DICE_ROOT) {
             if (!this.diceOpen) { this.diceOpen = true; this.diceRolled = -1; this.diceResumed = -1; this.diceBet = this.lastBetSent; }
             const t = this.ifText.get(DP_IF.DICE_STATUS) ?? '';
-            // DIAG ( sim review): live never logged "You win!/You lose!" (63 rolls, 8 bets lost) while the sim's
+            // DIAG (sim review): live may not show "You win!/You lose!" while the sim's
             // scripted dice test passes — log every status-text change with the tick, to see what the live client receives
             if (t !== this.diceLastText) { this.log(`[dp] ${this.loginUser}: dice text '${t}' modal=${this.mainModalId} t=${this.tickCount}`); this.diceLastText = t; }
             if (/^Your roll/.test(t) && (this.diceRolled < 0 || this.tickCount - this.diceRolled > 12)) {
@@ -639,8 +646,8 @@ export class DeathPlateauBot extends QuestRunnerBot {
                 this.log(`[dp] ${this.loginUser}: dice — rolling (bet ${this.diceBet})`);
                 return true;
             }
-            // FALLBACK OUTCOME ( sim review): ~dice_winnings mes()es "Harold has given you your winnings!" / "You give
-            // Harold his winnings." on the SAME tick it sets the result text — if the text never shows (live: 63 rolls, no
+            // FALLBACK OUTCOME (sim review): ~dice_winnings mes()es "Harold has given you your winnings!" / "You give
+            // Harold his winnings." on the SAME tick it sets the result text — if the text never shows (live: no
             // result line) the message still decides the roll, and the resume below closes the paused modal.
             if (this.diceRolled >= 0 && this.diceResumed < 0 && !/^You (win|lose)!/.test(t)) {
                 const m = this.chatLog.all().slice(-12).reverse().find(c => c.tick >= this.diceRolled && /Harold has given you your winnings!|You give Harold his winnings\./.test(c.text));
@@ -689,6 +696,7 @@ export class DeathPlateauBot extends QuestRunnerBot {
             this.submitCountDialog(this.pendingBet);
             this.log(`[dp] ${this.loginUser}: bet ${this.pendingBet} entered`);
             this.lastBetSent = this.pendingBet; this.betSentTick = this.tickCount; this.pendingBet = 0;
+            this.diceOpen = false;   // a new round: without this the roll/resume ticks of the round before hide the new result
             return;
         }
         if (this.task && this.task.result === 'run') {
@@ -779,7 +787,8 @@ export class DeathPlateauBot extends QuestRunnerBot {
                 // spawn (m45_55 OBJ "0 26 18: 1905" = 2906,3538, on the counter) and Talk-to (apnpc1 -> "Yes, please." ->
                 // ~openshop_activenpc), alternated with Trade.
                 const g = this.findGroundItem(new Set([DP_OBJ.ASGARNIAN_ALE]), 6, new Set());
-                if (g) { console.log(`[dp] ${this.loginUser}: taking the ground ale @(${g.x},${g.z})`); this.opObj(g.x, g.z, g.obj, 3); t.lastOp = this.tickCount; t.tries++; return; }
+                // the counter ale can refuse every take: after two tries ask Tostig (Trade, then Talk-to) before trying it again
+                if (g && t.tries % 4 < 2) { console.log(`[dp] ${this.loginUser}: taking the ground ale @(${g.x},${g.z})`); this.opObj(g.x, g.z, g.obj, 3); t.lastOp = this.tickCount; t.tries++; return; }
                 const op = t.tries % 2 === 0 ? 3 : 1;
                 if (t.tries % 5 === 0) console.log(`[dp] ${this.loginUser}: OPNPC${op} Tostig idx ${n.index} d=${n.dist} (try ${t.tries})`);
                 this.wantAle = true;
@@ -1062,8 +1071,8 @@ export async function driveDeathPlateau(bot: any, opts: DpDriveOpts): Promise<bo
             // ⛔ NO BUMP: a probe that produced no stage evidence leaves the knowledge exactly where it is (see the header).
             if (a.probe && r.pages > 0 && r.facts === 0) log(`[dp] ${b.loginUser}: probe '${a.label}' drove ${r.pages} page(s) and matched no fact — no stage evidence, knowledge unchanged`);
             save();
-            // GAMBLE: a dice game is LUCK, and the roll result is not always observed ( no "You win/lose!" line on
-            // either account, acct7 still got through on a later bet; acct8 stopped after 3 with 9,562 gp left). Keep
+            // GAMBLE: a dice game is LUCK, and the roll result is not always observed (no "You win/lose!" line on
+            // every client). Keep
             // betting while nextBet() can fund it (it returns null -> 'cannot fund' stop above) — capped at 12 extra rounds.
             if (a.gamble ? (noProgress(`talk:${a.label}`, sigBefore) && ++gambleStuck > 12) : noProgress(`talk:${a.label}`, sigBefore)) return false;
             if (!r.ok) await sleep(3000);

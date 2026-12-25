@@ -81,7 +81,7 @@ export const SCIMITARS = [
     { name: 'rune', attReq: 40, slash: 45, str: 44 },
 ] as const;
 export function bestScimitar(attLevel: number): (typeof SCIMITARS)[number] {
-    let best = SCIMITARS[0];
+    let best: (typeof SCIMITARS)[number] = SCIMITARS[0];
     for (const s of SCIMITARS) if (attLevel >= s.attReq) best = s;
     return best;
 }
@@ -98,7 +98,7 @@ export const ARMOUR_SETS = [
     { name: 'rune', defReq: 40, crushDef: 192 },
 ] as const;
 export function bestArmour(defLevel: number): (typeof ARMOUR_SETS)[number] {
-    let best = ARMOUR_SETS[0];
+    let best: (typeof ARMOUR_SETS)[number] = ARMOUR_SETS[0];
     for (const a of ARMOUR_SETS) if (defLevel >= a.defReq) best = a;
     return best;
 }

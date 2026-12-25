@@ -1,5 +1,5 @@
 diff --git a/server/engine/src/engine/script/handlers/ServerOps.ts b/server/engine/src/engine/script/handlers/ServerOps.ts
-index 99ec3f5c339fcfec061a915b1326103c747fbd35..bb22227ed81fa336e55b86fa92943e0423d51921 100644
+index 7239c501a744005f8a16c608c1772422b0f27521..54aa959acc2f13d99b11cc625a07db5b292d76ee 100644
 --- a/server/engine/src/engine/script/handlers/ServerOps.ts
 +++ b/server/engine/src/engine/script/handlers/ServerOps.ts
 @@ -9,6 +9,7 @@ import { CommandHandlers } from '#/engine/script/ScriptRunner.js';
@@ -8,9 +8,9 @@ index 99ec3f5c339fcfec061a915b1326103c747fbd35..bb22227ed81fa336e55b86fa92943e04
  import World from '#/engine/World.js';
 +import { simCrowdPhantom } from '#/simcrowd.js';
  import Environment from '#/util/Environment.js';
+ import { secureRandom } from '#/util/SecureRandom.js';
  import Midi from '#/cache/midi/Midi.js';
- 
-@@ -124,7 +125,8 @@ const ServerOps: CommandHandlers = {
+@@ -133,7 +134,8 @@ const ServerOps: CommandHandlers = {
      },
  
      [ScriptOpcode.PLAYERCOUNT]: state => {

@@ -1,9 +1,9 @@
 /// <reference types="bun" />
-// journal.ts — read a quest's JOURNAL text (cheat-free, live-legal): the stage reader for resumes (session 10).
+// journal.ts — read a quest's JOURNAL text (cheat-free, live-legal): the stage reader for resumes.
 //
 // Most quest varps are NOT transmitted (scope=perm, no transmit), so a client cannot see a stage. But clicking the quest's
 // row in the quest tab (IF_BUTTON questlist:<key>) runs [if_button,questlist:<key>] (quests/*/scripts/*_journal.rs2), which
-// builds the journal from the server-side varp and sends it as IF_SETTEXT questjournal_scroll:qj1..qj50 + IF_OPENMAIN
+// builds the journal from the server-side varp and sends it as IF_SETTEXT questjournal_scroll:a sim run..a sim run + IF_OPENMAIN
 // (player/scripts/quest_journal.rs2). Finished parts are struck through (@str@); the open task is in @dbl@/@dre@ text.
 // So the journal IS the stage, readable by any player. Cost: ~2-3 ticks (send, open, close).
 //
@@ -30,7 +30,10 @@ export async function readJournal(bot: SpeedBot, key: string, maxTicks = 8): Pro
     let n = raw.length; while (n > 0 && !raw[n - 1]) n--;
     const r = raw.slice(0, n);
     const ok = bot.mainModalId === modal || r.length > 0;
+    // so it was never closed: the SERVER kept the MAIN modal open, Player.canAccess() was false and every OPNPC/OPLOC after it was
+    // dropped silently (walking still works): 20+ Dunstan talks, no dialog, no message. Close whenever we read anything.
     if (bot.mainModalId === modal) { bot.closeModal(); await bot.tick(1); }
+    else if (ok && process.env.JOURNAL_CLOSE_ALWAYS !== '0') { console.log(`[journal] ${key}: scroll read but untracked (main ${bot.mainModalId}): CLOSE_MODAL anyway`); bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
     // a struck line: its leading tag run holds @str@ and does not end in an open-task colour (split_get prefixes a wrapped
     // line with the colour carried over: '@dre@@dbl@To complete...' = open; clock journal '@str@@bla@I have placed...' = struck)
     const struck = r.map(s => { const m = /^((?:@[a-z0-9]{3}@)+)/i.exec(s); return !!m && /@str@/i.test(m[1]!) && !/@(dbl|dre)@$/i.test(m[1]!); });

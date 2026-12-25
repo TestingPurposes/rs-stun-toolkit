@@ -1,6 +1,6 @@
 // =====================================================================================================
 // legs/k-mcannon-quest.ts — Dwarf Cannon quest, tick-tight (prefix k). LOCAL ONLY for tests.
-//   LC_HOST=localhost:8888 bun headless/speedrun/legs/k-mcannon-quest.ts trainee [sfx]   route state, start Varrock west bank
+//   LC_HOST=localhost:8888 bun headless/speedrun/legs/k-mcannon-quest.ts account [sfx]   route state, start Varrock west bank
 //   LC_HOST=localhost:8888 bun headless/speedrun/legs/k-mcannon-quest.ts helper  [sfx]   the quest with helper stats
 //
 // QUEST (content/scripts/quests/quest_mcannon, ids from loc.pack / maps):
@@ -11,7 +11,7 @@
 //   broken cannon 5 (2577,3461): op x6 (first look, then inspect+fix pipe/barrel/axle/shaft; smithing 99 = never fails)
 //   -> Lawgof (multi2 "Ok then, just for you!") -> Nulodion 209 (3011,3453) behind door 3 (3015,3453) -> mould + notes
 //   -> Lawgof -> complete (+1 QP, 750 crafting).
-// PRECONDITIONS (trainee): crafting + smithing 99 (railing odds, cannon repair certainty), magic >= 45, runes for
+// PRECONDITIONS (account): crafting + smithing 99 (railing odds, cannon repair certainty), magic >= 45, runes for
 //   Camelot x2 + Falador x1 (law 3, air 13, water 1), hp any (railing cuts do 1 dmg at hp 10). >= 4 free slots.
 // EXIT: Lawgof's camp (2571,3463), quest complete. Pack: runes minus the teleports.
 // =====================================================================================================
@@ -97,7 +97,7 @@ function nearNpcs(bot: SpeedBot): string {
 function fail(bot: SpeedBot, s: string): never { throw new Error(`${s} at ${JSON.stringify(bot.pos())}`); }
 
 export interface McQuestOpts { verbose?: boolean; startTele?: boolean; walk?: boolean; eatAt?: number; resume?: boolean }
-/** session 10: phase resume from the quest JOURNAL (journal.ts; mcannon_journal.rs2 texts), first match wins. */
+/** phase resume from the quest JOURNAL (journal.ts; mcannon_journal.rs2 texts), first match wins. */
 const MC_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 11], [/spoken to Nulodion/i, 10], [/find\s+Nulodion/i, 9], [/fixed the broken multicannon/i, 8],
     [/fix the multicannon/i, 7], [/rescued the dwarf child/i, 6], [/find the Dwarf child|find the Goblin base/i, 5],
@@ -132,7 +132,7 @@ async function questBody(bot: SpeedBot, o: McQuestOpts): Promise<Record<string, 
         if (process.env.MC_FAIL_AT === k && !mcFailFired) { mcFailFired = true; fail(bot, `MC_FAIL_AT ${k} (test)`); } };
     trace(bot, t0);
     const qp0 = qp(bot);
-    // session 10 (allchaos qu22m 'nulodion' and NO_RETRY: a failed cannon stopped the run): on a retry, resume at the phase
+    // (a chaos run 'nulodion' and NO_RETRY: a failed cannon stopped the run): on a retry, resume at the phase
     // the journal shows (MC_RESUME=0 = always from the top)
     const st = (o.resume ?? isResuming(bot)) && process.env.MC_RESUME !== '0' ? await journalStage(bot, 'mcannon', MC_STAGES, 0, s => log(bot, t0, s)) : 0;
     if (st >= 11) return { ...mark, ok: true, resumed: st };
@@ -252,7 +252,7 @@ async function questBody(bot: SpeedBot, o: McQuestOpts): Promise<Record<string, 
         } else bot.opLoc(cannon.x, cannon.z, cannon.id, 1);
         bot.queueFlush();
         await bot.tick(1);
-        // session 11 fix 409 (qx556: a fix that landed during a 38 t re-attach never reached the chatLog, so `fixed` stuck one
+        // (a fix that landed during a 38 t re-attach never reached the chatLog, so `fixed` stuck one
         // behind and re-picked a FIXED part forever ("You've already fixed this part"); retries restart at Pipe -> repair (0) x2.
         // %mcannonmulti is not transmitted, so an "already fixed" reply (1 per choice, IF_BUTTON) advances the pick as well.
         // FIX409=0 = old counting. TEST409=1 = drop the first "manage to fix" line (simulates the lost message, no chaos needed).
@@ -265,7 +265,7 @@ async function questBody(bot: SpeedBot, o: McQuestOpts): Promise<Record<string, 
     m('repaired');
     // out of the shed: the door walks us through (open_and_close_door)
     // leaving: the door from the inside tile 2576 itself. The old stand tile 2577 is under the cannon (unreachable), so
-    // the walk to it failed and the trainee never used the door (live 50 ms LV2/LV3 stalls; the sim got lucky)
+    // the walk to it failed and the account never used the door (live 50 ms LV2/LV3 stalls; the sim got lucky)
     for (let k = 0; k < 4 && bot.tile().x >= 2576; k++) {
         const cur = bot.liveLocs.get(`${bot.minusedlevel ?? 0},${door.x},${door.z}`) ?? door.id;
         bot.opLoc(door.x, door.z, cur, 1); bot.queueFlush();
@@ -286,7 +286,7 @@ async function questBody(bot: SpeedBot, o: McQuestOpts): Promise<Record<string, 
     else if (cheb(bot.tile(), NULODION_AT) > 30 && !(await tele(bot, 'falador_teleport')).ok) fail(bot, 'falador');
     m('falador');
     await enterNulodion(bot);
-    // session 10 (allchaos qu22m: inside the room at (3013,3452), 100 t of OPNPC without a single page, silent 'nulodion'):
+    // (a chaos run: inside the room at (3013,3452), 100 t of OPNPC without a single page, silent 'nulodion'):
     // up to 4 rounds; each failed round logs what we see, then walks next to him (MC_NUL_ROUNDS=1 = old)
     const gotMould = () => bot.count(MOULD) > 0 && bot.count(NOTES) > 0 && !inDialog(bot);
     let talked = false;
@@ -317,7 +317,7 @@ export async function enterNulodionPub(bot: SpeedBot): Promise<void> { return en
 async function enterNulodion(bot: SpeedBot): Promise<void> {
     if (insideNulodion(bot.tile())) return;
     const d = locAt(3, 3015, 3453);
-    // session 10 (our sim notes): live loc id; up to 3 rounds of 60 t, each failure logged (an npc
+    // (our sim notes): live loc id; up to 3 rounds of 60 t, each failure logged (an npc
     // on the inside op tile (3014,3453) blocks the walk-through; 'The door is locked.' = %mcannon < 9: Lawgof's
     // 'just for you' talk was cut, MC_RESUME's journal read sends the retry back to him)
     for (let r = 0; r < 3 && !insideNulodion(bot.tile()); r++) {
@@ -355,7 +355,7 @@ function msgsSinceTick(bot: SpeedBot, t: number): string { return ((bot as any).
 // =====================================================================================================
 // CLI
 //   LOCAL (LC_HOST=localhost:8888, cheats allowed):
-//     bun ... k-mcannon-quest.ts trainee [sfx]                       route state, teleports
+//     bun ... k-mcannon-quest.ts account [sfx]                       route state, teleports
 //     bun ... k-mcannon-quest.ts helper  [sfx] [--walk] [--lowhelper] quest only (helper stats; --lowhelper = magic/crafting 1, hp 44)
 //   LIVE (no cheats, no localhost guard):
 //     bun ... k-mcannon-quest.ts helper --live <acct> [--tele] [--eat N]          quest, WALKING by default
@@ -364,15 +364,15 @@ if (import.meta.main) {
     const args = process.argv.slice(2);
     const flag = (f: string) => args.includes(f);
     const val = (f: string) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
-    const role = args[0] ?? 'trainee';
+    const role = args[0] ?? 'account';
     const liveAcct = val('--live');
     const live = liveAcct !== undefined;
     if (!live && !/^(localhost|127.)/.test(process.env.LC_HOST ?? '')) { console.error('set LC_HOST=localhost:8888 (or use --live <acct>)'); process.exit(1); }
-    if (live && !process.env.LC_HOST) { console.error('live: set LC_HOST=rs-sdk-demo.fly.dev'); process.exit(1); }
+    if (live && !process.env.LC_HOST) { console.error('live: set LC_HOST=rs-sdk.maxbittker.com'); process.exit(1); }
     ls.init();
     const sfx = (!live && args[1] && !args[1].startsWith('--')) ? args[1] : String(Date.now() % 100000);
     const walk = live ? !flag('--tele') : flag('--walk');
-    const eatAt = Number(val('--eat') ?? (role === 'trainee' ? 4 : 15));
+    const eatAt = Number(val('--eat') ?? (role === 'account' ? 4 : 15));
     let bot: SpeedBot;
     try {
         if (live) {
@@ -391,10 +391,10 @@ if (import.meta.main) {
         console.log(`[k-mcannon] start ${JSON.stringify(bot.pos())} hp ${bot.stat('hitpoints').cur}/${bot.stat('hitpoints').level} crafting ${bot.stat('crafting').level} smithing ${bot.stat('smithing').level} magic ${bot.stat('magic').level} sharks ${bot.count(SHARK)} coins ${bot.count(objId('coins'))} qp ${qp(bot)}`);
         if (!live) {
             await localSetup(bot, { clear: true });
-            const stats = role === 'trainee' ? { crafting: 99, smithing: 99, prayer: 99, hitpoints: 10, magic: 80, agility: 49 }
+            const stats: Record<string, number> = role === 'account' ? { crafting: 99, smithing: 99, prayer: 99, hitpoints: 10, magic: 80, agility: 49 }
                 : flag('--lowhelper') ? { attack: 48, strength: 40, defence: 40, hitpoints: 44, magic: 1, crafting: 1, smithing: 1 }
                 : { crafting: 40, smithing: 40, hitpoints: 30, magic: 45 };
-            const items = role === 'trainee' ? MCANNON_SUPPLY
+            const items = role === 'account' ? MCANNON_SUPPLY
                 : walk ? [{ name: 'shark', n: 10 }] : [...MCANNON_SUPPLY, { name: 'shark', n: 6 }];
             await localSetup(bot, { stats, items, tele: { x: 3185, z: 3436 } });
             if (!walk) await mcannonPrep();

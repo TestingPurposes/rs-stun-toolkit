@@ -30,7 +30,7 @@ LC_HOST=localhost:<port> SIM_LOCKSTEP=1 TELEMETRY=false \
 A full A→E chain took **3,883–4,305 ticks** in the lockstep sim: 6 of 6 passes on the development tree, about 20 minutes of game
 time at 300 ms per tick.
 
-The shared bundle was then run on a clean upstream checkout (rs-sdk `2012ab67f` plus only this zip) against a lockstep engine,
+The shared bundle was then run on a clean upstream checkout (version 1 of this kit) against a lockstep engine,
 with `--sim`: **A→E quest complete in 4,084 ticks**. Per segment: A 395, B 1,197, C 1,115, D 1,202, E 150.
 
 ## Live prerequisites

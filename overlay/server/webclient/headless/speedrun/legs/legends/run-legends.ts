@@ -20,7 +20,7 @@
 //   --supply  prints every kit (before each segment AND the mid-segment ones) and exits.
 import { SpeedBot, runLeg, CHEATS, objId, objDebugName } from '../../core.js';
 import { readBotEnv, createLive } from '../k-live.js';
-import { simSetup, REQUIREMENTS, type Seg } from './common.js';
+import { simSetup, PREREQ, REQUIREMENTS, type Seg } from './common.js';
 import { SEG_A, SEG_E } from './seg-a.js';
 import { SEG_B, SEG_B_RESUPPLY } from './seg-b.js';
 import { SEG_C, SEG_C_KIT, MIN_SHARKS } from './seg-c.js';
@@ -43,10 +43,10 @@ const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? 
 const show = (l: Item[]) => l.map(i => { let id = -1; try { id = objId(i.name); } catch { /* unknown */ } return `${i.name} (${id}) x${i.n}`; }).join(', ');
 if (process.argv.includes('--supply')) {
     for (const k of KITS) console.log(`${k.seg} | ${k.when}:\n    ${show(k.items)}`);
-    // the cheatless route runner uses HELPER MODE instead (kits.ts): no hand-off inside the jungle/caves
+    // with a second account (kits.ts): no hand-over inside the jungle or the caves
     const { HELPER_CARRY, HELPER_MEETS } = await import('./kits.js');
-    console.log(`\nHELPER MODE (route runner, qp/route/route-legs.ts):\nA | carried in from the bank before the quest:\n    ${show(HELPER_CARRY)}`);
-    for (const k of HELPER_MEETS) console.log(`${k.seg} | helper meeting, ${k.when}:\n    ${show(k.items)}`);
+    console.log(`\nWITH A SECOND ACCOUNT that hands the items over outside the jungle:\nA | carried in from the bank before the quest:\n    ${show(HELPER_CARRY)}`);
+    for (const k of HELPER_MEETS) console.log(`${k.seg} | hand-over, ${k.when}:\n    ${show(k.items)}`);
     process.exit(0);
 }
 
@@ -97,7 +97,7 @@ const t0 = bot.tickCount, marks: Record<string, number> = {};
 for (let i = i0; i <= i1; i++) {
     const s = SEGS[i]!;
     if (live) await liveStop(s, `before ${s.id}`, missing(s.supply));
-    else if (i > i0 && s.supply.length) await simSetup(bot, { items: s.supply });
+    else if (i > i0) await simSetup(bot, { varps: { qp: PREREQ.varps!.qp! }, items: s.supply });   // qp again: the game recounts it from the quests
     // A, B, C and E call resupply with what is still MISSING (a delta); D passes its full kit (sharks trimmed to the free slots)
     const resupply = live
         ? async (items: Item[]) => { await liveStop(s, `segment ${s.id} hand-off`, s.id === 'D' ? missing(items) : items); }

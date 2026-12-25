@@ -14,7 +14,7 @@ import { SpeedBot, objId } from '../../../core.js';
 import { M2, M3, R, locAt, opLocGo, inDialog, nav, talk } from '../../q-lib.js';
 import { converse, openNpc, killFor, go, guard, fail, mkLog, completeCheck, type Item } from './fb-lib.js';
 import { isResuming, journalStage, failHook } from '../journal.js';
-/** session 10 resume: the quest JOURNAL (quest_hetty/scripts/hetty_journal.rs2) -> %hetty, first match wins (latest first) */
+/** resume: the quest JOURNAL (quest_hetty/scripts/hetty_journal.rs2) -> %hetty, first match wins (latest first) */
 const WP_STAGES: Array<[RegExp, number]> = [[/QUEST COMPLETE/i, 3], [/drink from the\s+cauldron/i, 2], [/Hetty needs me to bring her/i, 1]];
 
 export const QUEST = { name: "Witch's Potion", dir: 'quest_hetty', qp: 1 };
@@ -38,7 +38,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     const qp0 = bot.getVarp(101), done = completeCheck(bot, qp0, QUEST.qp);
     const g = guard(bot);
     try {
-        // session 10: on a retry, the journal stage (a refilled pack after the hand-in made the old item test restart the
+        // on a retry, the journal stage (a refilled pack after the hand-in made the old item test restart the
         // quest at Hetty). WP_RESUME=0 = the item checks only, as before
         let ws = 0;
         if (isResuming(bot) && process.env.WP_RESUME !== '0') {

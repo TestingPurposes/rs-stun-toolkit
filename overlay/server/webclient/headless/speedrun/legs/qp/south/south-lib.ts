@@ -59,14 +59,14 @@ export function locEvents(bot: SpeedBot): Map<string, { id: number; tick: number
 export function msgAfter(bot: SpeedBot, tick: number, re: RegExp): boolean {
     return (bot as any).getChat({ types: [0], limit: 0, includeSelf: true }).some((m: any) => m.tick > tick && re.test(m.text));
 }
-/** A mark in the game-message log. MIGRATED (fix 6): q-lib msgMark (the chat log's monotonic cursor; was the
+/** A mark in the game-message log. the same as q-lib msgMark (the chat log's monotonic cursor; was the
  *  newest line object). Opaque to callers: pass it to chatSince. */
 export function chatMark(bot: SpeedBot): number { return msgMark(bot); }
 /** Did a game message matching `re` arrive after `mark` (no tick-label ambiguity)? MIGRATED q-lib msgAfterMark. */
 export function chatSince(bot: SpeedBot, mark: unknown, re: RegExp): boolean { return msgAfterMark(bot, typeof mark === 'number' ? mark : 0, re); }
 
 /** Every IF_SETTEXT the client decodes, in order ({tick, com, text}); a mark into it; did any text after the mark match (each
- *  tick's lines also matched joined). MIGRATED (fix 10): q-lib textLog / textMark / sawText (this was their origin;
+ *  tick's lines also matched joined). MIGRATED: q-lib textLog / textMark / sawText (this was their origin;
  *  the framework one also strips colour tags). */
 export { textLog, textMark, sawText };
 

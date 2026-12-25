@@ -12,13 +12,15 @@
 //   - busy = "any main modal open" (the engine's .busy also covers queued scripts/delays)
 //   - displaynames are toScreenName(name) — the capitalisation trap IS modelled
 import { readFileSync } from 'fs';
+import { afsSettle, afsTrackPolls, asyncFsOn } from '../async-fs.ts';
 import JString from '#/datastruct/JString.js';
 import Isaac from '#/io/Isaac.js';
 import { ClientProt } from '#/io/ClientProt.js';
 import { SimEntity, SimWorld, openField, type SimNpc, type CanTravelFn, type SimEvent } from './world.ts';
 import { DIALOG_ROOT_BY_ID, STYLE_BUTTON_LOOKUP, STYLE_INTERFACE, VARP } from '../capability-tables.ts';
 import { unarmedProfile, type MeleeStyle } from '../lostcity-spirit.ts';
-import { ServerPacketStream, ClientActionParser, dirCode, type ClientAction, type PeerTickUpdate, type NpcTickUpdate } from './protocol.ts';
+import { ServerPacketStream, ClientActionParser, dirCode, type ClientAction, type PeerTickUpdate, type NpcTickUpdate, type PeerAppearance, type PeerExt, hasExt } from './protocol.ts';
+afsTrackPolls();   // ASYNC FS: every reader's poll is re-run at the end of each lockstep tick (afsSettle refresh)
 
 // ---- interface/inv com ids (component.sym; mirrored from leanbot.ts constants) --------------------
 const TRADEMAIN = 3323, TRADESIDE_INV = 3322, TRADEMAIN_INV = 3415, TRADEMAIN_OTHERINV = 3416;
@@ -26,7 +28,7 @@ const TRADEMAIN_ACCEPT = 3420, TRADECONFIRM = 3443, TRADECONFIRM_ACCEPT = 3546;
 const BANK_MAIN = 5292, BANK_INV = 5382, BANK_SIDE_INV = 2006, INV_INTERFACE = 3214;
 const WORN_INV = 1688;   // wornitems:wear
 const WEARPOS = ['hat', 'back', 'front', 'rhand', 'torso', 'lhand', 'arms', 'legs', 'head', 'hands', 'feet', 'jaw', 'ring', 'quiver'];
-/** Engine wearpos names only (wearpos.constant). FIDELITY FIX ( sim review): 15 test registrations used 'righthand'
+/** Engine wearpos names only (wearpos.constant). FIDELITY FIX (sim review): 15 test registrations used 'righthand'
  *  (+ 'body', 'shield') — names NOT in WEARPOS, so the worn item was never transmitted and the BOT could not see its own
  *  equipment (isWorn false), unlike live. Aliases normalise here; anything else unknown throws. */
 const WEARPOS_ALIAS: Record<string, string> = { righthand: 'rhand', lefthand: 'lhand', shield: 'lhand', body: 'torso', helmet: 'hat' };
@@ -91,7 +93,13 @@ const NULL_STEP: QuestStep = { npc: -1, op: 'talk', varp: -1, whenState: -1, toS
 
 /** rev-289 combat rolls for a registered fighter npc (registerFighter `combat`): its hp, attack roll, defence roll vs our
  *  damage type, max hit, regen period. e.g. the tree spirit: lostcity-spirit.ts spiritProfile() + SPIRIT.hp. */
-export interface FighterCombat { hp: number; atkRoll: number; defRoll: number; maxHit: number; regenTicks?: number }
+/** style 'magic': npc_cast_spell (npc_combat_magic.rs2:37-42) FAILS the spell on a
+ *  protect-from-magic target (no damage); default melee (no protect check: the older tests) */
+export interface FighterCombat { hp: number; atkRoll: number; defRoll: number; maxHit: number; regenTicks?: number; style?: 'magic';
+    /** a landed (unprotected) spell's stat drain: npc_stat_change_effect -> stat_sub(stat, constant, pct) = current -
+     *  (constant + base * pct / 100 | 0), floor 0 (engine PlayerOps STAT_SUB), "You feel weakened." once (npc_combat_magic.rs2:122-140).
+     *  trail_hard flames of Zamorak: { stat: 6, constant: 1, pct: 5 } (magic_combat_spells.dbrow stat_change,magic,-1,-5) */
+    statChange?: { stat: number; constant: number; pct: number } }
 type OutPacket =
     | { kind: 'msg'; text: string }
     | { kind: 'openmainside'; main: number; side: number }
@@ -245,7 +253,7 @@ export class CoopPlayer extends SimEntity {
     tradeStatus = TS_RESET;
     tradeCompleted = false;                    // suppresses "Other player declined trade."
     pendingPlayerOp: number | null = null;     // OPPLAYER4 target world index
-    level = 0;                                 // current plane (a portal telejump sets it; PLAYER_INFO teleport carries it)
+    override level = 0;                        // current plane (a portal telejump sets it; PLAYER_INFO teleport carries it)
     filler = false;                            // a crowd-filler peer: counts toward the 250 gather cap but is
                                                // never rendered as a client peer (no bot interacts with it, and
                                                // a 250-add packet overflows PLAYER_INFO). Its ONLY effect is
@@ -260,6 +268,15 @@ export class CoopPlayer extends SimEntity {
     outPre: OutPacket[] = [];                  // script-driven packets (sent BEFORE PLAYER_INFO)
     outLater: Array<{ at: number; pkt: OutPacket & { kind: 'openmain' } }> = [];   // deferred IF_OPENMAIN (see tradeConfirmOpenDelay)
     outInvs = new Set<number>();               // com ids to (re)transmit this tick
+    // SERVER SESSION (CoopWorld.sessionModel, freeze step 1): World.ts processLogouts timers + the combat logout block
+    lastResponse = 0;                          // tick of the last client packet (NetworkPlayer.decodeIn bytesRead > 0)
+    lastConnected = 0;                         // tick the socket was last seen connected (NetworkPlayer.decodeIn)
+    connected = true;                          // the client's socket (CoopHarness.disconnect closes it)
+    preventLogoutUntil = -1;                   // p_preventlogout(.., 16): ~combat_preventlogout on every hit (auto_retaliate.rs2)
+    requestIdleLogout = false;
+    autoRetaliate = true;                      // %option_nodef ^player_auto_retaliate_on (the login default)
+    retaliatedAt = -1;                         // last tick the server's auto-retaliate answered a hit for us (frozen or not)
+    sessionGone: string | null = null;         // why the server logged this session out (null = in the world)
     constructor(public index: number, public name: string, x: number, z: number, world: SimWorld) {
         super(x, z, world);
     }
@@ -276,12 +293,69 @@ export class CoopWorld extends SimWorld {
 
     constructor(canTravel: CanTravelFn = openField(), seed = 42) { super(0, 0, canTravel, seed); }
 
+    // ---- SERVER SESSION MODEL (freeze step 1, opt-in: off = every older test byte-identical) -------------------------------
+    // The engine's World.ts processLogouts (the rev-289 engine World.ts:156-157 timers, 880-930 the loop; 995-1066 the relogin takeover):
+    //   * no client packet for TIMEOUT_NO_RESPONSE = 1000 ticks -> FORCED logout (combat or not);
+    //   * socket gone for TIMEOUT_NO_CONNECTION = 500 ticks -> requestIdleLogout, which only logs out once
+    //     currentTick >= preventLogoutUntil (the 16-tick ~combat_preventlogout, login_logout/logout.rs2:28-29, refreshed by
+    //     every hit: skill_combat/scripts/player/auto_retaliate.rs2 playerhit_n_retaliate / pvp_retaliate call it first);
+    //   * auto-retaliate is SERVER side (the hit queue p_opnpc(2)s back), so a frozen client's character keeps fighting;
+    //   * a login while the old session is still in the world TAKES OVER that character (state kept, old client closed).
+    // every tick the socket is up): only the 1000-tick rule removes it.
+    sessionModel = false;
+    sessionCfg = { noResponseT: 1000, noConnectionT: 500, combatBlockT: 16 };
+    /** a hit (or a swing) landed on p: the combat logout block + the server's auto-retaliate */
+    noteHitOn(p: CoopPlayer, by: string): void {
+        p.preventLogoutUntil = this.tick + this.sessionCfg.combatBlockT;
+        if (p.autoRetaliate) { if (p.retaliatedAt < this.tick - 1) this.emitCoop('auto-retaliate', { player: p.name, by }); p.retaliatedAt = this.tick; }
+    }
+    /** World.ts processLogouts, one pass (end of the tick) */
+    protected sessionTick(): void {
+        if (!this.sessionModel) return;
+        const c = this.sessionCfg;
+        for (const p of [...this.playersByIndex.values()]) {
+            if (p.filler) continue;
+            if (p.connected) p.lastConnected = this.tick;
+            let force = false;
+            if (this.tick - p.lastResponse >= c.noResponseT) force = true;
+            else if (this.tick - p.lastConnected >= c.noConnectionT) p.requestIdleLogout = true;
+            if (force || (p.requestIdleLogout && this.tick >= p.preventLogoutUntil)) {
+                const why = force ? `no response ${this.tick - p.lastResponse} t` : `idle logout (no connection ${this.tick - p.lastConnected} t)`;
+                p.sessionGone = why; p.requestIdleLogout = false;
+                this.removePlayer(p.index);
+                this.emitCoop('session-logout', { player: p.name, why, hp: p.hp, x: p.x, z: p.z });
+            } else if (p.requestIdleLogout) p.requestIdleLogout = false;   // re-requested every tick while the socket stays gone
+        }
+    }
+    /** a new login for p's account: 'takeover' = the old session was still in the world (its character, as it is now, is
+     *  handed to the new client), 'fresh' = it had logged out (re-enters where it left, state as saved) */
+    sessionLogin(p: CoopPlayer): 'takeover' | 'fresh' {
+        const kind = this.playersByIndex.get(p.index) === p ? 'takeover' : 'fresh';
+        if (kind === 'fresh') { this.playersByIndex.set(p.index, p); p.sessionGone = null; }
+        p.lastResponse = this.tick; p.lastConnected = this.tick; p.connected = true; p.requestIdleLogout = false;
+        if (kind === 'takeover') { p.modal = -1; p.chatModal = -1; }   // other.closeModal() before the hand-over
+        this.emitCoop('session-login', { player: p.name, kind });
+        return kind;
+    }
+
     addPortal(portal: SimPortal): void { this.portals.push(portal); }
     addSimDoor(d: Omit<SimDoorLoc, 'open'>): SimDoorLoc { const door = { ...d, open: false }; this.simDoors.push(door); return door; }
     wallDoors: SimWallDoor[] = [];
     addWallDoor(d: SimWallDoor): SimWallDoor { this.wallDoors.push(d); return d; }
     /** null = the historic player-op model (naive beeline toward the target, cheb<=1 fires). */
     playerOpModel: PlayerOpModel | null = null;
+
+    // PLAYER_INFO peer hooks. The base world renders a peer by NAME only
+    // (the historic blob) and never sends anim/spotanim blocks, so every non-PvP test sees byte-identical PLAYER_INFO.
+    /** the appearance a viewer is sent for peer q (string = name-only blob) */
+    peerAppearance(q: CoopPlayer): string | PeerAppearance { return q.name; }
+    /** bumps whenever q's appearance changes (headicons, worn kit) -> tracked viewers get a fresh APPEARANCE block */
+    peerAppearanceRev(_q: CoopPlayer): number { return 0; }
+    /** ANIM / SPOTANIM / FACE_ENTITY / DAMAGE blocks q set THIS tick (cleared by the world at the next tick). Also sent to q
+     *  itself as its own local extended block (minus nothing: the engine writes the viewer's own masks too). */
+    peerMasks(_q: CoopPlayer): Omit<PeerExt, 'appearance'> { return {}; }
+    /** q's CURRENT face entity (-1 none): a new observer is sent it when it is not -1 (rsbuf/info.ts:204-206) */
+    peerFace(_q: CoopPlayer): number { return -1; }
 
     // Door/leaf tile blocking layered over the base collision: a CLOSED door's tile refuses entry;
     // an OPEN diagonal door's LEAF tile refuses entry (the swing re-blocks the corridor).
@@ -327,12 +401,12 @@ export class CoopWorld extends SimWorld {
      * ~tan_leather: if_close, then min(hides, coins/cost) hides -> leather. The OP is an engine Interaction held until
      * REACHED (rsmod reachedEntity: cardinally adjacent, no wall between). rev 289 runs clientRoutefinder=true, so the player
      * moves NAIVE (Player.naivePathToTarget): it beelines at the npc and a WALL between them just stops it — no "I can't
-     * reach that!" (it still has a waypoint), no modal, nothing. That silent hold is exactly the live acct5 wedge
+     * reach that!" (it still has a waypoint), no modal, nothing. That silent hold is exactly the live wedge
      * (outside the tannery's north wall at (3276,3195), Ellis at (3276,3194) one tile away through the wall).
      */
     tanners = new Set<number>();
     addTanner(npcIndex: number): void { this.tanners.add(npcIndex); }
-    /** BANKER NPCs (op3 'Bank' opens the bank from <= 2 tiles, like the Shilo bankers npc 499 bank.rs2 opnpc3; acct20-send.test.ts) */
+    /** BANKER NPCs (op3 'Bank' opens the bank from <= 2 tiles, like the Shilo bankers npc 499 bank.rs2 opnpc3; a bot-send.test.ts) */
     bankerNpcs = new Set<number>();
     addBankerNpc(npcIndex: number): void { this.bankerNpcs.add(npcIndex); }
     /** @tan_leather_choices: the x1 labels (the brains probe them), then if_openmain(tanner). */
@@ -403,10 +477,7 @@ export class CoopWorld extends SimWorld {
     /**
      * How many climbs ONE ladder may resolve per tick. `Infinity` (default) = the old behaviour.
      *
-     * ⛔ THE LIVE FAILURE THIS EXISTS TO REPRODUCE. Three cohorts climbing one ladder to L2:
-     *     acct17-11   9/11 climbed (2 failed)
-     *     acct19-91  9/16 climbed (7 failed)
-     *     acct186-39  6/14 climbed (8 failed)
+     * THE LIVE FAILURE THIS EXISTS TO REPRODUCE. Groups of 11-16 climbing one ladder to L2: 2-8 of them failed.
      * Successes stayed ~6-9 no matter how big the cohort got, and every failure was
      * "could not climb to L2 (stuck on L0)". That is the signature of a SERIALIZED resource: the
      * venue is one ladder, the whole cohort is armed on one tick, and the queue's tail exhausts its
@@ -460,6 +531,7 @@ export class CoopWorld extends SimWorld {
         }
         for (const [idx, actions] of actionsByPlayer) {
             const p = this.playersByIndex.get(idx);
+            if (p && actions.length) p.lastResponse = this.tick;   // session model: any client packet (bytesRead > 0)
             if (p) for (const a of actions) this.applyAction(p, a);
         }
         for (const npc of this.npcs.values()) npc.resetTransient();
@@ -472,6 +544,7 @@ export class CoopWorld extends SimWorld {
         this.aggroTick();
         this.playerRegenTick();
         for (const p of this.playersByIndex.values()) this.playerTurn(p);
+        this.sessionTick();
         return this.events.slice(before);
     }
 
@@ -788,6 +861,8 @@ export class CoopWorld extends SimWorld {
     }
 
     // ---- player op + movement (Player.processInteraction shape for a PLAYER target) ---------------
+    /** a walktrigger stopping this player's walk this tick (default none; a subclass may override it) */
+    protected moveBlocked(_p: CoopPlayer): boolean { return false; }
     private playerTurn(p: CoopPlayer): void {
         this.runEngineQueue(p);
         // Held OPLOC on a portal: the engine self-routes the player to the loc, then runs the script.
@@ -937,6 +1012,7 @@ export class CoopWorld extends SimWorld {
             this.emitCoop('move-refused-busy', { player: p.name, modal: p.modal, chatModal: p.chatModal, queued: p.engineQueue.length });
             return;
         }
+        if (this.moveBlocked(p)) return;   // a walktrigger that stops the walk
         p.processMovement(this.playerRun);
     }
 
@@ -1174,7 +1250,7 @@ export class CoopWorld extends SimWorld {
         const bankId = this.notables.has(obj - 1) ? obj - 1 : obj;
         // WHOLESALE REFUSAL (bank.rs2:88-90): "sub(^max_32bit_int, $amount) < inv_total(bank, ...)" ->
         // refuse the ENTIRE deposit, nothing moves, nothing destroyed. Previously this clamped at
-        // MAX_INT and silently discarded the overflow — LIVE-VERIFIED ( overshoot-probe.ts)
+        // MAX_INT and silently discarded the overflow; live-verified:
         // the real engine does not clamp: it refuses outright and the item never leaves the backpack.
         const existing = p.bank.get(bankId) ?? 0;
         if (MAX_INT - total < existing) {
@@ -1323,6 +1399,7 @@ export class CoopWorld extends SimWorld {
                 const pHit = Math.min(1, a.atkRoll / Math.max(1, a.atkRoll + (def + 8) * (64 + this.wornCrushDef(p))));   // coarse
                 const dmg = Math.random() < pHit ? Math.floor(Math.random() * (a.maxHit + 1)) : 0;
                 p.hp -= dmg;
+                if (this.sessionModel) this.noteHitOn(p, 'aggro npc');
                 if (dmg > 0) { this.emitCoop('npc-hit-player', { player: p.name, dmg, hp: p.hp }); this.syncHp(p); }
                 if (p.hp <= 0) this.killPlayer(p);
                 break;
@@ -1415,8 +1492,8 @@ export class CoopWorld extends SimWorld {
     // count stands in for its hitpoints). The npc FIGHTS BACK: once engaged (attacked, or `engageNpc` = a script's
     // ~npc_retaliate) it naive-chases its target (Npc.pathToTarget -> naivePathToTarget; the SAME loc stops it) and hits for
     // up to `maxHit` every `rate` ticks while reached. `addTimedNpc` = npc_add(coord, type, duration): EntityLifeCycle.DESPAWN
-    // after `ticks`, unconditionally — mid-fight included (Npc.ts lifecycleTick). The live wedge this reproduces: acct5 on
-    // the dramen tree's S face, the spirit stuck on its N face, 1.7 h of "hp 79/79" and a fresh spirit every 1000 ticks.
+    // after `ticks`, unconditionally — mid-fight included (Npc.ts lifecycleTick). The live wedge this reproduces: a bot on
+    // the dramen tree's S face, the spirit stuck on its N face, "hp 79/79" for ever and a fresh spirit every 1000 ticks.
     //
     // COMBAT ROLLS (opt-in per fighter type, — the tree spirit lost live on the numbers, not on reach): with `combat`
     // the swing count is replaced by the rev-289 rolls (lostcity-spirit.ts): our swing hits when randominc(atk) >
@@ -1445,6 +1522,8 @@ export class CoopWorld extends SimWorld {
         return st;
     }
     /** a script's ~npc_retaliate / npc hunt: the npc targets player `p` (it chases and hits while reached) */
+    /** is the player's protect prayer for this style lit (none here; a subclass may override it) */
+    protected protectedFrom(_p: CoopPlayer, _style: 'melee' | 'ranged' | 'magic'): boolean { return false; }
     engageNpc(npcIndex: number, p: CoopPlayer): void { if (this.npcs.has(npcIndex)) this.fightOf(npcIndex).target = p.index; }
     /** swings the npc has taken so far (tests) */
     swingsTaken(npcIndex: number): number { return this.npcFight.get(npcIndex)?.taken ?? 0; }
@@ -1495,11 +1574,16 @@ export class CoopWorld extends SimWorld {
                 if (cfg.maxHit > 0 && this.tick - st.lastSwing >= cfg.rate) {
                     st.lastSwing = this.tick;
                     const roll = (n: number) => Math.floor(this.rng() * (n + 1));
-                    const landed = !cfg.combat || roll(cfg.combat.atkRoll) > roll(this.meleeProfileOf(p).crushDefRoll);
+                    const blocked = cfg.combat?.style === 'magic' && this.protectedFrom(p, 'magic');
+                    const landed = !blocked && (!cfg.combat || roll(cfg.combat.atkRoll) > roll(this.meleeProfileOf(p).crushDefRoll));
                     const dmg = landed ? Math.floor(this.rng() * (cfg.maxHit + 1)) : 0;
                     p.hp -= dmg;
-                    this.emitCoop('npc-hit-player', { player: p.name, npc: idx, dmg, hp: p.hp });
+                    this.emitCoop('npc-hit-player', { player: p.name, npc: idx, dmg, hp: p.hp, ...(cfg.combat?.style ? { style: cfg.combat.style, blocked } : {}) });
                     if (dmg > 0) this.syncHp(p);
+                    const sc = landed ? cfg.combat?.statChange : undefined;
+                    if (sc) { const ss = p.stats.get(sc.stat); if (ss) { const base = CoopWorld.levelForXp(ss.xp); const nl = Math.max(0, ss.level - ((sc.constant + (base * sc.pct) / 100) | 0));
+                        if (nl !== ss.level) { ss.level = nl; p.outStats.push(sc.stat); } p.outPre.push({ kind: 'msg', text: 'You feel weakened.' });
+                        this.emitCoop('stat-drain', { player: p.name, stat: sc.stat, level: nl }); } }
                     if (p.hp <= 0) { this.killPlayer(p); st.target = -1; }
                 }
                 continue;
@@ -1643,7 +1727,7 @@ export class CoopWorld extends SimWorld {
         }
     }
 
-    // ---- TELEKINETIC GRAB: OPOBJT (; rev 289 OpObjTHandler.ts + skill_magic/scripts/spells/telegrab.rs2) ----------
+    // ---- TELEKINETIC GRAB: OPOBJT (rev 289 OpObjTHandler.ts + skill_magic/scripts/spells/telegrab.rs2) ----------
     // OpObjTHandler: a DELAYED player's packet is dropped (UnsetMapFlag, no message); the spell com must accept an OBJ target
     //   (only telekinetic_grab, 1168, is modelled - anything else is dropped the same way); the obj must exist at x,z (else
     //   dropped). Then an ENGINE interaction APOBJT: it fires at once when Chebyshev distance <= apRange 10 AND
@@ -1871,6 +1955,8 @@ interface DrivableBot {
     mapBuildBaseX: number; mapBuildBaseZ: number;
     localPlayer: { routeX: Int32Array; routeZ: Int32Array };
     tickCount: number;
+    /** leanbot's virtual PLAYER_INFO decode clock (catch-up detection; set by the harness once a freeze is in play) */
+    piClockMs?: number | null;
     run(maxTicks: number): Promise<unknown>;
 }
 
@@ -1881,6 +1967,8 @@ class MockStream {
     private parked = false;
     private written: number[] = [];
     push(bytes: Uint8Array) { for (const b of bytes) this.q.push(b); const w = this.wake; this.wake = null; w?.(); }
+    /** bytes buffered and not yet read (ClientStream.available; leanbot's catch-up reflex reads it) */
+    get available(): number { return this.q.length; }
     async read(): Promise<number> {
         while (this.q.length === 0) {
             this.parked = true;
@@ -1904,7 +1992,7 @@ class MockStream {
 
 export interface CoopBotSpec {
     bot: DrivableBot;
-    /** Equipment worn at login (wearpos -> obj), e.g. [{ wearpos: 'righthand', id: 1271 }] ( the live replay
+    /** Equipment worn at login (wearpos -> obj), e.g. [{ wearpos: 'righthand', id: 1271 }] (the live replay
      *  account WORE its pickaxe; a pack-only setup could not reproduce what the live miner did). */
     worn?: Array<{ wearpos: string; id: number; count?: number }>;
     name: string;
@@ -1923,7 +2011,7 @@ export interface CoopBotSpec {
     inv?: Array<{ id: number; count: number }>;   // starting backpack (world + client kept in sync)
     bank?: Array<{ id: number; count: number }>;  // starting bank stock
     /** NETWORK LATENCY in ticks (default 0): every server->client batch reaches this bot N ticks late, so the brain decides
-     *  on N-tick-old state — the live network shape. ( an instant bank hid a withdraw-X double-withdraw that wedged
+     *  on N-tick-old state — the live network shape. (an instant bank hid a withdraw-X double-withdraw that wedged
      *  a live smelter; races between "reply sent" and "pack updated" only exist with a delay.) */
     latency?: number;
 }
@@ -1950,6 +2038,13 @@ export class CoopHarness {
         seenSpawnObjs?: Set<string>;
         /** the build area's centre zone at the last REBUILD_NORMAL sent (BuildArea.ts originX/Z) — see playerInfoPackets */
         centre?: { x: number; z: number };
+        /** peer index -> the world.peerAppearanceRev this viewer last received (a change re-sends APPEARANCE) */
+        seenRev?: Map<number, number>;
+        /** VIRTUAL FREEZE (freeze step 1): the client neither decodes nor acts while ticks < frozenUntil; its packets buffer
+         *  in frozenQ and are delivered in ONE burst on the thaw tick (the socket backlog a stalled process decodes) */
+        frozenUntil?: number; frozenQ?: Uint8Array[];
+        /** the server logged this session out (session model) / the socket is closed (disconnect): not driven any more */
+        gone?: boolean; detached?: boolean;
     }> = [];
     private ticks = 0;
 
@@ -1985,11 +2080,13 @@ export class CoopHarness {
 
     async start(): Promise<void> {
         for (const e of this.entries) {
+            e.player.lastResponse = this.world.tick; e.player.lastConnected = this.world.tick;
             const { x, z } = e.player;
             const zoneX = x >> 3, zoneZ = z >> 3;
             const baseX = (zoneX - 6) * 8, baseZ = (zoneZ - 6) * 8;
             e.centre = { x: zoneX, z: zoneZ };
             const batch: Uint8Array[] = [
+                e.enc.updatePid(e.spec.index),   // the login's UPDATE_PID: the bot's own slot (selfPid)
                 e.enc.rebuildNormal(zoneX, zoneZ),
                 // `level` from the player, not a literal 0: `minusedlevel` is only ever assigned by an
                 // op-3 (teleport) PLAYER_INFO, so this packet is the ONLY thing that tells a booting
@@ -2032,11 +2129,18 @@ export class CoopHarness {
         this.ticks++;
         // 1. world applies what every bot sent last tick
         const actions = new Map<number, ClientAction[]>();
-        for (const e of this.entries) { actions.set(e.spec.index, e.pending); e.pending = []; }
+        for (const e of this.entries) { if (!e.gone) actions.set(e.spec.index, e.pending); e.pending = []; }
         const events = this.world.coopTick(actions);
+        // session model: a session the server just logged out gets its LOGOUT (the bot's run() resolves) and is never driven again
+        for (const ev of events) {
+            if (ev.kind !== 'session-logout') continue;
+            const e = this.entries.find(x => x.spec.name === ev.detail.player && !x.gone);
+            if (e) { e.gone = true; this.endClient(e); }
+        }
 
         // 2. encode each bot's view of the tick (encode order == push order per stream)
         for (const e of this.entries) {
+            if (e.gone) continue;
             const p = e.player;
             const batch: Uint8Array[] = [];
             for (const o of p.outPre.splice(0)) {
@@ -2100,22 +2204,26 @@ export class CoopHarness {
                 if (s) batch.push(e.enc.updateStat(stat, Math.floor(s.xp), s.level));   // wire xp = DISPLAYED xp: UpdateStatEncoder p4(exp / 10) of the engine's tenths (and the same unit start() sends)
             }
             const lat = Math.max(0, e.spec.latency ?? 0);
-            if (lat === 0) { for (const pkt of batch) e.stream.push(pkt); }
+            if (lat === 0) { this.deliver(e, batch); }
             else {
                 (e.delayQ ??= []).push({ due: this.ticks + lat, pkts: batch });
-                while (e.delayQ.length && e.delayQ[0]!.due <= this.ticks) for (const pkt of e.delayQ.shift()!.pkts) e.stream.push(pkt);
+                while (e.delayQ.length && e.delayQ[0]!.due <= this.ticks) this.deliver(e, e.delayQ.shift()!.pkts);
             }
         }
 
         // 3. every brain runs; collect what each sent
         const byName = new Map<string, ClientAction[]>();
         for (const e of this.entries) {
+            if (e.gone || e.detached || this.isFrozen(e)) { e.pending = []; byName.set(e.spec.name, []); continue; }   // frozen: decides nothing, sends nothing
             await e.stream.waitIdle();
             const acts = e.parser.parse(e.stream.takeWritten());
             e.pending = acts;
             byName.set(e.spec.name, acts);
             this.observe(e.spec.name, acts);
         }
+        // ASYNC FS (MC_ASYNC_FS, ../async-fs.ts): the lockstep tick ends with every file op of this tick landed and every reader
+        // re-polled, so the next tick reads the disk as this tick left it (deterministic; a gated "disk hang" is not waited for)
+        if (asyncFsOn()) await afsSettle({ refresh: true });
         return { tick: this.ticks, events, actions: byName };
     }
 
@@ -2149,16 +2257,78 @@ export class CoopHarness {
             }
         }
     }
+    // ---- VIRTUAL FREEZE + SESSION (freeze step 1) ----------------------------------------------------------------------
+    // freeze(bot, n): the world keeps ticking while that bot's client neither decodes nor acts for the next n ticks (a stalled
+    // bot decodes back to back: leanbot's catch-up path (catchUpGapMs on the virtual clock piClockMs = tick x 600 ms, the
+    // same value for every packet of the burst). A real busy-wait would freeze the sim world too - never use one.
+    private virtualClock = false;
+    private isFrozen(e: { frozenUntil?: number }): boolean { return (e.frozenUntil ?? 0) > this.ticks; }
+    freeze(name: string, ticks: number): void {
+        const e = this.entries.find(x => x.spec.name === name);
+        if (!e) throw new Error(`coop.freeze: no bot ${name}`);
+        this.virtualClock = true;
+        // from the NEXT tick on: what the bot sends this tick (the brain that "started the slow plan") still goes out
+        e.frozenUntil = Math.max(e.frozenUntil ?? 0, this.ticks + 1 + Math.max(0, Math.floor(ticks)));
+    }
+    frozen(name: string): boolean { const e = this.entries.find(x => x.spec.name === name); return !!e && this.isFrozen(e); }
+    private deliver(e: { spec: CoopBotSpec; stream: MockStream; frozenUntil?: number; frozenQ?: Uint8Array[]; detached?: boolean }, pkts: Uint8Array[]): void {
+        // frozen or detached: buffer. ⛔ Never DROP an encoded packet: the opcodes ride the ISAAC stream, and a later packet
+        // (the LOGOUT that ends the bot's run()) would decode with the wrong key -> garbage sizes -> run() parks forever
+        if (e.detached || this.isFrozen(e)) { (e.frozenQ ??= []).push(...pkts); return; }
+        if (this.virtualClock) e.spec.bot.piClockMs = this.ticks * 600;
+        if (e.frozenQ?.length) for (const q of e.frozenQ.splice(0)) e.stream.push(q);   // the backlog first, in order
+        for (const pkt of pkts) e.stream.push(pkt);
+    }
+    /** end a client's run(): whatever it has buffered (ISAAC order), then LOGOUT */
+    private endClient(e: { stream: MockStream; enc: ServerPacketStream; frozenQ?: Uint8Array[] }): void {
+        for (const q of (e.frozenQ ?? []).splice(0)) e.stream.push(q);
+        e.stream.push(e.enc.logout());
+    }
+    /** close the bot's socket (the client process died): the world's session model takes it from here (T2/T3 later) */
+    disconnect(name: string): void {
+        const e = this.entries.find(x => x.spec.name === name);
+        if (!e) throw new Error(`coop.disconnect: no bot ${name}`);
+        e.detached = true; e.player.connected = false;
+    }
+    /** a new client logs the account in again: takeover of the character still in the world, or a fresh login where it left */
+    async relogin(name: string, bot: DrivableBot): Promise<'takeover' | 'fresh'> {
+        const e = this.entries.find(x => x.spec.name === name);
+        if (!e) throw new Error(`coop.relogin: no bot ${name}`);
+        if (!e.gone) this.endClient(e);   // the old client is closed (other.client.close())
+        const kind = this.world.sessionLogin(e.player);
+        const inSeed = [11, 22, 33, 44 + e.spec.index + 1000], outSeed = [55, 66, 77, 88 + e.spec.index + 1000];
+        const stream = new MockStream();
+        bot.stream = stream; bot.inIsaac = new Isaac(new Int32Array(inSeed)); bot.outIsaac = new Isaac(new Int32Array(outSeed));
+        bot.loginUser = name; bot.quiet = true;
+        e.spec = { ...e.spec, bot }; e.stream = stream; e.enc = new ServerPacketStream(inSeed); e.parser = new ClientActionParser(outSeed);
+        e.gone = false; e.detached = false; e.frozenUntil = 0; e.frozenQ = []; e.tracked = []; e.pending = []; e.delayQ = []; e.seenRev = new Map(); e.seenSpawnObjs = new Set();
+        const p = e.player, zoneX = p.x >> 3, zoneZ = p.z >> 3, baseX = (zoneX - 6) * 8, baseZ = (zoneZ - 6) * 8;
+        e.centre = { x: zoneX, z: zoneZ };
+        const batch: Uint8Array[] = [e.enc.updatePid(e.spec.index), e.enc.rebuildNormal(zoneX, zoneZ),
+            e.enc.playerInfo({ kind: 'teleport', level: p.level, localX: p.x - baseX, localZ: p.z - baseZ, jump: true })];
+        for (const [stat, st] of p.stats) batch.push(e.enc.updateStat(stat, Math.floor(st.xp), st.level));
+        batch.push(e.enc.updateInvFull(INV_INTERFACE, this.slotsFor(p, INV_INTERFACE)));
+        if (p.worn.size) batch.push(e.enc.updateInvFull(WORN_INV, this.slotsFor(p, WORN_INV)));
+        e.runPromise = bot.run(Number.MAX_SAFE_INTEGER).catch(err => console.error(`[coop] ${name} run() died:`, err));
+        for (const pkt of batch) stream.push(pkt);
+        await stream.waitIdle();
+        e.parser.parse(stream.takeWritten());
+        return kind;
+    }
+
     // Wrap a bot's injected planner with a call counter; assert against re-plan storms.
     plannerCalls = new Map<string, number>();
     instrumentPlanner(name: string, bot: { findLongPathFn: ((...a: never[]) => unknown) | null }): void {
         const inner = bot.findLongPathFn;
         if (!inner) return;
         this.plannerCalls.set(name, 0);
-        bot.findLongPathFn = ((...args: never[]) => {
+        const wrapped = ((...args: never[]) => {
             this.plannerCalls.set(name, (this.plannerCalls.get(name) ?? 0) + 1);
             return (inner as (...a: never[]) => unknown)(...args);
         }) as never;
+        const peek = (inner as unknown as { peek?: unknown }).peek;   // a planner's cached-answer probe (leanbot planLong gate)
+        if (peek) (wrapped as unknown as { peek: unknown }).peek = peek;
+        bot.findLongPathFn = wrapped;
     }
 
     async run(n: number): Promise<CoopTickResult[]> {
@@ -2169,8 +2339,10 @@ export class CoopHarness {
 
     async stop(): Promise<void> {
         for (const e of this.entries) {
-            for (const q of (e.delayQ ?? []).splice(0)) for (const pkt of q.pkts) e.stream.push(pkt);   // latency: deliver what is in flight first
-            e.stream.push(e.enc.logout()); await e.runPromise;
+            if (e.gone) { await e.runPromise; continue; }   // the session model already ended this client
+            for (const q of (e.delayQ ?? []).splice(0)) for (const pkt of q.pkts) (e.frozenQ ??= []).push(pkt);   // latency: what is in flight first
+            if (e.delayQ?.length === 0 && e.frozenQ?.length) { /* frozen / detached backlog, then the in-flight batches */ }
+            this.endClient(e); await e.runPromise;
         }
     }
 
@@ -2206,7 +2378,7 @@ export class CoopHarness {
     }
 
     // Local movement + peer rendering for one viewer.
-    private playerInfoPackets(e: { player: CoopPlayer; prev: { x: number; z: number }; tracked: number[]; enc: ServerPacketStream; spec: CoopBotSpec; centre?: { x: number; z: number } }): Uint8Array[] {
+    private playerInfoPackets(e: { player: CoopPlayer; prev: { x: number; z: number }; tracked: number[]; enc: ServerPacketStream; spec: CoopBotSpec; centre?: { x: number; z: number }; seenRev?: Map<number, number> }): Uint8Array[] {
         const p = e.player;
         const steps = p.steps;
         const moved = p.x !== e.prev.x || p.z !== e.prev.z;
@@ -2253,23 +2425,35 @@ export class CoopHarness {
         const visibleIdx = new Set(candidates.slice(0, PREFERRED_PLAYERS).map(([idx]) => idx));
         const trackedUpdates: PeerTickUpdate[] = [];
         const nextTracked: number[] = [];
+        const seenRev = e.seenRev ??= new Map<number, number>();
+        // extended blocks for a TRACKED peer: APPEARANCE only when its rev moved since this viewer last saw it, plus this tick's anim/spotanim
+        const extOf = (q: CoopPlayer): PeerExt => {
+            const rev = this.world.peerAppearanceRev(q);
+            const x: PeerExt = { ...this.world.peerMasks(q) };
+            if (seenRev.get(q.index) !== rev) { x.appearance = this.world.peerAppearance(q); seenRev.set(q.index, rev); }
+            return x;
+        };
         for (const idx of e.tracked) {
             const q = this.world.playersByIndex.get(idx);
             if (!q || !visibleIdx.has(idx) || q.teleported) { trackedUpdates.push({ kind: 'remove' }); continue; }
             const s = q.steps;
-            if (s.length === 0) trackedUpdates.push({ kind: 'keep' });
-            else if (s.length === 1) trackedUpdates.push({ kind: 'walk', dir: dirCode(s[0]![0], s[0]![1]) });
-            else trackedUpdates.push({ kind: 'run', dir1: dirCode(s[0]![0], s[0]![1]), dir2: dirCode(s[1]![0], s[1]![1]) });
+            const x = extOf(q);
+            if (s.length === 0) trackedUpdates.push(hasExt(x) ? { kind: 'ext', ...x } : { kind: 'keep' });
+            else if (s.length === 1) trackedUpdates.push({ kind: 'walk', dir: dirCode(s[0]![0], s[0]![1]), ...x });
+            else trackedUpdates.push({ kind: 'run', dir1: dirCode(s[0]![0], s[0]![1]), dir2: dirCode(s[1]![0], s[1]![1]), ...x });
             nextTracked.push(idx);
         }
         const adds: Array<Extract<PeerTickUpdate, { kind: 'add' }>> = [];
         for (const [idx, q] of candidates) {
             // fillers are counted in visibleIdx (the cap) above but never rendered — see CoopPlayer.filler.
             if (q.filler || !visibleIdx.has(idx) || nextTracked.includes(idx)) continue;
-            adds.push({ kind: 'add', index: idx, relX: q.x - p.x, relZ: q.z - p.z, appearance: q.name });
+            const face = this.world.peerFace(q);
+            adds.push({ kind: 'add', index: idx, relX: q.x - p.x, relZ: q.z - p.z, ...(face !== -1 ? { faceEntity: face } : {}), ...this.world.peerMasks(q), appearance: this.world.peerAppearance(q) });
+            seenRev.set(idx, this.world.peerAppearanceRev(q));
             nextTracked.push(idx);
         }
         e.tracked = nextTracked;
+        { const own = this.world.peerMasks(p); if (hasExt(own)) local = { ...local, ext: own }; }   // the viewer's own masks (face, hitmarks, anim/spotanim)
         out.push(e.enc.playerInfoFull(local, trackedUpdates, adds));
         return out;
     }

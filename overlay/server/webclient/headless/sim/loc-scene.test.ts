@@ -20,20 +20,20 @@ const LUMBRIDGE = { x: 3222, z: 3218 };
 
 beforeAll(() => {
     locScene.init();
-});
+}, 60_000);   // reads the whole world: more than the default 5 s on a busy machine
 
 describe('build', () => {
     test('parses the whole world once', () => {
         const s = locScene.stats();
         expect(s.built).toBe(true);
         // 483 map squares ship; 431 of them actually contain locs.
-        expect(s.mapSquares).toBe(468);   // rev 289: 534 ship, 468 hold locs (274: 483 / 431)
+        expect(s.mapSquares).toBe(476);   // rev 289, base d2bdcffea: 8 new map squares (Fenkenstrain, werewolf agility course): 542 ship, 476 hold locs (274: 483 / 431)
         // Every placed loc in the shipped maps, minus the bridged level-0 ones the engine drops.
-        expect(s.placedLocs).toBe(936653);   // rev 289 (274: 815960)
-        expect(s.zones).toBe(35425);
-        expect(s.locTypes).toBe(5117);
-        expect(s.npcTypes).toBe(1597);
-        expect(s.objTypes).toBe(4089);
+        expect(s.placedLocs).toBe(966665);   // rev 289 (274: 815960)
+        expect(s.zones).toBe(36435);
+        expect(s.locTypes).toBe(5249);
+        expect(s.npcTypes).toBe(1680);
+        expect(s.objTypes).toBe(4205);
     });
 
     test('placement store stays columnar and small', () => {
@@ -380,8 +380,8 @@ describe('process-global singleton', () => {
 
         // ...and a rebuild from scratch reproduces the same index bit for bit.
         locScene.init();
-        expect(locScene.stats().placedLocs).toBe(936653);
-        expect(locScene.stats().zones).toBe(35425);
+        expect(locScene.stats().placedLocs).toBe(966665);
+        expect(locScene.stats().zones).toBe(36435);
         expect(locScene.locName(TOLL_LEFT.id)).toBe('Gate');
         expect(locScene.findNearbyLocs(/^bank booth$/i, 2655, 3283, 0, 10)
             .map(l => ({ x: l.x, z: l.z }))).toEqual(ARD_SOUTH_BOOTHS);

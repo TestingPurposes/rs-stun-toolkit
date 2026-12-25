@@ -5,7 +5,7 @@
 // EXIT STATE: Wizards' Tower L2 next to Mizgog (~3104,3162), magic 44 (21,875 xp), amulet of accuracy in the pack,
 //   quest-complete scroll open (the next leg's teleport closes it). Kept from the kit: air x25, water x6 (+ the
 //   law rune if the helper already handed it over) for the Falador teleport that starts q-doric.
-// SUPPLY (helper -> trainee): red_bead 1470, yellow_bead 1472, black_bead 1474, white_bead 1476 (1 each)
+// SUPPLY (in the pack at the start): red_bead 1470, yellow_bead 1472, black_bead 1474, white_bead 1476 (1 each)
 //   + lawrune 563 x1 for q-doric's Falador teleport (same trade).
 //
 // Run from server/webclient:  LC_HOST=localhost:8888 bun headless/speedrun/legs/q-imp.ts [suffix]
@@ -26,7 +26,7 @@ export async function impLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): Prom
     bot.holdDialogs = true;
     const t0 = bot.tickCount, mark: Record<string, number | boolean> = {};
     trace(bot, t0);
-    // session 11 (re-entrant, so the route may retry it): on a retry the journal says whether it is complete already, and the
+    // (re-entrant, so the route may retry it): on a retry the journal says whether it is complete already, and the
     // stairs already climbed are skipped (Wizards' Tower L1/L2: route-legs resumeHere keeps us there). IMP_RESUME=0 = as before.
     const resume = isResuming(bot) && process.env.IMP_RESUME !== '0';
     if (resume && (await journalStage(bot, 'imp', [[/QUEST COMPLETE/i, 'done']], 'open', s => log(bot, t0, s))) === 'done') return { ...mark, ok: true, resumed: true };
@@ -44,7 +44,7 @@ export async function impLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): Prom
     if (!(resume && onTower(2))) {
     // 2. L1 -> L2: loc_1739 op2 "Climb-up" (op1 opens an up/down menu); the L1 landing tile is already in reach
     opLocGo(bot, locAt(1739, 3103, 3159, 1), 2);
-    // route session 5 (chaos qsam: 'L1 stairs failed at 3109,3163 L1' = one try only): from the 2nd try walk back to the
+    // route (chaos qsam: 'L1 stairs failed at 3109,3163 L1' = one try only): from the 2nd try walk back to the
     // stairs first (core walkTo opens a closed door on the way), then climb again
     for (let k = 0; k < 3 && !(await bot.until(() => bot.minusedlevel === 2, 8 + 4 * k)); k++) {
         if (bot.minusedlevel === 1) await bot.walkTo(3105, 3160, { level: 1, near: 2, closeDoors: true, maxTicks: 40 });
@@ -72,7 +72,7 @@ export async function impLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): Prom
     });
     void mizIdx;
     mark.firstPage = r.firstPage + (mark.l2 as number);
-    // session 11: the burst plan desyncs on a half-done quest (a retry: Mizgog asks for the beads) or a closed page: adaptive
+    // the burst plan desyncs on a half-done quest (a retry: Mizgog asks for the beads) or a closed page: adaptive
     // talks until the reward lands (only when the plan did not finish). IMP_RESUME=0 = as before.
     for (let k = 0; k < 4 && !(bot.stat('magic').xp > magic0) && process.env.IMP_RESUME !== '0'; k++) {
         if (bot.chatModalId === -1) {

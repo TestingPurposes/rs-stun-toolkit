@@ -34,6 +34,7 @@ import {
     textLog, textMark, sawText, type Item, type Tile,
 } from './south-lib.js';
 import { isResuming, failHook } from '../journal.js';
+import { reconnectsOf } from '../route/drops.js';
 
 export const QUEST = { name: 'The Dig Site', dir: 'quest_itexam', qp: 2 };
 export const REQUIREMENTS = {
@@ -88,12 +89,16 @@ const inCave = (t: Tile) => t.z > 9000;
 const zone3 = (t: Tile) => t.x >= 3350 && t.x <= 3357 && t.z >= 3404 && t.z <= 3412;
 
 export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ ok: boolean; ticks: number; msg: string }> {
+    const eater = { on: true };   // koschei-eater: the background eater ends with the quest
+    try { return await runQuest(bot, o, eater); } finally { if (process.env.QUEST_EATER_STOP !== '0') eater.on = false; }
+}
+async function runQuest(bot: SpeedBot, o: { log?: boolean }, eater: { on: boolean }): Promise<{ ok: boolean; ticks: number; msg: string }> {
     await nav();
     const t0 = bot.tickCount, qp0 = qp(bot);
     bot.holdDialogs = true;
     trace(bot, t0);
     const Lg = (s: string) => { if (o.log !== false) qlog(bot, t0, `${s} | hp ${bot.stat('hitpoints').cur} at ${bot.tile().x},${bot.tile().z}`); failHook(s); };
-    // session 10 (resume): a retry restarted at the examiner's letter and the bush, which only answer up to stage 2. On a
+    // (resume): a retry restarted at the examiner's letter and the bush, which only answer up to stage 2. On a
     // retry / resume the steps behind what the pack shows are skipped: the trowel = exam 1 passed, the certificates = exams 2/3,
     // a chest key / chemicals / the tablet = past the permit. DG_RESUME=0 reverts.
     const RES = isResuming(bot) && process.env.DG_RESUME !== '0';
@@ -146,7 +151,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         await talkTo(bot, type, [], { done: done ?? (() => seen(/I'll remember that|Thanks for the information|thanks for your advice/i) && !inDialog(bot)), at: T.students, maxTicks: 60, label, tries: 4 });
         dismiss(bot);
     };
-    // session 9 (from-zero one-shots qt41/42/45/47/51: exams 2 and 3 took ~870 t each vs ~160-235 t in a fresh-world fork: every
+    // (from-zero one-shots a sim run/42/45/47/51: exams 2 and 3 took ~870 t each vs ~160-235 t in a fresh-world fork: every
     // student talk ran 4 x 60 t without its done; the students wander and several copies of each type stand around the site).
     // One OPNPC per candidate copy (nearest first, rotating), a short wait for the dialog, then page it through; a tips talk
     // counts as done when its text (or the 'I need more help with the exam' line) was seen and the dialog closed. Every attempt
@@ -170,15 +175,16 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
                 if (!inDialog(bot)) continue;
             }
             // a whole tips talk = the errand is set (student*.rs2 *_exam_tips set it on page 3): the dialog stayed open >= 4 t and
-            // closed by itself. Long runs (qu09m) saw every talk open and run but NOT its text in the q-lib text log (cause under
+            // closed by itself. Long runs saw every talk open and run but NOT its text in the q-lib text log (cause under
             // study, logged below), so this counts too unless a custom `done` is given (DG_TALK_DONE=0 = text only).
-            const o0 = bot.tickCount;
+            const o0 = bot.tickCount, rc0 = reconnectsOf(bot.loginUser);
             await talk(bot, [], [], { noOp: true, done: () => isDone() || !inDialog(bot), maxTicks: 30, label });
             const openT = bot.tickCount - o0;
             await bot.tick(1);
             const tl = textLog(bot) as any;
             if (!isDone()) qlog(bot, t0, `${label}: talk ran ${openT} t, tips text not seen; text log len ${tl.length} base ${tl.base} last [${tl.slice(-3).map((e: any) => String(e.text).slice(0, 40)).join(' | ')}] ifText has tips ${[...bot.ifText.values()].some(v => TIPS.test(v ?? ''))}`);
-            if (label !== 'student2 opal' && process.env.DG_TALK_DONE !== '0' && openT >= 4 && !inDialog(bot)) { talkedOut = true; break; }
+            if (label !== 'student2 opal' && process.env.DG_TALK_DONE !== '0' && openT >= 4 && !inDialog(bot) && reconnectsOf(bot.loginUser) === rc0) {   // a dialog a lost connection closed says nothing
+                talkedOut = true; break; }
         }
         dismiss(bot);
         qlog(bot, t0, `${label}: ${isDone() ? 'done' : 'NOT done'} in ${bot.tickCount - s0} t`);
@@ -189,7 +195,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         dismiss(bot);
         if (!done()) fail(bot, `${label}: not done`);
     };
-    (async () => { while (!bot.disposed) { eatIfLow(bot); await bot.tick(1); } })();
+    (async () => { while (eater.on && !bot.disposed) { eatIfLow(bot); await bot.tick(1); } })();
     try {
         // ---- 0. pack
         const keep = KEEP();
@@ -198,7 +204,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
 
         // ---- 1. letter, stamp (Varrock Teleport), back
         if (!exam1()) {
-        // session 11 fix 300b DG_STAGE2_RESUME (qx54m retry 'examiner letter: not done' @ (3361,3341), 50 x 'unplanned choice
+        // DG_STAGE2_RESUME (a sim run retry 'examiner letter: not done' @ (3361,3341), 50 x 'unplanned choice
         // [Yes, I certainly am. | No, not at the moment.]'; CONFIRMED): attempt 1 had reached stage 2 (the examiner took the
         // stamped letter) and failed in panning; the resume only skipped exam 1 on the trowel, so it asked for a new letter and
         // the examiner, now at stage 2, only offers the exam. Stage 2 without the trowel: holding a rock sample / the panning
@@ -208,13 +214,13 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         const S2R = RES && process.env.DG_STAGE2_RESUME !== '0';
         let stage2Menu = false;
         if (bot.count(O.letter) === 0 && bot.count(O.stamped) === 0) {
-            if (S2R && hasAny(O.s1, O.s2, O.s3, O.tray, O.trayMud)) Lg('300b: stage 2 resume (sample/tray held, no letter): no new letter');
+            if (S2R && hasAny(O.s1, O.s2, O.s3, O.tray, O.trayMud)) Lg('stage 2 resume (sample/tray held, no letter): no new letter');
             else {
                 await examiner('examiner letter', () => {
                     if (S2R && !stage2Menu && inDialog(bot) && bot.dialogOptions().some(x => /certainly am/i.test(x.text))) stage2Menu = true;
                     return bot.count(O.letter) > 0 || stage2Menu;
                 }, S2R ? [/^Can I take an exam/i, /^No, not at the moment/i] : [/^Can I take an exam/i]);
-                if (stage2Menu) Lg('300b: stage 2 resume (examiner offers exam 1; samples handed in)'); else Lg('letter');
+                if (stage2Menu) Lg('stage 2 resume (examiner offers exam 1; samples handed in)'); else Lg('letter');
             }
         }
         if (bot.count(O.letter) > 0) {
@@ -236,7 +242,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             Lg('stage 2');
         }
         // ---- 2. samples: panning (tea, tray) + pickpocketing (sample 1 + brush)
-        if (!stage2Menu) { await panning(); await pickpocket(); }   // 300b: samples handed in already
+        if (!stage2Menu) { await panning(); await pickpocket(); }   // samples handed in already
         await giveNpc(N.student2, O.s3, () => bot.count(O.s3) === 0, 'student2 sample', T.students);
         await giveNpc(N.student1, O.s1, () => bot.count(O.s1) === 0, 'student1 sample', T.students);
         await giveNpc(N.student3, O.s2, () => bot.count(O.s2) === 0, 'student3 sample', T.students);
@@ -305,7 +311,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         // instead of paging the box (sodg4: ~13 t a pan with paging, level-up boxes on a fishing/mining-1 sim account)
         const t1 = bot.tickCount; let pans = 0;
         const p = nearestPanPoint();
-        // session 11 fix 300a DG_PAN_ROOM (qx54m 'no rock sample 2 after 67 pans' at (3376,3373)): the pans worked (coins
+        // DG_PAN_ROOM ('no rock sample 2 after 67 pans' at (3376,3373)): the pans worked (coins
         // 1085 -> 1106, tray empty/mud alternating) but every opal/jade/oyster find is one more slot (9/40 a pan); the retry's
         // pack was 28/28 (6 uncut opal, 2 jade, 3 oyster, nuggets = the 12 free slots). With the pack full the sample's inv_add
         // overflows to the FLOOR (engine InvOps.ts INV_ADD: overflow -> World.addObj at the player) and the module never looks
@@ -324,7 +330,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
             if (roomFix) {
                 const g = groundOf(bot, O.s2, 3);
                 if (g) {
-                    Lg(`300a: rock sample 2 on the floor at ${g.x},${g.z} (pack ${28 - bot.free()}/28, ${pans} pans): picking it up`);
+                    Lg(`rock sample 2 on the floor at ${g.x},${g.z} (pack ${28 - bot.free()}/28, ${pans} pans): picking it up`);
                     if (inDialog(bot)) dismiss(bot);
                     await ensureFreeSlots(bot, 1, { drop: PAN_JUNK, floor: { uncut_opal: 1 } });
                     await retry(bot, () => pickupGo(bot, O.s2, g), () => bot.count(O.s2) > 0, 30, 4);
@@ -387,7 +393,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     async function talisman(): Promise<void> {
         if (bot.count(O.talisman) > 0 || bot.count(O.scroll) > 0) return;
         if (bot.count(O.jar) === 0) await walk({ x: 3359, z: 3397 }, 'sacks', 2);
-        // session 11 fix 300c DG_JAR_ROOM (qyz07, the 300a test fork: 'no specimen jar' @ (3359,3397); CONFIRMED pack 28/28 in the
+        // DG_JAR_ROOM (the 300a test fork: 'no specimen jar' @ (3359,3397); CONFIRMED pack 28/28 in the
         // retry line: 16 pickpocket tries had added 5 spare specimen brushes + 5 ropes (digsite_workman.rs2 loot, all in KEEP), so
         // the sacks' inv_add(specimen_jar) overflowed to the floor; pattern #1, same as 300a). Free 2 slots first (workman junk,
         // brushes above 1, ropes above the 2 the winches take) and pick a jar up off the floor. =0 reverts. TEST DG_JAR_TEST=1.
@@ -398,11 +404,11 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
         // TEST DG_JAR_TEST=1: drop the jar once after the sacks (= the overflow's result) to prove the floor pick-up
         if (process.env.DG_JAR_TEST === '1' && bot.count(O.jar) > 0) { Lg('TEST: dropping the specimen jar'); dismiss(bot); await bot.dropAll([O.jar]); await bot.tick(1); }
         const gj = jarFix && bot.count(O.jar) === 0 ? groundOf(bot, O.jar, 4) : undefined;
-        if (gj) { Lg(`300c: specimen jar on the floor at ${gj.x},${gj.z} (pack ${28 - bot.free()}/28): picking it up`); await ensureFreeSlots(bot, 1, { drop: JAR_JUNK, floor: { specimen_brush: 1, rope: 2, uncut_opal: 1 } }); await retry(bot, () => pickupGo(bot, O.jar, gj), () => bot.count(O.jar) > 0, 30, 4); }
+        if (gj) { Lg(`specimen jar on the floor at ${gj.x},${gj.z} (pack ${28 - bot.free()}/28): picking it up`); await ensureFreeSlots(bot, 1, { drop: JAR_JUNK, floor: { specimen_brush: 1, rope: 2, uncut_opal: 1 } }); await retry(bot, () => pickupGo(bot, O.jar, gj), () => bot.count(O.jar) > 0, 30, 4); }
         if (bot.count(O.jar) === 0) fail(bot, `no specimen jar (pack ${28 - bot.free()}/28)`);
         if (!zone3(bot.tile())) await walk(T.dig, 'level 3 dig', 0);
         const t1 = bot.tickCount; let digs = 0;
-        // session 11 fix 261 (DG_DIG_MORE): qx02m 'no talisman after 111 digs' at (3353,3408) — a level-3 zone soil, jar +
+        // (DG_DIG_MORE): a sim run 'no talisman after 111 digs' at (3353,3408) — a level-3 zone soil, jar +
         // brush + trowel held, coins +10 a dozen times (the loot table ran), and the retry found it in 4 digs on the same tile.
         // The talisman is 1/20 per dig (area_digsite.rs2:445-454, only %itexam_bits bit 7 'shown' blocks it, set only by the
         // expert), so 111 misses is a ~0.3% tail (INFERRED: bad luck; the sim RNG is reseeded per tick). The 900 t cap turned it

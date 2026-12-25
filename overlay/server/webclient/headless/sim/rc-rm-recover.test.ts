@@ -136,12 +136,12 @@ describe('RmRecoverBot: Sedridor reveals the true state too', () => {
         return b;
     }
     test('"speak to him again" (given_package) -> jumps to step 3 (Aubury has our package)', async () => {
-        const b = await runStep1([{ npc: 300, op: 'talk', varp: 63, whenState: 0, toState: 0, pages: 3,
+        const b = await runStep1([{ npc: 300, op: 'talk' as const, varp: 63, whenState: 0, toState: 0, pages: 3,
             pageTexts: ['Ah, rm. How goes your quest? Have you delivered the research notes to my friend Aubury yet?', 'And did he give you anything in return?', 'I think perhaps you should go and speak to him again then, adventurer.'] }]);
         expect(b.stepIdx).toBe(3);
     }, 120_000);
     test('Sedridor offers the essence teleport -> COMPLETE', async () => {
-        const b = await runStep1([{ npc: 300, op: 'talk', varp: 63, whenState: 0, toState: 0, pages: 1, choicePage: 0, choiceRoot: 2459,
+        const b = await runStep1([{ npc: 300, op: 'talk' as const, varp: 63, whenState: 0, toState: 0, pages: 1, choicePage: 0, choiceRoot: 2459,
             choiceLabels: ["Nothing thanks, I'm just looking around.", 'Can you teleport me to the Rune Essence?'] }]);
         for (let i = 0; i < 5; i++) await h!.tick();
         expect(b.done).toBe(true);
@@ -151,7 +151,7 @@ describe('RmRecoverBot: Sedridor reveals the true state too', () => {
 // ex-helpers at step 1 without the air talisman — Sedridor: "...except I don't have it with me..." — timed
 // out 23 times. The line triggers: bank check for 1438, else back to the Duke (step 0), who re-issues it mid-quest.
 describe('RmRecoverBot: Sedridor wants the air talisman we lost', () => {
-    const SED = { npc: 300, op: 'talk', varp: 63, whenState: 0, toState: 0, pages: 2,
+    const SED = { npc: 300, op: 'talk' as const, varp: 63, whenState: 0, toState: 0, pages: 2,
         pageTexts: ["I'm looking for the head wizard.", '...except I don\'t have it with me...'] };
     async function run(bank: any[]): Promise<RmRecoverBot> {
         const w = world(); w.addNpc(504, 300, 3253, 3404); w.registerQuest([SED]);
@@ -270,7 +270,7 @@ describe('RmRecoverBot: Sedridor room door', () => {
 describe('RmRecoverBot: Sedridor says the notes were lost', () => {
     test('"go and speak to Aubury once more" at step 1 -> step 3', async () => {
         const w = world(); w.addNpc(509, 300, 3253, 3404);
-        w.registerQuest([{ npc: 300, op: 'talk', varp: 63, whenState: 0, toState: 0, pages: 2,
+        w.registerQuest([{ npc: 300, op: 'talk' as const, varp: 63, whenState: 0, toState: 0, pages: 2,
             pageTexts: ['May I have his notes then?', "You did? You are extremely careless aren't you? I suggest you go and speak to Aubury once more, with luck he will have made copies of his research."] }]);
         h = new CoopHarness(w);
         const b = bot(1);

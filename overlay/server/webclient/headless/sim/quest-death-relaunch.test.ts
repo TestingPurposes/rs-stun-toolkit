@@ -5,7 +5,7 @@
 // server/content/scripts/quests/quest_death/scripts/*.rs2), with the engine's inv_add overflow rule (a full pack drops
 // the obj on the floor, engine/script/handlers/InvOps.ts INV_ADD).
 //
-// THE LIVE WEDGE (acct15, logs/paths/dp-acct15.log + logs/dpquest-acct15.json,):
+// THE LIVE WEDGE :
 //   a full pack lost Denulth's certificate on the floor; the old no-progress BUMP then walked map 4 -> 8 on four
 //   probes that "matched no fact"; the persisted {equip:70, map:8} sent every relaunch to Tenzing for a
 //   'replacement map (for Denulth)' — which he only draws at map >= got_map — forever.
@@ -58,7 +58,7 @@ class DpScriptWorld extends CoopWorld {
     constructor() { super(canTravel); }
     // ---- engine primitives ----
     total(p: CoopPlayer, obj: number) { return this.invTotal(p.inv, obj); }
-    give(p: CoopPlayer, obj: number, n = 1) {   // inv_add: overflow -> the floor under the player (InvOps.ts INV_ADD)
+    override give(p: CoopPlayer, obj: number, n = 1) {   // inv_add: overflow -> the floor under the player (InvOps.ts INV_ADD)
         const added = this.invAdd(p.inv, obj, n);
         p.outInvs.add(INV_INTERFACE);
         if (added < n) { this.addGroundObj(p.x, p.z, obj, n - added); this.overflowDrops.push(obj); this.events.push({ tick: this.tick, kind: 'overflow-drop', detail: { obj } }); }
@@ -359,7 +359,7 @@ const FULL_PACK = [
     { id: FLY_ROD, count: 1 }, { id: FEATHER, count: 38 }, { id: LOBSTER, count: 1 }, { id: LOBSTER, count: 1 },
 ];
 
-describe('Death Plateau: a relaunched account (the acct15 wedge)', () => {
+describe('Death Plateau: a relaunched account (mid-quest start)', () => {
     test('stale store {equip 70, map 8}, real map 4, certificate lost, FULL pack -> the right next task, then the quest completes', async () => {
         const world = mkWorld(EQ.UNLOCKED_DOOR, MAP.GOT_ENTRANCECERT);
         h = new CoopHarness(world);
@@ -367,7 +367,7 @@ describe('Death Plateau: a relaunched account (the acct15 wedge)', () => {
         h.add({ bot: b as any, name: 'dprl1', index: 31, x: 2893, z: 3531, inv: FULL_PACK });
         await h.start();
         expect(world.freeSlots(world.playersByIndex.get(31)!.inv)).toBe(0);
-        const store = { k: { equip: 70, map: 8, purse: 0, complete: false } as Partial<DpKnowledge> };   // logs/dpquest-acct15.json
+        const store = { k: { equip: 70, map: 8, purse: 0, complete: false } as Partial<DpKnowledge> };
         const logs: string[] = [];
         const ok = await drive(b, store, logs, 280_000);
         const trail = logs.filter(l => /next=|fact|probe|dropping|changed nothing|⛔|COMPLETE/.test(l)).join('\n');

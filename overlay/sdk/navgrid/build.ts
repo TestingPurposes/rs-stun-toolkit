@@ -15,6 +15,7 @@ import * as rsmod from '../../server/vendor/rsmod-pathfinder';
 import { CollisionType } from '../../server/vendor/rsmod-pathfinder';
 import collisionData from '../collision-data.json';
 import { fetchSurfaceSquares, loadSurfaceSquares, surfaceSquareKey, Surface } from './surface.js';
+import { applyUpperAirMask } from './upper-air.js';   // planes 1-3: floor-less AIR is blocked
 import {
     MIN_X, MIN_Z, MAX_X, MAX_Z, LEVELS, CHUNK, CHUNK_CELLS, UNDERGROUND_Z, MAX_CLEARANCE, NAVGRID_PATH, LEGACY,
     packCell, encodeNavgrid, type ChunkDir,
@@ -88,6 +89,8 @@ for (const [level, x, z, shape, angle, blockrange] of data.doors ?? []) {
     doors++;
 }
 console.log(`  ${doors.toLocaleString()} doors unmasked`);
+// Upper-plane AIR (upper-air.ts): the runtime blocks it, so clearance/standable here must see it blocked too.
+console.log(`  ${applyUpperAirMask().toLocaleString()} upper-plane air tiles blocked`);
 
 // Which squares get a chunk. Level 0: every allocated square (as v1 had them all, densely). Levels 1-3:
 // the server allocates every square on every level, and a square with no wall, loc or door on an upper

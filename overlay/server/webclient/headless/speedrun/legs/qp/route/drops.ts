@@ -36,6 +36,7 @@ const guarded = new Set<any>();
 const say = (s: string) => console.log(`[drop] ${s}`);
 
 // ---- the sim engine's tick (offline sim only: never opened against a live host) ---------------------------------------
+let feedTries = 0;
 let feedTick = -1, feedAt = 0, feedState: 'off' | 'opening' | 'on' | 'no' = 'off';
 function openFeed(): void {
     if (feedState !== 'off') return;
@@ -46,7 +47,8 @@ function openFeed(): void {
         const ws = new WebSocket(`ws://${host}/worldfeed`);
         ws.onopen = () => { try { ws.send(JSON.stringify({ t: 'sub', x: 0, z: 0, w: 1, h: 1 })); } catch { /* closed */ } };
         ws.onmessage = (e: MessageEvent) => { const m = /"(?:k|tick)":(\d+)/.exec(String(e.data)); if (m) { feedTick = Number(m[1]); feedAt = Date.now(); if (feedState !== 'on') { feedState = 'on'; say(`engine tick feed on (tick ${feedTick})`); } } };
-        ws.onerror = () => { if (feedState === 'opening') { feedState = 'no'; say('engine has no /worldfeed (start it with WORLD_FEED=true): back-off and offline time in WALL time'); } };
+        ws.onerror = () => { if (feedState === 'opening' && ++feedTries < 6) { feedState = 'off'; setTimeout(openFeed, 1000); return; }   // the navgrid load right after this blocks the handshake
+            if (feedState === 'opening') { feedState = 'no'; say('engine has no /worldfeed (start it with WORLD_FEED=true): back-off and offline time in WALL time'); } };
         ws.onclose = () => { if (feedState === 'on') { feedState = 'off'; setTimeout(openFeed, 1000); } };
     } catch { feedState = 'no'; }
 }
@@ -213,10 +215,10 @@ async function reconnect(b: any, kind: string, why: string): Promise<void> {
         try {
             await b.sendWait(2);
             if (b.disposed) return;
-            // session 11 fix 298a SR_RC_RUN_GUARD (CONFIRMED qx53m/qyy06m: the run-on button is controls:com_5, whose script
+            // SR_RC_RUN_GUARD (CONFIRMED sim runs: the run-on button is controls:com_5, whose script
             // starts with if_close (player_controls.rs2:35), so this blind ensureRun 2 t after a reconnect CLOSED the npc dialog
             // the quest had just re-opened (q-lib talk re-opens once per reconnect) -> Narnode never took the Daconia rock, 150 t
-            // idle, 'narnode-done dialog'; same in qx36m 'waydar-fly'). A re-attach keeps the run state (option_run, varp 173,
+            // idle, 'narnode-done dialog'; same in a sim run 'waydar-fly'). A re-attach keeps the run state (option_run, varp 173,
             // re-sent on reconnect): press it only when run is really off, and never over an open dialog (wait <= 30 t). =0 reverts.
             if (process.env.SR_RC_RUN_GUARD === '0') { try { b.ensureRun?.(); } catch { /* next */ } }
             else if (b.getVarp?.(173) !== 1) {

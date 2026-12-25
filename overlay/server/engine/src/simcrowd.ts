@@ -14,7 +14,7 @@
 //                                   so the target sees '<name>:tradereq:' exactly like player spam
 //   SIM_COMPETE=<frac>[:<every>]    every <every> ticks (default 20), each un-depleted mineable rock / fellable tree within
 //                                   SIM_COMPETE_R (default 40) tiles of a player matching SIM_COMPETE_NEAR (regex, default
-//                                   ^run.*t$ = the trainee) is depleted with chance frac, by the scripts' own call:
+//                                   ^run.*t$ = the account) is depleted with chance frac, by the scripts' own call:
 //                                   loc_change(next_loc_stage[_mining], ~scale_by_playercount(respawn)) = World.changeLoc
 //                                   (skill_mining/scripts/mining.rs2 get_ore_*, skill_woodcutting/scripts/woodcut.rs2 get_logs)
 //   SIM_COMPETE_KINDS=rock,tree     which of the two to compete for (default both)
@@ -142,7 +142,7 @@ function spawnBox(world: any, b: Box, nextSerial: () => number): number {
         world.players[slot] = p;
         rsbuf.addPlayer(slot);
         p.slot = slot;
-        p.uid = ((Number(p.username37 & 0x1fffffn) << 11) | p.slot) >>> 0;
+        world.assignPlayerUid(p);   // as processLogins (upstream abaea2dd: lookups go through the uid map)
         p.tele = true;
         p.moveClickRequest = false;
         world.gameMap.getZone(p.x, p.z, p.level).enter(p);

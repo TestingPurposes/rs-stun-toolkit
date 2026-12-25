@@ -6,13 +6,16 @@
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
 import { SpeedBot, objId, objDebugName, cheb, localSetup, initNav, CHEATS, componentId, certOf, stallNote } from '../../../core.js';
-import { tele, msgsSince, npc, npcsOf, opNpcGo, opLocGo, rawResume, qp, locAt, walkOp, dismiss, nav as qnav } from '../../q-lib.js';
+import { tele, msgsSince, npc, npcsOf, opNpcGo, opLocGo, rawResume, qp, locAt, walkOp, dismiss, nav as qnav, setRouteSink } from '../../q-lib.js';
 import { wield, unwieldAll, tradeIn as tradeIn0, enterGnomeStronghold, type Item } from '../../run-lib.js';
 import { glory } from '../spine/sp-lib.js';
 import { NO_GLORY } from '../noglory.js';
 import { rubTele } from '../rebuild/rb-lib.js';
 import { trapdoorDown, opUntil } from '../morytania/mo-lib.js';
 import * as ls from '../../../../loc-scene.js';
+import { gamesNeckAnyOn, gamesNeckSplit } from './games-neck.js';   // a partly used games necklace counts
+import { ROUTE_ASIDE, addAside, asideOn, asidePick } from './set-aside.js';
+import { protectIdsOf, depositSplit, slotsVerdict, ROUTE_PROTECT, SLOTS_ITEM, wantSlots, heldFoodTrim, withdrawFoodTrim, keptWhy, slotDeficit, pipRestockReleaseOn, foodFloorMap, spareDeposits } from './route-keep.js';
 
 export type { Item };
 /** the travel kit carried between quests (teleport runes; + one charged glory); bank visits top it up */
@@ -23,7 +26,11 @@ export const KIT: Item[] = [
 export type Tile = { x: number; z: number; level?: number };
 export const HERE = import.meta.dir;
 let LOGFILE = '';
-export function setLogFile(f: string): void { LOGFILE = f; }
+export function setLogFile(f: string): void {
+    LOGFILE = f;
+    // module lines sent with q-lib logRoute ([wh] stages) land in the route log too (they used to reach stdout only)
+    setRouteSink(f ? (line: string) => appendFileSync(f, line + String.fromCharCode(10)) : null);
+}
 export const say = (tag: string, s: string) => {
     const line = `[${tag}] ${s}`;
     console.log(line);
@@ -51,7 +58,7 @@ export function sum(items: Item[]): Item[] {
     for (const it of items) { const s = out.find(o => o.name === it.name); if (s) s.n += it.n; else out.push({ name: it.name, n: it.n }); }
     return out;
 }
-// fix 85: + swamppaste (stackable=yes, cooking.obj:188; qri2m Mort'ton 'pack too small': 20 pastes counted as 20 slots), darts, bolts
+// + swamppaste (stackable=yes, cooking.obj:188; a sim run Mort'ton 'pack too small': 20 pastes counted as 20 slots), darts, bolts
 const STACK_RE = /^cert_|(?<!blank)rune$|^coins$|_arrow$|arrowheads$|^feather$|^thread$|_knife$|^nails$|^mcannonball$|^fishing_bait$|^swamppaste$|_dart$|_bolts$/;
 export const stackable = (name: string) => STACK_RE.test(name);
 export function slots(items: Item[]): number { return items.reduce((a, i) => a + (stackable(i.name) ? 1 : i.n), 0); }
@@ -93,9 +100,28 @@ const RUNE: Record<string, string> = { law: 'lawrune', air: 'airrune', water: 'w
 /** the runner's done set per bot (Runner.runOne0 sets it): modules' no-glory hops (noglory.ts) plan with the quest-gated teleports */
 export const DONE_OF = new WeakMap<SpeedBot, Set<string>>();
 const GLORY_TELE = /^glory-/;
+/** bots that may rub the charged glory they HOLD although the process is glory-free (SR_NO_GLORY=1): a resumed Legends' Quest
+ *  (existing-lib.ts, legends/resume-pack.ts), whose only way to the belt meeting is the Karamja teleport. Per bot: the env switch is
+ *  shared by both runners of a pair. */
+export const GLORY_OWN = new WeakSet<SpeedBot>();
+const noGlory = (bot: SpeedBot): boolean => NO_GLORY() && !GLORY_OWN.has(bot);
+/** sp-lib glory() for castTele. A GLORY_OWN bot: glory() reads SR_NO_GLORY before its first await, so the switch is off only for that
+ *  synchronous part (no other bot runs in between). The mark is off during the rub: should glory() take its glory-free detour after
+ *  all, that detour cannot plan a glory hop again (no recursion). */
+async function rubGlory(bot: SpeedBot, dest: 1 | 2 | 3 | 4, label: string): Promise<void> {
+    if (!NO_GLORY() || !GLORY_OWN.has(bot)) return glory(bot, dest, label);
+    const env0 = process.env.SR_NO_GLORY;
+    GLORY_OWN.delete(bot);
+    try {
+        let p: Promise<void>;
+        process.env.SR_NO_GLORY = '0';
+        try { p = glory(bot, dest, label); } finally { process.env.SR_NO_GLORY = env0; }
+        await p;
+    } finally { GLORY_OWN.add(bot); }
+}
 export function canTele(bot: SpeedBot, t: Tele, done: Set<string>): boolean {
     if (t.quest && !done.has(t.quest)) return false;
-    if (GLORY_TELE.test(t.id) && NO_GLORY()) return false;   // charger pair: never a glory (noglory.ts)
+    if (GLORY_TELE.test(t.id) && noGlory(bot)) return false;   // charger pair: never a glory (noglory.ts)
     if (t.magic && bot.stat('magic').level < t.magic) return false;
     if (t.item) return bot.inv().some(s => t.item!.test(objDebugName(s.obj)));
     const staffAir = bot.isWorn(objId('staff_of_air'));
@@ -107,7 +133,7 @@ export async function castTele(bot: SpeedBot, t: Tele): Promise<boolean> {
     if (t.spell) return (await tele(bot, t.spell)).ok;
     if (t.id.startsWith('glory-')) {
         const dest = ({ 'glory-edgeville': 1, 'glory-karamja': 2, 'glory-draynor': 3, 'glory-alkharid': 4 } as const)[t.id as 'glory-edgeville'];
-        try { await glory(bot, dest, t.id); return true; } catch (e) { say('travel', `${t.id}: ${(e as Error).message.slice(0, 160)}`); return false; }
+        try { await rubGlory(bot, dest, t.id); return true; } catch (e) { say('travel', `${t.id}: ${(e as Error).message.slice(0, 160)}`); return false; }
     }
     if (t.id === 'duel-arena') return rubTele(bot, t.item!, /Duel Arena/i, 15);
     if (t.id === 'duel-castlewars') return rubTele(bot, t.item!, /Castle Wars/i, 15);
@@ -115,7 +141,7 @@ export async function castTele(bot: SpeedBot, t: Tele): Promise<boolean> {
         if (!(await rubTele(bot, t.item!, /Burthorpe/i, 15))) return false;
         // games room (2207,4940) -> stairs 4622 (2207,4935) -> L1 -> grey stairs 4627 (2205,4935) -> Burthorpe (2899,3564)
         // (stairs.rs2:471-476 board_game_stairs_base 0_34_77_31_7 -> 1_34_77_31_6; :509-515 grey_base2 1_34_77_29_7 -> 0_45_55_19_44).
-        // fix 67: the old walkTo from the games room had no navgrid route; the runner then hung in planMultiLevel (qrh7m,
+        // the old walkTo from the games room had no navgrid route; the runner then hung in planMultiLevel (a sim run,
         // watchdog kill). Explicit stairs instead.
         await bot.until(() => bot.tile().z > 4900 && bot.tile().z < 4960 || bot.tile().z < 4000, 8);
         for (let k = 0; k < 4 && bot.minusedlevel === 0 && bot.tile().z > 4900; k++) { opLocGo(bot, locAt(4622, 2207, 4935, 0), 1); bot.queueFlush(); await bot.until(() => bot.minusedlevel === 1, 20); }
@@ -140,7 +166,7 @@ export async function walkTiles(a: Tile, bIn: Tile): Promise<number> {
     const key = `${a.x},${a.z}>${b.x},${b.z}`;
     const hit = WALK_CACHE.get(key); if (hit !== undefined) return hit + (la !== 0 ? 8 : 0) + (lb !== 0 ? 8 : 0);
     const nav = await initNav();
-    // session 11 fix 309c (SR_PLAN_YIELD=0 reverts; SR_STALL_FIX=0 reverts every 309 fix): a plan prices up to ~15 candidates
+    // (SR_PLAN_YIELD=0 reverts; SR_STALL_FIX=0 reverts all of these fixes): a plan prices up to ~15 candidates
     // with navgrid queries back to back while every other bot in the process waits; yield one event-loop turn before each
     // uncached query so the others read their tick and ack in between (planning stays one bot's time, not everyone's)
     if (process.env.SR_PLAN_YIELD !== '0' && process.env.SR_STALL_FIX !== '0') await new Promise<void>(r => setImmediate(r));
@@ -152,9 +178,9 @@ export async function walkTiles(a: Tile, bIn: Tile): Promise<number> {
         for (const q of pts) { n += cheb(p, q); p = q; }
         if (cheb(p, b) > 3) n = Infinity;   // the planner gave up short
     }
-    // an upper floor (Ardougne castle L1 after Underground Pass, sim qrf6m): the L0 tile under it may not be standable for
+    // an upper floor (Ardougne castle L1 after Underground Pass, sim a sim run): the L0 tile under it may not be standable for
     // the surface planner; the multi-level walker takes the stairs. Estimate by distance (same zone only).
-    // (not across the Gnome Stronghold's scripted gate: the L1 gnome banks looked reachable from Ardougne, sim qrg1m)
+    // (not across the Gnome Stronghold's scripted gate: the L1 gnome banks looked reachable from Ardougne, sim a sim run)
     if (n === Infinity && (la !== 0 || lb !== 0) && zone(a) === zone(b) && cheb(a, b) < 200 && inStronghold(a) === inStronghold(b)) n = cheb(a, b) * 1.3 + 16;
     WALK_CACHE.set(key, n);
     return n + (la !== 0 ? 8 : 0) + (lb !== 0 ? 8 : 0);
@@ -162,13 +188,47 @@ export async function walkTiles(a: Tile, bIn: Tile): Promise<number> {
 export const walkTicks = (tiles: number) => tiles === Infinity ? Infinity : Math.ceil(tiles / 2 * 1.08 + 2);
 
 /** Morytania east of the Salve (surface): the navgrid has no way in; the mausoleum + holy barrier are the door */
-// fix 83 (revised): the holy barrier lands at (3423,3485) (holy_barrier.rs2: p_telejump(0_53_54_31_29)), a strip east of the
+// (revised): the holy barrier lands at (3423,3485) (holy_barrier.rs2: p_telejump(0_53_54_31_29)), a strip east of the
 // temple that the navgrid connects to the Mort Myre gate and Canifis; (3423,3476) is temple-side mainland (probe-mory.ts)
-export const inMorytania = (t: Tile) => t.z < 6400 && t.z >= 3100 && t.z <= 3600 && (t.x >= 3425 || (t.x >= 3421 && t.z >= 3483 && t.z <= 3490));
+// SALVE BEND (LIVE: at (3408,3514): 'no reachable bank' - the Morytania surface reaches west of x 3425 where the Salve bends,
+// and the old box called that strip mainland, so the Canifis bank looked like a Paterdomus crossing). Inside x 3380-3430, z 3440-3560 the
+// Morytania tiles come from the rev-289 reach map (component of the Canifis bank, sdk/navgrid/reach.ts) as 'z:x0-x1' runs; elsewhere the
+// old box. SR_SALVE_TABLE=0 = the old box everywhere.
+const SALVE_ROWS = new Map<number, Array<[number, number]>>(([
+    '3440:3407-3411,3417-3428', '3441:3406-3411,3417-3427', '3442:3405-3411,3417-3428', '3443:3405-3411,3416-3417,3420-3420,3423-3428', '3444:3404-3417,3425-3430', '3445:3405-3417,3425-3430', '3446:3408-3418,3424-3430', '3447:3411-3419,3425-3430',
+    '3448:3412-3419,3421-3421,3426-3430', '3449:3413-3421,3428-3430', '3450:3413-3420,3429-3430', '3451:3414-3421,3429-3430', '3452:3415-3421,3429-3430', '3453:3415-3421,3428-3430', '3454:3415-3423,3427-3430', '3455:3415-3430',
+    '3456:3415-3417,3419-3430', '3457:3415-3420,3422-3425,3427-3430', '3458:3416-3421,3423-3424,3426-3430', '3459:3418-3421,3423-3425,3427-3427,3429-3430', '3460:3418-3423,3425-3430', '3461:3420-3428,3430-3430', '3462:3423-3424,3426-3430', '3463:3423-3427,3429-3429',
+    '3464:3424-3430', '3465:3426-3430', '3466:3428-3430', '3467:3428-3430', '3468:3429-3430', '3484:3422-3430', '3485:3423-3430', '3486:3430-3430',
+    '3487:3429-3430', '3488:3429-3430', '3489:3428-3430', '3490:3428-3430', '3491:3421-3422,3427-3430', '3492:3421-3430', '3493:3421-3430', '3494:3421-3430',
+    '3495:3421-3430', '3496:3420-3430', '3497:3419-3430', '3498:3418-3429', '3499:3417-3429', '3500:3415-3419,3422-3430', '3501:3414-3419,3422-3430', '3502:3413-3414,3417-3430',
+    '3503:3412-3414,3419-3427,3429-3429', '3504:3412-3413,3416-3416,3419-3426', '3505:3412-3413,3416-3427', '3506:3411-3425,3428-3430', '3507:3411-3425,3428-3430', '3508:3411-3420,3423-3430', '3509:3410-3420,3423-3426,3429-3430', '3510:3410-3426,3429-3430',
+    '3511:3410-3430', '3512:3409-3430', '3513:3409-3430', '3514:3408-3416,3419-3430', '3515:3409-3416,3419-3419,3422-3430', '3516:3410-3413,3416-3419,3422-3426,3430-3430', '3517:3410-3413,3416-3426,3430-3430', '3518:3411-3415,3420-3426,3430-3430',
+    '3519:3411-3414,3424-3429',
+] as string[]).map(r => { const [z, xs] = r.split(':'); return [Number(z), xs!.split(',').map(s => s.split('-').map(Number) as [number, number])]; }));
+export const inMorytania = (t: Tile) => {
+    if (!(t.z < 6400 && t.z >= 3100 && t.z <= 3600)) return false;
+    if (process.env.SR_SALVE_TABLE !== '0' && t.x >= 3380 && t.x <= 3430 && t.z >= 3440 && t.z <= 3560) return (SALVE_ROWS.get(t.z) ?? []).some(([a, b]) => t.x >= a && t.x <= b);
+    return t.x >= 3425 || (t.x >= 3421 && t.z >= 3483 && t.z <= 3490);
+};
 /** the PiP mausoleum (underground, x 3395-3450, z 9860-9915): reachable from the mainland trapdoor */
 const inMausoleum = (t: Tile) => t.z > 9850 && t.z < 9920 && t.x > 3390 && t.x < 3460;
+/** NS MAG1 (magic-1 accounts): after Priest in Peril the hp-gate
+ *  banks for food at Canifis (the only bank the Salve passage reaches without a teleport), then Nature Spirit's prep plans
+ *  bank -> start (3440,9894, Drezel's room) and the planner had 'leave Morytania by teleport only': 'no reachable bank' x3.
+ *  The content has a walk back: the east-side trapdoor (pipeastsidetrapdoor 3432 at 3422,3485, map m53_54 '0 30 29: 3432 22';
+ *  open = 3433) next to the holy barrier exit; holy_barrier.rs2:11-20: op1 opens it, op1 on the open one p_telejump
+ *  0_53_154_48_31 = (3440,9887), inside Drezel's room by the barrier. Priced and used ONLY when the bot has no teleport, so
+ *  teleport-capable route bots keep their live-proven plans. NS_MAG1=0 = off. */
+export const NS_MAG1 = (env: Record<string, string | undefined> = process.env) => env.NS_MAG1 !== '0';
+export const EAST_TRAPDOOR = { at: { x: 3422, z: 3485 }, closed: 3432, open: 3433, stand: { x: 3423, z: 3485 }, land: { x: 3440, z: 9887 } };
+/** Drezel's room: the mausoleum east of gate 2 (3431,9897), where PiP ends and Nature Spirit starts */
+export const inDrezelRoom = (t: Tile) => inMausoleum(t) && t.x >= 3432;
+/** pure: may a walk from `a` to `b` go down the east trapdoor (Morytania surface -> Drezel's room)? */
+export function eastTrapdoorLeg(a: Tile, b: Tile, pipDone: boolean, anyTele: boolean, env: Record<string, string | undefined> = process.env): boolean {
+    return NS_MAG1(env) && pipDone && !anyTele && inMorytania(a) && inDrezelRoom(b);
+}
 
-export interface TravelPlan { how: string; est: number; tele?: Tele; via?: 'paterdomus' }
+export interface TravelPlan { how: string; est: number; tele?: Tele; via?: 'paterdomus' | 'paterdomus-out' }
 /** cheapest way from `from` to `to` (estimates), given what the bot holds now */
 /** coarse zones the walker cannot cross (cheap reachability for ranking; the navgrid decides in the refine step) */
 function zone(t: Tile): string {
@@ -180,12 +240,12 @@ function zone(t: Tile): string {
     return 'main';
 }
 /** a dungeon right under its surface twin (z - 6400): the multi-level walker (LeanBot traveller) climbs out by ladder/stairs
- *  (Grand Tree roots -> the tree -> the gnome bank; sim qre2m had no runes left there) */
+ *  (Grand Tree roots -> the tree -> the gnome bank; sim a sim run had no runes left there) */
 function underTwin(a: Tile, b: Tile): number {
     const u = a.z > 6400 ? a : b, s = a.z > 6400 ? b : a;
     if (u.z <= 6400 || s.z > 6400) return Infinity;
     // disabled: sdk/navgrid/levels planMultiLevel never returned for (2607,9453 L0) -> (2613,3092) (Watch Tower enclave ->
-    // Yanille bank, sim qre2m: the process spun until the watchdog killed it). Known exits are explicit (Grand Tree cellar).
+    // Yanille bank, sim a sim run: the process spun until the watchdog killed it). Known exits are explicit (Grand Tree cellar).
     void u; void s;
     return Infinity;
 }
@@ -201,23 +261,30 @@ function quickTiles(a: Tile, b: Tile): number {
 /** cheapest way from `from` to `to`, given what the bot holds now. Ranks every option with straight-line estimates, then
  *  prices the best 3 with navgrid walk lengths (planning time is game time: the lockstep sim stops waiting for a busy client). */
 export async function planTravel(bot: SpeedBot, from: Tile, to: Tile, done: Set<string>, o: { assumeKit?: boolean; fast?: boolean; kit?: Item[] } = {}): Promise<TravelPlan> {
-    // fix 309x: log a slow plan (wall time; its awaits are microtasks except the 309c yields, so ~all of it blocks the loop)
+    // log a slow plan (wall time; its awaits are microtasks except the 309c yields, so ~all of it blocks the loop)
     const t0 = performance.now();
     const p = await planTravelRaw(bot, from, to, done, o);
     stallNote('planTravel(wall)', performance.now() - t0, `${bot.loginUser} ${JSON.stringify(from)}>${JSON.stringify(to)} ${o.fast ? 'fast ' : ''}${p.how} est ${p.est}`);
     return p;
 }
 async function planTravelRaw(bot: SpeedBot, from: Tile, to: Tile, done: Set<string>, o: { assumeKit?: boolean; fast?: boolean; kit?: Item[] }): Promise<TravelPlan> {
+    let anyTele0: boolean | undefined;   // NS MAG1: computed once, only when a Morytania origin asks
+    const anyTele = () => anyTele0 ??= TELES.some(t => (o.assumeKit ? kitTele(bot, t, done, o.kit) : canTele(bot, t, done)));
     const legCost = async (a: Tile, b: Tile, fast: boolean) => {
         const W = fast ? async (x: Tile, y: Tile) => quickTiles(x, y) : walkTiles;
         if (inMorytania(b) && !inMorytania(a)) {
-            if (!done.has('pip')) return Infinity;
+            if (!pipKnown(done, from)) return Infinity;
             // mausoleum trapdoor (3405,3507) -> gates -> holy barrier -> (3423,3485)
             const w1 = inMausoleum(a) ? 0 : await W(a, { x: 3405, z: 3506 });
             return walkTicks(w1) + 40 + walkTicks(await W({ x: 3423, z: 3485 }, b));
         }
-        if (inMorytania(a) && !inMorytania(b)) return Infinity;   // leave Morytania by teleport only
-        // fix 127 (qrp4c: duel-arena ring to the Al Kharid bank, then 2 x 400 t walking into the toll gate 3268,3227): before
+        // NS MAG1: Morytania -> Drezel's room down the east trapdoor (no-teleport bots only; the room leg is a few tiles)
+        if (inMorytania(a) && inDrezelRoom(b) && eastTrapdoorLeg(a, b, done.has('pip'), anyTele())) return walkTicks(await W(a, EAST_TRAPDOOR.stand)) + 12 + walkTicks(cheb(EAST_TRAPDOOR.land, b) * 1.3);
+        if (inMorytania(a) && !inMorytania(b)) {
+            if (process.env.SR_PATER_OUT === '0') return Infinity;
+            return walkTicks(await W(a, { x: 3423, z: 3485 })) + 60 + walkTicks(await W({ x: 3405, z: 3506 }, b));
+        }
+        // (duel-arena ring to the Al Kharid bank, then 2 x 400 t walking into the toll gate 3268,3227): before
         // Prince Ali Rescue the gate needs a pay dialog the walker never does, so no walk crosses it either way
         if (!done.has('prince') && inAlKharid(a) !== inAlKharid(b)) return Infinity;
         if (inGtCellar(b) && !inGtCellar(a)) return walkTicks(await W(a, { x: 2461, z: 3375 })) + 60;   // gnome gate + trunk trapdoor
@@ -227,18 +294,19 @@ async function planTravelRaw(bot: SpeedBot, from: Tile, to: Tile, done: Set<stri
         }
         return walkTicks(await W(a, b));
     };
-    const cands: Array<{ how: string; tele?: Tele; via?: 'paterdomus'; from: Tile; cost: number; est: number }> = [];
+    const cands: Array<{ how: string; tele?: Tele; via?: 'paterdomus' | 'paterdomus-out'; from: Tile; cost: number; est: number }> = [];
     const pat = inMorytania(to) && !inMorytania(from);
-    // walking down from an upper floor goes through the multi-level planner, which hung on the Grand Tree (sim qrh7m, twice):
+    // walking down from an upper floor goes through the multi-level planner, which hung on the Grand Tree (sim a sim run, twice):
     // when a teleport is possible, walking from a non-zero level is priced out
-    // fix 135 (qrq8m after Upass: King Lathas L1 -> glory to Edgeville -> Catherby bank 367 t, then a 349 t walk to the gnome
-    // gate; qrq7m walked down to Ardougne north bank: 214 t + 262 t): Ardougne castle's stairs are a plain multi-level walk
+    // (a sim run after Upass: King Lathas L1 -> glory to Edgeville -> Catherby bank 367 t, then a 349 t walk to the gnome
+    // gate; a sim run walked down to Ardougne north bank: 214 t + 262 t): Ardougne castle's stairs are a plain multi-level walk
     const ardCastle = from.x >= 2565 && from.x <= 2595 && from.z >= 3283 && from.z <= 3310 && from.z < 6400;
     const upPenalty = !ardCastle && (from.level ?? 0) !== 0 && TELES.some(t => (o.assumeKit ? kitTele(bot, t, done, o.kit) : canTele(bot, t, done))) ? 1000 : 0;
-    cands.push({ how: pat ? 'walk + paterdomus' : 'walk', via: pat ? 'paterdomus' : undefined, from, cost: upPenalty, est: upPenalty + await legCost(from, to, true) });
+    const patOut = process.env.SR_PATER_OUT !== '0' && inMorytania(from) && !inMorytania(to);
+    cands.push({ how: pat ? 'walk + paterdomus' : patOut ? 'paterdomus out + walk' : 'walk', via: pat ? 'paterdomus' : patOut ? 'paterdomus-out' : undefined, from, cost: upPenalty, est: upPenalty + await legCost(from, to, true) });
     for (const t of TELES) {
         if (!(o.assumeKit ? kitTele(bot, t, done, o.kit) : canTele(bot, t, done))) continue;
-        // fix 114 (partner pre-run qrm1p: glory to Al Kharid, then the walk west wedged at the toll gate 3268,3227 for 1,000 t —
+        // (partner pre-run a sim run: glory to Al Kharid, then the walk west wedged at the toll gate 3268,3227 for 1,000 t —
         // the gate wants 10 gp and a dialog until Prince Ali Rescue is done): no Al Kharid landing for a destination west of the gate
         if (t.id === 'glory-alkharid' && !done.has('prince') && to.x < 3268 && to.z < 6400) continue;
         cands.push({ how: `tele ${t.id}${inMorytania(to) ? ' + paterdomus' : ''}`, tele: t, via: inMorytania(to) ? 'paterdomus' : undefined, from: t.to, cost: t.cost, est: t.cost + await legCost(t.to, to, true) });
@@ -260,9 +328,9 @@ async function planTravelRaw(bot: SpeedBot, from: Tile, to: Tile, done: Set<stri
 /** after a bank visit: the kit (runes + glory + necklace + ring) is assumed available */
 function kitTele(bot: SpeedBot, t: Tele, done: Set<string>, kit?: Item[]): boolean {
     if (t.quest && !done.has(t.quest)) return false;
-    if (GLORY_TELE.test(t.id) && NO_GLORY()) return false;   // charger pair: never a glory (noglory.ts)
+    if (GLORY_TELE.test(t.id) && noGlory(bot)) return false;   // charger pair: never a glory (noglory.ts)
     if (t.magic && bot.stat('magic').level < t.magic) return false;
-    // fix 131: with the post-bank pack known, the teleport needs its item / runes in it (qrq4m + qrq6m: MM's exact pack has no
+    // with the post-bank pack known, the teleport needs its item / runes in it (MM's exact pack has no
     // travel runes, but the bank was ranked as if Camelot Teleport were held: Edgeville bank, then a 601 t walk to the gate)
     if (kit) {
         if (t.item) return kit.some(i => t.item!.test(i.name));
@@ -290,7 +358,7 @@ export async function leaveGtCellar(bot: SpeedBot): Promise<boolean> {
 /** Out of the Gnome Stronghold through its scripted south gate 190 (2459,3383) (run-lib enterGnomeStronghold in reverse) */
 export async function leaveStronghold(bot: SpeedBot): Promise<boolean> {
     await qnav();
-    // fix 134: (2461,3384) is north of the gate (z 3383) but outside inStronghold (z >= 3385): not out yet
+    // (2461,3384) is north of the gate (z 3383) but outside inStronghold (z >= 3385): not out yet
     const north = () => inStronghold(bot.tile()) || (bot.tile().z < 6400 && bot.tile().z >= 3383 && Math.abs(bot.tile().x - 2461) <= 4);
     if (!north()) return true;
     if (inStronghold(bot.tile())) await bot.walkTo(2461, 3386, { near: 1, maxTicks: 300, log: false });
@@ -319,17 +387,73 @@ export async function enterGtCellar(bot: SpeedBot, done: Set<string>, tag: strin
     }
     return inGtCellar(bot.tile());
 }
+/** NS MAG1 (sim : after the NS ALTAR prayer the walk back to the mausoleum trapdoor wedged at (3409,3488) twice,
+ *  'walkOp(3405,3506) wedged' -> the route STOPPED): the Paterdomus altar (409 @3416,3488) is in the temple hall behind the
+ *  scripted double doors priestperiltempledoorl/r (3489/3490 @3408,3489/3488, temple_doors.rs2:7-18, open_and_close: they
+ *  close again behind the bot) which walkOp never opens. From inside (x >= 3409): op1 the left door once; the script p_teleports the
+ *  bot onto the door tile x 3408 (outside: the wall is its east edge, map m53_54 "0 16 33: 3489 0 2"). Never throws. */
+export const inTempleHall = (t: Tile) => t.z < 6400 && (t.level ?? 0) === 0 && t.x >= 3409 && t.x <= 3420 && t.z >= 3482 && t.z <= 3496;
+export async function leaveTempleHall(bot: SpeedBot, tag = 'temple'): Promise<boolean> {
+    if (!NS_MAG1() || !inTempleHall(bot.tile()) || bot.minusedlevel !== 0) return true;
+    try { await opUntil(bot, locAt(3489, 3408, 3489, 0), 1, { x: 3409, z: 3489 }, () => bot.tile().x <= 3408, { maxTicks: 30, tries: 2 }); }
+    catch (e) { say(tag, `temple door: ${(e as Error).message.slice(0, 120)}`); }
+    const ok = bot.tile().x <= 3408;
+    say(tag, `NS MAG1: out of the temple hall ${ok ? 'ok' : 'FAILED'} at ${JSON.stringify(bot.pos())}`);
+    return ok;
+}
 /** Into the PiP mausoleum (Drezel's room) from the mainland: trapdoor (3405,3507), gate 1, gate 2. */
 export async function enterMausoleum(bot: SpeedBot): Promise<boolean> {
+    if (!inMausoleum(bot.tile())) await leaveTempleHall(bot, 'mausoleum');
     if (!inMausoleum(bot.tile())) await trapdoorDown(bot, { x: 3405, z: 3507 }, 1568, 1570, { x: 3405, z: 3506 });
     const gate1 = locAt(3444, 3405, 9895, 0), gate2 = locAt(3445, 3431, 9897, 0);
     if (bot.tile().x < 3410 && bot.tile().z >= 9895 && !(await opUntil(bot, gate1, 1, { x: 3405, z: 9895 }, () => bot.tile().z <= 9894, { maxTicks: 40 }))) return false;
     if (bot.tile().x <= 3431 && !(await opUntil(bot, gate2, 1, { x: 3431, z: 9897 }, () => bot.tile().x >= 3432, { maxTicks: 60 }))) return false;
     return true;
 }
+/** NS MAG1: Morytania surface -> Drezel's room by the east trapdoor (3422,3485). Never throws. */
+export async function morytaniaToPassage(bot: SpeedBot, tag: string): Promise<boolean> {
+    if (inMausoleum(bot.tile())) return true;
+    try { await trapdoorDown(bot, EAST_TRAPDOOR.at, EAST_TRAPDOOR.closed, EAST_TRAPDOOR.open, EAST_TRAPDOOR.stand); }
+    catch (e) { say(tag, `east trapdoor: ${(e as Error).message.slice(0, 120)}`); }
+    const ok = inMausoleum(bot.tile());
+    say(tag, `NS MAG1: east trapdoor -> Drezel's room ${ok ? 'ok' : 'FAILED'} at ${JSON.stringify(bot.pos())}`);
+    return ok;
+}
+/** NS MAG1: Drezel's room -> the Paterdomus temple by the cellar ladder: gate 2 west (3431,9897), gate 1 north (3405,9895),
+ *  Never throws. */
+export async function passageUp(bot: SpeedBot, tag: string): Promise<boolean> {
+    if (!inMausoleum(bot.tile())) return bot.tile().z < 6400;
+    const gate1 = locAt(3444, 3405, 9895, 0), gate2 = locAt(3445, 3431, 9897, 0), ladder = locAt(1755, 3405, 9907, 0);
+    try {
+        if (bot.tile().x >= 3432) await opUntil(bot, gate2, 1, { x: 3432, z: 9897 }, () => bot.tile().x <= 3431, { maxTicks: 60 });
+        const north = () => bot.tile().x < 3410 && bot.tile().z >= 9895;
+        if (bot.tile().x <= 3431 && !north()) await opUntil(bot, gate1, 1, { x: 3405, z: 9894 }, north, { maxTicks: 60 });
+        if (north()) await opUntil(bot, ladder, 1, { x: 3405, z: 9906 }, () => bot.tile().z < 6400, { maxTicks: 40 });
+    } catch (e) { say(tag, `passage up: ${(e as Error).message.slice(0, 120)}`); }
+    const ok = bot.tile().z < 6400;
+    say(tag, `NS MAG1: Drezel's room -> temple ${ok ? 'ok' : 'FAILED'} at ${JSON.stringify(bot.pos())}`);
+    return ok;
+}
+/** PIP BY POSITION (a done list carries hard evidence only and had no 'pip', so the Canifis bank was
+ *  dropped while the bot STOOD in Morytania, which it cannot reach without Priest in Peril): pip counts as done there. SR_PIP_POS=0 reverts. */
+export function pipKnown(done: Set<string>, at: Tile): boolean {
+    return done.has('pip') || (process.env.SR_PIP_POS !== '0' && (inMorytania(at) || inMausoleum(at)));
+}
+/** Out of Morytania westward (PATERDOMUS OUT): river trapdoor 3433 -> underground -> gate 2, gate 1 -> ladder 1755 -> temple (3405,3506). */
+export async function leaveMorytania(bot: SpeedBot): Promise<boolean> {
+    if (!inMorytania(bot.tile()) && !inMausoleum(bot.tile())) return true;
+    if (inMorytania(bot.tile())) await trapdoorDown(bot, { x: 3422, z: 3485 }, 3432, 3433, { x: 3423, z: 3485 });   // pipeastsidetrapdoor -> _open (holy_barrier.rs2)
+    if (!inMausoleum(bot.tile())) return false;
+    const gate1 = locAt(3444, 3405, 9895, 0), gate2 = locAt(3445, 3431, 9897, 0), ladder = locAt(1755, 3405, 9907, 0);
+    if (bot.tile().x >= 3432 && !(await opUntil(bot, gate2, 1, { x: 3432, z: 9897 }, () => bot.tile().x <= 3431, { maxTicks: 60 }))) return false;
+    const north = () => bot.tile().x < 3410 && bot.tile().z >= 9895;
+    if (!north() && !(await opUntil(bot, gate1, 1, { x: 3405, z: 9894 }, north, { maxTicks: 60 }))) return false;
+    return opUntil(bot, ladder, 1, { x: 3405, z: 9906 }, () => bot.tile().z < 6400, { maxTicks: 40 });
+}
 /** Cross into Morytania from the mainland side: mausoleum trapdoor, gate 1, gate 2, holy barrier (PiP stage 61). */
 export async function enterMorytania(bot: SpeedBot): Promise<boolean> {
     if (inMorytania(bot.tile())) return true;
+    if (!inMausoleum(bot.tile())) await leaveTempleHall(bot, 'morytania');
     if (!inMausoleum(bot.tile())) await trapdoorDown(bot, { x: 3405, z: 3507 }, 1568, 1570, { x: 3405, z: 3506 });
     const gate1 = locAt(3444, 3405, 9895, 0), gate2 = locAt(3445, 3431, 9897, 0), barrier = locAt(3443, 3440, 9886, 0);
     if (bot.tile().x < 3410 && bot.tile().z >= 9895 && !(await opUntil(bot, gate1, 1, { x: 3405, z: 9895 }, () => bot.tile().z <= 9894, { maxTicks: 40 }))) return false;
@@ -338,7 +462,7 @@ export async function enterMorytania(bot: SpeedBot): Promise<boolean> {
 }
 
 /** Go to `to` the cheapest way (teleport + walk, the Paterdomus crossing). Returns ticks and the method. */
-/** fix 80: quest starts the navgrid cannot reach (an enclosed tile); travel/estimates use a reachable tile next to them and
+/** quest starts the navgrid cannot reach (an enclosed tile); travel/estimates use a reachable tile next to them and
  *  the module walks the last steps itself. Canifis by Vanstrom (Myreque): every Canifis tile around the tavern reads
  *  unreachable from the Paterdomus barrier exit while (3500,3480) is reachable (probe-mory.ts). */
 const WALK_STAND_IN: Array<[Tile, Tile]> = [[{ x: 3503, z: 3475 }, { x: 3500, z: 3480 }]];
@@ -356,17 +480,17 @@ export async function travelTo(bot: SpeedBot, toIn: Tile, done: Set<string>, o: 
         if (okE) await bot.walkTo(to.x, to.z, { near, maxTicks: 60, log: false });
         return { ok: okE && arrived(), ticks: bot.tickCount - t0, how: 'gnome gate + trunk trapdoor', est: 0 };
     }
-    // fix 133 (qrq7c: Edgeville -> the trunk door planned 'none (est Infinity)', the gnome-gate walk from Edgeville failed and
+    // (Edgeville -> the trunk door planned 'none (est Infinity)', the gnome-gate walk from Edgeville failed and
     // the helper DIED twice on the way, losing the MM demon kit): into the Stronghold = travel (teleports priced) to the
     // outside of the gate first, then the scripted gate below
     if (inStronghold(to) && !inStronghold(bot.tile()) && bot.tile().z < 6400 && cheb(bot.tile(), { x: 2461, z: 3378 }) > 6) {
         const g = await travelTo(bot, { x: 2461, z: 3378, level: 0 }, done, { near: 3, tag });
         say(tag, `to the gnome gate first: ${g.how} ${g.ticks} t (ok ${g.ok})`);
     }
-    // session 11 fix 305b (SR_GATE_NOPLAN; qx66/qx67 Underground Pass rockslide): at the gnome gate with a Stronghold target the
+    // (SR_GATE_NOPLAN; sim runs Underground Pass rockslide): at the gnome gate with a Stronghold target the
     // plan is always 'none (est Infinity t)' (the scripted gate is a wall to the navgrid) and every candidate's walk query
     // searches the whole reachable map synchronously: ~14 s with the event loop blocked, so every other bot in this process
-    // (the main mid-rockslide) missed ~70 ticks (engine 'without an ack (qx66m 71)'). The gate + walk below need no plan:
+    // (the main mid-rockslide) missed ~70 ticks (engine 'without an ack (a sim run 71)'). The gate + walk below need no plan:
     // skip it there. =0 reverts.
     const atGate = process.env.SR_GATE_NOPLAN !== '0' && inStronghold(to) && !inStronghold(bot.tile()) && bot.tile().z < 6400 && cheb(bot.tile(), { x: 2461, z: 3378 }) <= 6;
     const pw = Date.now();
@@ -378,6 +502,14 @@ export async function travelTo(bot: SpeedBot, toIn: Tile, done: Set<string>, o: 
     if (inMausoleum(to) && !inMausoleum(bot.tile()) && !inMorytania(bot.tile())) {
         if (!(await enterMausoleum(bot))) { say(tag, `mausoleum entry failed at ${JSON.stringify(bot.pos())}`); return { ok: false, ticks: bot.tickCount - t0, how: p.how, est: p.est }; }
     }
+    // NS MAG1: the planner priced the east trapdoor (no teleport held): Morytania -> Drezel's room
+    if (!p.tele && p.est < Infinity && inDrezelRoom(to) && inMorytania(bot.tile()) && eastTrapdoorLeg(bot.tile(), to, done.has('pip'), false)) {
+        if (!(await morytaniaToPassage(bot, tag))) return { ok: false, ticks: bot.tickCount - t0, how: p.how, est: p.est };
+    }
+    if (p.via === 'paterdomus-out' && (inMorytania(bot.tile()) || inMausoleum(bot.tile()))) {
+        const okO = await leaveMorytania(bot); say(tag, `Paterdomus out (river trapdoor -> ladder): ${okO} at ${JSON.stringify(bot.pos())}`);
+        if (!okO) return { ok: false, ticks: bot.tickCount - t0, how: p.how, est: p.est };
+    }
     if (p.via === 'paterdomus' && !inMorytania(bot.tile())) {
         if (!(await enterMorytania(bot))) { say(tag, `Paterdomus crossing failed at ${JSON.stringify(bot.pos())}`); return { ok: false, ticks: bot.tickCount - t0, how: p.how, est: p.est }; }
     }
@@ -387,11 +519,21 @@ export async function travelTo(bot: SpeedBot, toIn: Tile, done: Set<string>, o: 
         try { const g = await enterGnomeStronghold(bot); say(tag, `through the gnome gate (${g.ticks} t)`); } catch (e) { say(tag, `gnome gate: ${(e as Error).message.slice(0, 120)}`); }
         bot.holdDialogs = true;
     }
-    // fix 80: no navgrid route at all: walking would spin on unreachable navFindPath queries (~4 s each, synchronous: the
-    // watchdog killed qri2 at Myreque); leave the last leg to the module
+    // ISAF WALKOUT (LIVE: at (2205,3251), no law/water/glory: 'none'): Isafdar's pieces are joined by scripted
+    // forest crossings + log 3 the navgrid does not know; walk them to the Arandar gate (q-regicide isafWalkOut), then plan again
+    // from its north side. RG_ISAF_WALKOUT=0 off.
+    if (p.est === Infinity && !arrived() && !gated && process.env.RG_ISAF_WALKOUT !== '0' && !(o as any).isafDone) {
+        const rg = await import('../west/q-regicide.js');
+        if (rg.inIsafdar(bot.tile(), bot.minusedlevel) && !rg.inIsafdar(to, lvl)) {
+            const okW = await rg.isafWalkOut(bot, s => say(tag, s));
+            if (okW) { const r2 = await travelTo(bot, toIn, done, { ...o, isafDone: true } as any); return { ...r2, ticks: bot.tickCount - t0, how: `isaf walkout + ${r2.how}` }; }
+        }
+    }
+    // no navgrid route at all: walking would spin on unreachable navFindPath queries (~4 s each, synchronous: the
+    // watchdog killed a sim run at Myreque); leave the last leg to the module
     if (p.est === Infinity && !arrived() && !gated) { say(tag, `no walk route to ${JSON.stringify(to)}: the module walks from ${JSON.stringify(bot.pos())}`); return { ok: false, ticks: bot.tickCount - t0, how: p.how, est: p.est }; }
     for (let k = 0; k < 3 && !arrived(); k++) {
-        // fix 99 (chaos qrk1m Cook's Assistant: stuck in the Lumbridge castle hall 2 x 155 t, the kitchen door 1536 open in a
+        // (chaos a sim run Cook's Assistant: stuck in the Lumbridge castle hall 2 x 155 t, the kitchen door 1536 open in a
         // non-default state walled the route): closeDoors from the 2nd try (it only acts when the walk ends short)
         const r = await bot.walkTo(to.x, to.z, { level: lvl, near, maxTicks: o.maxTicks ?? Math.min(1500, 120 + 3 * (p.est === Infinity ? 300 : p.est)), log: false, closeDoors: k > 0 });
         if (!r.ok && k < 2) { say(tag, `walk try ${k + 1} ended at ${JSON.stringify(bot.pos())} (${r.message ?? ''})`); await bot.tick(2); }
@@ -409,14 +551,14 @@ export const BANKS: Array<{ id: string; at: Tile }> = [
     { id: 'ardougne-n', at: { x: 2615, z: 3333 } }, { id: 'ardougne-s', at: { x: 2655, z: 3284 } }, { id: 'yanille', at: { x: 2613, z: 3092 } },
     { id: 'canifis', at: { x: 3511, z: 3480 } },
     // (the Gnome Stronghold banks are L1 inside the Grand Tree / on a platform: the multi-level walker never reached them,
-    //  sims qrg1m/qrg2m/qrh2m; Monkey Madness takes its mid-quest kits by helper instead)
+    //  sims sim runs; Monkey Madness takes its mid-quest kits by helper instead)
 ];
 
 export interface BankPlan { bank: typeof BANKS[number]; est: number; toBank: TravelPlan; toDest: TravelPlan }
 export async function planBank(bot: SpeedBot, dest: Tile | null, done: Set<string>, kit?: Item[]): Promise<BankPlan | null> {
-    const ok = BANKS.filter(b => !(b.id === 'canifis' && !done.has('pip'))
+    const ok = BANKS.filter(b => !(b.id === 'canifis' && !pipKnown(done, bot.tile()))
         // the Al Kharid toll gate (border_gate.rs2:5) wants 10 gp unless we teleport in (glory)
-        && !(b.id === 'alkharid' && !done.has('prince'))   // fix 127: the toll gate traps a walk out (needs a teleport both ways)
+        && !(b.id === 'alkharid' && !done.has('prince'))   // the toll gate traps a walk out (needs a teleport both ways)
         && !(b.id === 'alkharid' && bot.count('coins') < 10 && !bot.inv().some(s => /^amulet_of_glory_[1-4]$/.test(objDebugName(s.obj)))));
     const ranked: Array<{ b: typeof BANKS[number]; est: number }> = [];
     for (const b of ok) {
@@ -441,6 +583,13 @@ export async function planBank(bot: SpeedBot, dest: Tile | null, done: Set<strin
 }
 
 export class StageError extends Error { }
+/** route-keep: a bank visit that has no room for its kit without depositing a protected item
+ *  (route-keep.ts: current leg / in-progress quest / next-leg wear) parks 'waiting: supply/slots' (existing.ts exit 77)
+ *  instead. deficit = slots short; held = the protected items that blocked it. */
+export class SlotsPark extends StageError {
+    constructor(msg: string, readonly deficit: number, readonly held: string[]) { super(msg); }
+    get short(): Array<{ name: string; n: number }> { return [{ name: SLOTS_ITEM, n: Math.max(1, this.deficit) }]; }
+}
 /** retries / resumed quests: a missing item may already be used up by the earlier attempt (dyed goblin armour) */
 export const LENIENT = new Set<string>();   // per account (two runners share the module)
 /**
@@ -476,14 +625,18 @@ function tradeIn(t: SpeedBot, h: SpeedBot, items: Item[], o: Parameters<typeof t
 }
 /** set by Runner.prep: is this bot's glory need the route's travel-kit glory (not the module's own)? */
 export const GLORY_KIT = new WeakMap<SpeedBot, boolean>();
-export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], dest: Tile | null, done: Set<string>, tag: string, optional: Set<string> = new Set(), precious: string[] = []): Promise<{ ticks: number; bank: string; how: string }> {
+export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], dest: Tile | null, done: Set<string>, tag: string, optional: Set<string> = new Set(), precious: string[] = [], reserve = 0,
+    opts: { foodFloor?: Record<string, number>; spare?: Array<{ name: string; keep: number }> } = {}): Promise<{ ticks: number; bank: string; how: string }> {
     const t0 = bot.tickCount;
-    // fix 422 ( acct25 Legends C: the meeting kit did not fit, the !fits() branch below banked map, machete, rune
+    // regicide food (route-keep foodFloorMap): `foodFloor` = the leg's food the kit
+    // trims never cut below (Regicide shark x5: LIVE: walked into the camp guard with ONE shark)
+    const foodQ = foodFloorMap(opts.foodFloor);
+    // (a bot Legends C: the meeting kit did not fit, the !fits() branch below banked map, machete, rune
     // axe, lockpick, pickaxe ... and C stalled at the belt): a running module may name items no bank visit deposits
     // (bot.srBankPrecious, set by legends seg-c while it runs); they count as kept everywhere below. SR_BANK_PRECIOUS=0 reverts.
     const modP: string[] = process.env.SR_BANK_PRECIOUS !== '0' ? ((bot as any).srBankPrecious ?? []) : [];
     if (modP.length) precious = [...precious, ...modP];
-    // session 6 glory economy (SR_GLORY_LEDGER, qt3m: 21 glory_4 withdrawn for 35 rubs by qp 85): the kit asks for
+    // glory economy (SR_GLORY_LEDGER, a sim run: 21 glory_4 withdrawn for 35 rubs by qp 85): the kit asks for
     // 'amulet_of_glory_4' by NAME, so every bank visit deposited the held glory_3/_2 and took a fresh one; the partials piled up
     // in the bank. Now a held glory with >= 2 charges satisfies the need, and the bank's partials go out before a full one.
     // SR_GLORY_PARTIAL=0 reverts.
@@ -491,7 +644,7 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
     // rub several times) keeps asking for a full one.
     const GL = /^amulet_of_glory_[1-4]$/, partial = process.env.SR_GLORY_PARTIAL !== '0' && GLORY_KIT.get(bot) === true && need.some(i => GL.test(i.name));
     const heldG = partial ? ['amulet_of_glory_4', 'amulet_of_glory_3', 'amulet_of_glory_2'].find(n => bot.count(n) > 0) : undefined;
-    // fix 178 (allchaos qt18fm 'bank falador-w lacks amulet_of_glory_3 x1' at qp 111: the prefetch merged Rune Mysteries' own
+    // (a chaos run 'bank falador-w lacks amulet_of_glory_3 x1' at qp 111: the prefetch merged Rune Mysteries' own
     // glory_4 with the kit glory into glory_4 x2, and 166/171 renamed BOTH to the bank's one glory_3). Only ONE unit (the kit
     // glory) takes the partial's name; the rest keep asking for full ones.
     const renameOne = (lst: Item[], pick: string): Item[] => { let done1 = false; return lst.flatMap(i => {
@@ -500,13 +653,22 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
     }); };
     const need0 = need;
     if (heldG) need = renameOne(need, heldG);
-    // fix 126: no bank is reachable from inside the Gnome Stronghold for the planner: out through the gate first
+    // no bank is reachable from inside the Gnome Stronghold for the planner: out through the gate first
     if (inStronghold(bot.tile()) && !TELES.some(t => canTele(bot, t, done))) { const okL = await leaveStronghold(bot); say(tag, `out of the Gnome Stronghold for the bank: ${okL}`); }
-    // fix 134 (qrq7m + qrq8m MM mid bank: 'no reachable bank from (2461,3384)': the gate tiles are not navgrid-connected for
+    // NS POCKET (LIVE: Nature Spirit DONE in Filliman's grotto, then 'no walk route to (3094,3492) from (3442,9739,L1)' ->
+    // 'no reachable bank' STOPPED; the grotto exit + the camp jump are scripted locs): out to the swamp first. SR_NS_POCKET=0 reverts.
+    if (process.env.SR_NS_POCKET !== '0') { const ns = await import('../morytania/q-nature-spirit.js'); if (ns.inNsPocket(bot)) { const okN = await ns.nsLeaveCamp(bot); say(tag, `out of Filliman's grotto/camp for the bank: ${okN}`); } }
+    // (sim runs MM mid bank: 'no reachable bank from (2461,3384)': the gate tiles are not navgrid-connected for
     // the planner; that tile is still north of the gate): through the gate first
     if (bot.tile().z < 6400 && Math.abs(bot.tile().x - 2461) <= 4 && bot.tile().z >= 3383 && bot.tile().z <= 3386) { const okG = await leaveStronghold(bot); say(tag, `off the gnome gate for the bank: ${okG}`); }
-    // the pack after this visit: what it withdraws + what it keeps (fix 131)
-    const kit = [...need, ...bot.inv().filter(sl => keep.includes(objDebugName(sl.obj)) || precious.includes(objDebugName(sl.obj))).map(sl => ({ name: objDebugName(sl.obj), n: sl.count }))];
+    // the pack after this visit: what it withdraws + what it keeps
+    // route-keep: the protect set of this bot (route-keep.ts; empty for helpers / SR_ROUTE_KEEP=0) is kept like `keep` + `precious`
+    const prot = protectIdsOf(bot);
+    // pip-restock-slots: a BankHelper hand-off may bank stacks the module released (BankHelper.lend, PiP restock):
+    // they leave the protect set for this visit only (route-keep restockReleasePlan)
+    const rel: string[] = (bot as any).srBankRelease ?? [];
+    for (const n of rel) { try { prot.delete(objId(n)); } catch { /* unknown name */ } }
+    const kit = [...need, ...bot.inv().filter(sl => keep.includes(objDebugName(sl.obj)) || precious.includes(objDebugName(sl.obj)) || prot.has(sl.obj)).map(sl => ({ name: objDebugName(sl.obj), n: sl.count }))];
     const plan = await planBank(bot, dest, done, kit);
     if (!plan) throw new StageError(`${tag}: no reachable bank from ${JSON.stringify(bot.pos())}`);
     say(tag, `bank ${plan.bank.id} (est ${plan.toBank.est} + ${plan.toDest.est} t via ${plan.toBank.how})`);
@@ -515,7 +677,7 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
     let opened = false;
     for (let k = 0; k < 6 && !opened; k++) {
         if (bot.chatModalId !== -1 || (bot.mainModalId !== -1 && !bot.bankOpen())) { dismiss(bot); await bot.tick(1); }
-        // alternate booth / banker npc: a booth whose counter side is not reachable times out (Draynor, sim qrd2p 204 t)
+        // alternate booth / banker npc: a booth whose counter side is not reachable times out (Draynor, sim a sim run 204 t)
         const r = await bot.openBank({ radius: 16, kind: k % 2 === 0 ? 'npc' : 'any', maxTicks: 15 });
         opened = r.ok;
         if (!opened) { say(tag, `openBank try ${k + 1}: ${r.message ?? ''} ${String((r as any).target ?? '')} at ${JSON.stringify(bot.pos())}`); await bot.walkTo(plan.bank.at.x, plan.bank.at.z, { near: 1, maxTicks: 60, log: false }); }
@@ -523,47 +685,74 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
     say(tag, `bank ${plan.bank.id}: travel ${tr.ticks} t (${tr.how}, ok ${tr.ok}), open ${bot.tickCount - tOpen} t`);
     if (!opened) throw new StageError(`${tag}: could not open the ${plan.bank.id} bank (${JSON.stringify(bot.pos())}, travel ${tr.how} ok=${tr.ok})`);
     await bot.tick(1);
-    // fix 171 (qt14m t547 'bank edgeville lacks amulet_of_glory_3': the glory teleport TO the bank spent a charge, glory_3 ->
+    // (a sim run t547 'bank edgeville lacks amulet_of_glory_3': the glory teleport TO the bank spent a charge, glory_3 ->
     // glory_2, so the need still named glory_3, the held glory_2 was deposited as not-kept and the bank had no glory_3).
     // Re-resolve the kit glory against the pack AFTER the trip: a held glory with >= 2 charges is the need; else the bank's
     // partials go out first. SR_GLORY_PARTIAL=0 reverts with 166.
     if (partial) {
         const held2 = ['amulet_of_glory_4', 'amulet_of_glory_3', 'amulet_of_glory_2'].find(n => bot.count(n) > 0);
         const pick = held2 ?? ['amulet_of_glory_3', 'amulet_of_glory_2', 'amulet_of_glory_4'].find(n => bot.bankCount(n) > 0);
-        // undo the pre-trip rename, then rename one unit to the post-trip pick (fix 178)
+        // undo the pre-trip rename, then rename one unit to the post-trip pick
         need = pick ? renameOne(need0, pick) : need0;
         if (pick !== heldG) say(tag, `kit glory: ${heldG ?? 'none held'} -> ${held2 ? `held ${held2}` : `bank ${pick ?? 'none'}`}`);
     }
+    // (LIVE: the route rubbed a staged necklace_of_minigames_8 -> _7, the next prep asked for a full
+    // one by NAME, banked the _7 and lacked): a held / banked necklace with >= 2 charges is the need (route/games-neck.ts)
+    if (gamesNeckAnyOn() && need.some(i => i.name === 'necklace_of_minigames_8')) {
+        const before = need.map(i => `${i.name}x${i.n}`).join(',');
+        need = gamesNeckSplit(need, nm => have(bot, nm), nm => bot.bankCount(nm));
+        const after = need.map(i => `${i.name}x${i.n}`).join(',');
+        if (after !== before) say(tag, `games necklace: ${need.filter(i => /^necklace_of_minigames_/.test(i.name)).map(i => `${i.name} x${i.n}`).join(', ')} (any charge >= 2)`);
+    }
     // what to keep in the pack: the keep list + needed items already held (up to the need)
     const needIds = new Set(need.map(i => objId(i.name)));
-    const keepIds = new Set<number>([...keep.flatMap(n => { try { return [objId(n)]; } catch { return []; } }), ...needIds,
+    const keepIds0 = new Set<number>([...keep.flatMap(n => { try { return [objId(n)]; } catch { return []; } }), ...needIds,
         ...modP.flatMap(n => { try { return [objId(n)]; } catch { return []; } })]);
+    // keep-in-bank: materials of ANOTHER quest go into the bank and on its list, before any food is trimmed for them
+    const asideWas = new Map<string, number>(), asideOwn = asideOn() && process.env.KEEP_TEST !== 'floor' ? ROUTE_ASIDE.get(bot) : undefined;   // KEEP_TEST=floor (sim): only the food floor repairs
+    for (const n of asidePick(bot.inv().map(s => objDebugName(s.obj)), asideOwn, new Set(need.map(i => i.name)), new Set([...precious, ...(/:mid$/.test(tag) ? keep : [])]))) {
+        asideWas.set(n, bot.count(n)); prot.delete(objId(n)); keepIds0.delete(objId(n));
+    }
+    // route-keep: + the protect set; log what only it kept (the old keep lists would have banked it)
+    const split = depositSplit(bot.inv(), keepIds0, prot);
+    if (split.saved.length) say(tag, `[route-keep] ${bot.loginUser}: not depositing ${split.saved.map(id => `${objDebugName(id)}(${ROUTE_PROTECT.get(bot)?.get(objDebugName(id)) ?? '?'})`).join(',')}`);
+    const keepIds = new Set<number>([...keepIds0, ...prot]);
     // deposit every stack not kept (one burst), then withdraw the shortfall
     const extra = bot.inv().filter(s => !keepIds.has(s.obj));
     if (extra.length) {
         if (!bot.bankOpen() && process.env.SR_BANK_REOPEN !== '0') for (let j = 0; j < 4 && !bot.bankOpen(); j++) await bot.openBank({ radius: 16, kind: j % 2 === 0 ? 'npc' : 'any', maxTicks: 15 });
-        // session 11 fix 397 (qx363p murder 'need 6 free slots, have 4' x3: a partition drop right after the Seers bank opened ate
-        // this deposit burst; fits() counts only the kit so fix 191 never re-deposited, and excalibur/candle/bones/helm/chainbody
+        // (a sim run murder 'need 6 free slots, have 4' x3: a partition drop right after the Seers bank opened ate
+        // this deposit burst; fits() counts only the kit so an earlier fix never re-deposited, and excalibur/candle/bones/helm/chainbody
         // went to the quest). Verify the deposit landed; else reopen the bank and deposit again. SR_DEPOSIT_VERIFY=0 reverts.
-        // TEST: SR_TEST_397=1 skips the first burst (a lost deposit) - with the fix on the pack must still leave clean.
-        if (process.env.SR_TEST_397 === '1') say(tag, `TEST 397: first deposit burst skipped (held ${packStr(bot)})`);
+        // TEST: SR_TEST_DEPOSIT=1 skips the first burst (a lost deposit) - with the fix on the pack must still leave clean.
+        if (process.env.SR_TEST_DEPOSIT === '1') say(tag, `TEST: first deposit burst skipped (held ${packStr(bot)})`);
         else { await bot.depositAll([...keepIds]); await bot.tick(1); }
         if (process.env.SR_DEPOSIT_VERIFY !== '0') for (let k = 0; k < 3; k++) {
-            if (await bot.until(() => !bot.inv().some(s => !keepIds.has(s.obj)), k === 0 && process.env.SR_TEST_397 !== '1' ? 3 : 1)) break;
+            if (await bot.until(() => !bot.inv().some(s => !keepIds.has(s.obj)), k === 0 && process.env.SR_TEST_DEPOSIT !== '1' ? 3 : 1)) break;
             for (let j = 0; j < 4 && !bot.bankOpen(); j++) { if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); } await bot.openBank({ radius: 16, kind: j % 2 === 0 ? 'npc' : 'any', maxTicks: 15 }); }
-            say(tag, `397 deposit did not land (bank open ${bot.bankOpen()}, try ${k + 1}): depositing again; held ${packStr(bot)}`);
+            say(tag, `deposit did not land (bank open ${bot.bankOpen()}, try ${k + 1}): depositing again; held ${packStr(bot)}`);
             await bot.depositAll([...keepIds]); await bot.tick(2);
         }
+    }
+    if (asideWas.size) {
+        const byQuest = new Map<string, Array<{ name: string; n: number }>>(), stay: string[] = [];
+        for (const [name, c] of asideWas) { const n = c - bot.count(name), q = asideOwn!.get(name)!; if (n > 0) byQuest.set(q, [...(byQuest.get(q) ?? []), { name, n }]); if (bot.count(name) > 0) stay.push(name); }
+        for (const [q, l] of byQuest) { addAside(bot.loginUser, q, l); say(tag, `[keep-in-bank] ${bot.loginUser}: banked for ${q}: ${l.map(i => `${i.name} x${i.n}`).join(', ')} (taken out again when it goes on; free ${bot.free()})`); }
+        if (stay.length) say(tag, `[keep-in-bank] ${bot.loginUser}: the bank did not take ${stay.join(',')}: stays in the pack`);
     }
     // over-held needed non-stackables (e.g. 6 sharks held, 3 needed): deposit the surplus later only if space is short
     const short: Array<{ obj: string; n: number }> = [];
     const lacks: string[] = [];
     for (const it of need) {
-        const h = have(bot, it.name);
+        // games-neck-swapkeep: a NAMED games necklace (Death Plateau kit necklace_of_minigames_8) is met by any charged one
+        // held, and taken from the bank by any charge, high first (LIVE acct36: bank had _7 -> retry left with none). SR_GAMES_PARTIAL=0 reverts.
+        const GN = process.env.SR_GAMES_PARTIAL !== '0' && /^necklace_of_minigames_\d$/.test(it.name) ? [8, 7, 6, 5, 4, 3, 2, 1].map(k => `necklace_of_minigames_${k}`) : null;
+        const h = GN ? GN.reduce((a, g) => a + have(bot, g), 0) : have(bot, it.name);
         if (h >= it.n) continue;
         let name = it.name;
         let inBank = bot.bankCount(name);
-        // fix 416: a glory NAMED in a supply list (Legends carry-in LG_CARRY_EXTRA=amulet_of_glory_4) is
+        if (GN && inBank <= 0) { const alt = GN.find(g => g !== name && bot.bankCount(g) - short.filter(w => w.obj === g).reduce((a, w) => a + w.n, 0) > 0); if (alt) { say(tag, `games-neck: bank ${plan.bank.id} has no ${name}: taking ${alt} instead`); name = alt; inBank = bot.bankCount(alt); } }
+        // a glory NAMED in a supply list (Legends carry-in LG_CARRY_EXTRA=amulet_of_glory_4) is
         // satisfied by any charged glory the bank still holds (the kit-glory rule already works that way for the automatic one);
         // the route may have used up every glory(4) by quest 59. SR_GLORY_ANY=0 reverts.
         if (inBank <= 0 && /^amulet_of_glory_[1-4]$/.test(name) && process.env.SR_GLORY_ANY !== '0') {
@@ -571,11 +760,11 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
             // picked the same glory_4 -> 'withdraw amulet_of_glory_4 x1 failed (have 1)' STAGE): the alt counts what this kit already takes
             const net = (g: string) => bot.bankCount(g) - (process.env.SR_GLORY_ALT_NET === '1' ? short.filter(w => w.obj === g).reduce((a, w) => a + w.n, 0) : 0);
             const alt = ['amulet_of_glory_4', 'amulet_of_glory_3', 'amulet_of_glory_2', 'amulet_of_glory_1'].find(g => g !== name && net(g) > 0);
-            if (alt) { say(tag, `416: bank ${plan.bank.id} has no ${name}: taking ${alt} instead`); name = alt; inBank = net(alt); }
+            if (alt) { say(tag, `bank ${plan.bank.id} has no ${name}: taking ${alt} instead`); name = alt; inBank = net(alt); }
         }
         if (inBank <= 0) { if (!optional.has(it.name)) lacks.push(`${it.name} x${it.n - h}`); continue; }
         short.push({ obj: name, n: Math.min(it.n - h, inBank) });
-        // session 11 fix 357 (qx172m STOP 'bank varrock-e lacks druid_pouch x1' at qp 138): Nature Spirit leaves 4-5 pouch charges
+        // (a sim run STOP 'bank varrock-e lacks druid_pouch x1' at qp 138): Nature Spirit leaves 4-5 pouch charges
         // (each attack by an invisible ghast burns one, ghast.rs2:24-25). Myreque tops the pouch up with the blessed sickle in the
         // swamp and re-checks >= 5 itself (q-in-search-of-the-myreque.ts:122-130). A partial stack is withdrawn whole (short above)
         // and is not a stage shortfall. DP_PARTIAL=0 reverts.
@@ -590,43 +779,110 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
     };
     if (!fits()) {
         // deposit kept items that are not needed (keep list surplus) to make room
-        // fix 62: never the King's summons (qrh7m lost it here at the Seers bank before Elemental Workshop, so Regicide waited
+        // never the King's summons (a sim run lost it here at the Seers bank before Elemental Workshop, so Regicide waited
         // 2 x 1,500 t for a messenger who never comes again)
-        // fix 71: nor the quest's own items a resumed attempt holds (leg.keep; qrh7m deposited Eadgar's drunk parrot here)
-        const always = new Set(['regicide_quest_kings_summons', ...precious].flatMap(n => { try { return [objId(n)]; } catch { return []; } }));
+        // nor the quest's own items a resumed attempt holds (leg.keep; a sim run deposited Eadgar's drunk parrot here)
+        const always = new Set([...['regicide_quest_kings_summons', ...precious].flatMap(n => { try { return [objId(n)]; } catch { return []; } }), ...prot]);
         const spare = bot.inv().filter(s => !needIds.has(s.obj) && !always.has(s.obj));
         if (spare.length) { await bot.depositAll([...needIds, ...always]); await bot.tick(1); }
-        // fix 92 (qrj3m Eadgar 'free 16': 12 sharks left from Troll Stronghold were kept because the kit needs 2): over-held
+        // (a sim run Eadgar 'free 16': 12 sharks left from Troll Stronghold were kept because the kit needs 2): over-held
         // needed non-stackables are deposited whole and withdrawn to the need
         const over = need.filter(it => !stackable(it.name) && bot.count(it.name) > it.n);
         if (over.length && !fits()) {
             const overIds = new Set(over.map(o => objId(o.name)));
-            await bot.depositAll([...[...needIds].filter(id => !overIds.has(id)), ...always]); await bot.tick(1);
+            // route-keep: an over-held needed item is re-withdrawn to the need below, so its protection does not block the trim
+            await bot.depositAll([...[...needIds].filter(id => !overIds.has(id)), ...[...always].filter(id => !overIds.has(id))]); await bot.tick(1);
             for (const it of over) {
                 const n = Math.min(it.n - bot.count(it.name), bot.bankCount(it.name));
                 const ex = short.find(w => w.obj === it.name); if (ex) ex.n = n; else if (n > 0) short.push({ obj: it.name, n });
             }
         }
     }
-    // fix 74 (qri2m Eadgar: a 28-slot kit and 27 free): trim food from the withdrawal before giving up, and say what is held
+    // shilo-food-floor (LIVE: rope x5 held - protected leg.keep tools - and an earlier fix cut the shark x8 line to 0, k-tomb
+    // with no food): a leg with a food floor banks its SPARE tools first (opts.spare = leg.foodFloorSpare, name -> keep), so the
+    // floor below is met by room, not by 'pack too small'. One slot per pass (resumePull's deposit).
+    if (opts.spare?.length && !fits() && bot.bankOpen()) {
+        let deficit = -bot.free(); for (const w of short) deficit += stackable(w.obj) ? (bot.count(w.obj) > 0 ? 0 : 1) : w.n;
+        const dep = spareDeposits(bot.inv().map(s => ({ name: objDebugName(s.obj), count: s.count })), opts.spare, deficit);
+        for (const d of dep) {
+            const id = objId(d.name), goal = Math.max(0, bot.count(id) - d.n);
+            for (let k = 0; k < d.n + 3 && bot.count(id) > goal && bot.slot(id) >= 0; k++) {
+                const c0 = bot.count(id);
+                bot.invButton(1, id, bot.slot(id), 2006 /* BANK_SIDE_INV, core.ts:39 */); bot.queueFlush();
+                await bot.until(() => bot.count(id) < c0, 4);
+            }
+        }
+        if (dep.length) say(tag, `food floor: banked spare ${dep.map(d => `${d.name} x${d.n}`).join(',')} before any food trim; free ${bot.free()}`);
+    }
+    // (a sim run Eadgar: a 28-slot kit and 27 free): trim food from the withdrawal before giving up, and say what is held
     if (!fits()) {
         let deficit = -bot.free(); for (const w of short) deficit += stackable(w.obj) ? (bot.count(w.obj) > 0 ? 0 : 1) : w.n;
-        const f = short.find(w => /^(shark|lobster|swordfish|trout|tuna|bass|monkfish)$/.test(w.obj) && w.n > 0);
-        if (f && deficit > 0) { const cut = Math.min(f.n, deficit); f.n -= cut; say(tag, `kit ${deficit} slot(s) over: ${f.obj} -${cut} (held: ${packStr(bot)})`); }
+        // crest-caleb (LIVE ): the first food line was the crest's swordfish x1 -> cut to 0 -> Caleb 'options []'.
+        // Now the line with the most room, never below a quest's own count (route-keep QUEST_FOOD). SR_QUEST_FOOD=0 reverts.
+        if (process.env.SR_QUEST_FOOD === '0') {
+            const f = short.find(w => /^(shark|lobster|swordfish|trout|tuna|bass|monkfish)$/.test(w.obj) && w.n > 0);
+            if (f && deficit > 0) { const cut = Math.min(f.n, deficit); f.n -= cut; say(tag, `kit ${deficit} slot(s) over: ${f.obj} -${cut} (held: ${packStr(bot)})`); }
+        } else {
+            const t = withdrawFoodTrim(short, deficit, n => bot.count(n), foodQ);
+            const f = t && short.find(w => w.obj === t.obj);
+            if (t && f) { f.n -= t.cut; say(tag, `kit ${deficit} slot(s) over: ${f.obj} -${t.cut} (held: ${packStr(bot)})`); }
+        }
     }
-    // fix 191 (allchaos qt28m Druidic prep: nothing was deposited, 'pack too small (free 8)'; the fork did not repeat it; a
+    // fix (LIVE: Seers prep heros: 'pack too small ... free 17', held harralandervial,airrune,coins + 8 SHARKS,
+    // want 18 slots: the Black Arm kit is 29 slots; the held sharks ARE the kit's shark x8, so an earlier fix (withdrawal food only) found
+    // nothing to trim). Bank the held kit food and re-withdraw it cut to the room (never below 3). SR_FOOD_TRIM_HELD=0 reverts.
+    if (!fits() && process.env.SR_FOOD_TRIM_HELD !== '0' && bot.bankOpen()) {
+        const heldL = bot.inv().map(s => ({ name: objDebugName(s.obj), count: s.count }));
+        const t = heldFoodTrim(bot.free(), wantSlots(short, n => bot.count(n), stackable), heldL, new Set(need.map(i => i.name)), 3, foodQ)
+            // held-food-trim: a kit with at most 3 of a food: held ones are trimmed like banked ones (Eadgar after Chompy: 'pack too small', held shark x2)
+            ?? (process.env.SR_SMALL_FOOD_TRIM === '0' ? null : heldFoodTrim(bot.free(), wantSlots(short, n => bot.count(n), stackable), heldL, new Set(need.filter(i => i.n <= 3).map(i => i.name)), 0, foodQ));
+        if (t) {
+            const fid = objId(t.name);
+            await bot.depositAll([...new Set(bot.inv().filter(s => s.obj !== fid).map(s => s.obj))]); await bot.tick(1);
+            if (bot.count(fid) === 0) { const ex = short.find(w => w.obj === t.name); if (ex) ex.n += t.keep; else short.push({ obj: t.name, n: t.keep }); }
+            say(tag, `kit over by held food: banked ${t.name} x${t.held}, re-withdrawing x${t.keep} (-${t.cut}); landed ${bot.count(fid) === 0}, free ${bot.free()}`);
+        }
+    }
+    // (a chaos run Druidic prep: nothing was deposited, 'pack too small (free 8)'; the fork did not repeat it; a
     // reconnect closes the bank and every deposit after it is ignored): reopen the bank and deposit the non-kit items again
     if (!fits() && process.env.SR_BANK_REOPEN !== '0') {
         for (let k = 0; k < 3 && !bot.bankOpen(); k++) { if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); } await bot.openBank({ radius: 16, kind: k % 2 === 0 ? 'npc' : 'any', maxTicks: 15 }); }
-        const always = new Set(['regicide_quest_kings_summons', ...precious].flatMap(n => { try { return [objId(n)]; } catch { return []; } }));
+        const always = new Set([...['regicide_quest_kings_summons', ...precious].flatMap(n => { try { return [objId(n)]; } catch { return []; } }), ...prot]);
         if (bot.bankOpen()) { await bot.depositAll([...needIds, ...always]); await bot.tick(2); }
         say(tag, `bank reopened for the kit: open ${bot.bankOpen()}, free ${bot.free()}`);
     }
-    if (!fits()) throw new StageError(`${tag}: pack too small for the kit (bank ${bot.bankItems().filter(x => x.count > 0).length}/288 kinds, bank open ${bot.bankOpen()}; free ${bot.free()}, want ${short.map(w => `${w.obj}x${w.n}`).join(',')}; held ${packStr(bot)})`);
+    // `reserve` = the leg's module free-slot need (leg.freeSlots). Soft: a reserve that does not fit is logged, never a park
+    const reserveShort = () => reserve > 0 && slotDeficit(bot.free(), wantSlots(short, n => bot.count(n), stackable), reserve) > 0;
+    if (fits() && reserveShort()) say(tag, `[route-keep] ${bot.loginUser}: kit fits but leaves ${bot.free() - wantSlots(short, n => bot.count(n), stackable)} of the leg's ${reserve} free slot(s) (held ${packStr(bot)}): the module frees its own`);
+    // quest-items-bank: before parking, bank what is held only for ANOTHER quest that stands still ('quest:<id>'). Nothing is lost: that quest's next
+    // attempt withdraws its kit again and existing.ts resumePull brings its keep items back. This quest's own things stay held.
+    if (!fits() && prot.size && process.env.SR_QUEST_ITEMS_BANK !== '0') {
+        const why = ROUTE_PROTECT.get(bot), ids = new Set(bot.inv().filter(s => !needIds.has(s.obj) && !(/:mid$/.test(tag) && keep.includes(objDebugName(s.obj))) && (why?.get(objDebugName(s.obj)) ?? '').startsWith('quest:')).map(s => s.obj));
+        if (ids.size) {
+            for (let k = 0; k < 3 && !bot.bankOpen(); k++) { if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); } await bot.openBank({ radius: 16, kind: k % 2 === 0 ? 'npc' : 'any', maxTicks: 15 }); }
+            if (bot.bankOpen()) { await bot.depositAll([...new Set(bot.inv().map(x => x.obj).filter(o => !ids.has(o)))]); await bot.until(() => !bot.inv().some(s => ids.has(s.obj)), 5); }
+            const left = new Set(bot.inv().map(s => s.obj)), names = [...ids].filter(o => !left.has(o)).map(o => objDebugName(o));
+            say(tag, `[quest-items-bank] ${bot.loginUser}: banked ${names.map(n => `${n}(${why?.get(n)})`).join(',') || 'NOTHING'} so the kit fits (bank open ${bot.bankOpen()}, free ${bot.free()}, fits ${fits()})`);
+        }
+    }
+    if (!fits() && prot.size) {
+        // route-keep: room only by banking a protected item -> park 'waiting: supply/slots' (exit 77), never deposit it
+        let want = 0; for (const w of short) want += stackable(w.obj) ? (bot.count(w.obj) > 0 ? 0 : 1) : w.n;
+        const held = bot.inv().filter(s => prot.has(s.obj) && !needIds.has(s.obj));
+        const v = slotsVerdict(bot.free(), want, held.length);
+        if (v.verdict === 'park') {
+            const names = [...new Set(held.map(s => objDebugName(s.obj)))];
+            say(tag, `[route-keep] ${bot.loginUser}: ${v.deficit} slot(s) short for the kit; protected held ${names.join(',')}: park (no deposit)`);
+            say(tag, `[route-keep] ${bot.loginUser}: supply/slots FULL: free ${bot.free()}, want ${short.map(w => `${w.obj}x${w.n}`).join(',')}; held ${packStr(bot)}`);
+            if (bot.bankOpen()) { bot.closeBank(); await bot.tick(1); }
+            throw new SlotsPark(`${tag}: supply/slots: ${v.deficit} free slot(s) short at bank ${plan.bank.id} without banking protected ${names.join(',')} (want ${short.map(w => `${w.obj}x${w.n}`).join(',')}; held ${packStr(bot)})`, v.deficit, names);
+        }
+    }
+    if (!fits()) throw new StageError(`${tag}: pack too small for the kit (bank ${bot.bankItems().filter(x => x.count > 0).length}/288 kinds, bank open ${bot.bankOpen()}; free ${bot.free()}, want ${short.map(w => `${w.obj}x${w.n}`).join(',')}; held ${packStr(bot)}; kept ${keptWhy(bot.inv().map(s => ({ name: objDebugName(s.obj), count: s.count })), new Set(need.map(i => i.name)), ROUTE_PROTECT.get(bot), new Set(precious))})`);
     // glory carry cap: the withdrawal never takes the account over SR_GLORY_MAX_HELD glories
     if (GLORY_CAP() !== Infinity && short.some(w => isGloryName(w.obj))) {
         // first make room: used-up and 1-charge glories nobody needs go into the bank (the kit refuses a 1-charge glory; a
-        // retry's keep list holds them as 'quest items' otherwise: qt27p Prince Ali held 2 used-up + withdrew 2 = 4)
+        // retry's keep list holds them as 'quest items' otherwise: a sim run Prince Ali held 2 used-up + withdrew 2 = 4)
         const junkG = ['amulet_of_glory', 'amulet_of_glory_1'].filter(n => bot.count(n) > 0 && !need.some(i => i.name === n));
         const want = short.filter(w => isGloryName(w.obj)).reduce((a, w) => a + w.n, 0);
         if (junkG.length && gloriesHeld(bot) + want > GLORY_CAP() && bot.bankOpen()) {
@@ -642,8 +898,8 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
         const id = objId(w.obj), before = bot.count(id);
         let got = false;
         for (let k = 0; k < 3 && !got; k++) {
-            // fix 193 (allchaos qt29m Druidic prep: a drop mid-visit closed the bank, 'withdraw raw_beef x1 failed (have 0)';
-            // qt28m the same with the deposits): reopen the bank after a reconnect. SR_BANK_REOPEN=0 reverts with 191.
+            // (a chaos run Druidic prep: a drop mid-visit closed the bank, 'withdraw raw_beef x1 failed (have 0)';
+            // a sim run the same with the deposits): reopen the bank after a reconnect. SR_BANK_REOPEN=0 reverts with 191.
             if (!bot.bankOpen() && process.env.SR_BANK_REOPEN !== '0') {
                 for (let j = 0; j < 4 && !bot.bankOpen(); j++) { if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); } await bot.openBank({ radius: 16, kind: j % 2 === 0 ? 'npc' : 'any', maxTicks: 15 }); }
                 say(tag, `bank reopened mid-withdrawal (a reconnect?): ${bot.bankOpen()}`); await bot.tick(1);
@@ -657,8 +913,8 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
         }
         if (!got && bot.count(id) < before + w.n) throw new StageError(`${tag}: withdraw ${w.obj} x${w.n} failed (have ${bot.count(id)})`);
     }
-    // 323a (qx92m entered Regicide at hp 48/99, the Tyras guard + camp took it to 3 with all food gone, DIED): a quest starts
-    // from this bank visit hurt -> eat to ~85% here and refill (not for helpers). Pack-neutral (qzm07: the Regicide kit is
+    // (a sim run entered Regicide at hp 48/99, the Tyras guard + camp took it to 3 with all food gone, DIED): a quest starts
+    // from this bank visit hurt -> eat to ~85% here and refill (not for helpers). Pack-neutral (the Regicide kit is
     // 28/28, no room to withdraw extra): close, eat held sharks (else withdraw some first), reopen, withdraw what was eaten.
     // SR_PREP_HEAL=0 reverts.
     const hpB = bot.stat('hitpoints'), hpB0 = hpB.cur;
@@ -677,7 +933,7 @@ export async function bankVisit(bot: SpeedBot, need: Item[], keep: string[], des
             if (r2.ok && bot.bankCount('shark') > 0) { const c1 = bot.count('shark'); await bot.withdraw('shark', Math.min(s0 - c1, bot.bankCount('shark'), bot.free())); await bot.tick(1); back = bot.count('shark') - c1; }
             bot.closeBank(); await bot.tick(1);
         }
-        say(tag, `323a prep heal: hp ${hpB0} -> ${bot.stat('hitpoints').cur}/${hpB.level} (ate ${eaten}, refilled ${back}, sharks ${bot.count('shark')})`);
+        say(tag, `prep heal: hp ${hpB0} -> ${bot.stat('hitpoints').cur}/${hpB.level} (ate ${eaten}, refilled ${back}, sharks ${bot.count('shark')})`);
     }
     return { ticks: bot.tickCount - t0, bank: plan.bank.id, how: plan.toBank.how };
 }
@@ -698,19 +954,42 @@ export const tradeInExport = tradeIn0;
 export class BankHelper {
     constructor(private bank: (bot: SpeedBot, items: Item[], keep: string[]) => Promise<void>) { }
     lent = new Map<string, Item[]>();
+    /** the last hand-off's pack totals (a '(retry)' of it reuses them) */
+    private last?: { label: string; to: SpeedBot; items: Item[] };
     async handoff(to: SpeedBot, items: Item[], label: string): Promise<boolean> {
         items = items.filter(i => i.n > 0); if (!items.length) return true;
-        // fix 417 ( acct9 Legends: B met Nezikchened on 0 sharks; sim lgxt 'restock sharkx1' -> 'helper OK;
+        // (a bot Legends: B met Nezikchened on 0 sharks; sim lgxt 'restock sharkx1' -> 'helper OK;
         // sharks 3'): callers pass what a HELPER would trade (the shortfall: 'shark x1' = one MORE), but the bank visit reads
         // its list as what the pack must HOLD (bankVisit: withdraw only below have()). Every top-up of a stack the pack already
         // held (sharks, prayer potions, law runes) fetched nothing. Here the shortfall is turned into the total to hold.
         // SR_BANKC_DELTA=0 reverts.
-        if (process.env.SR_BANKC_DELTA !== '0') items = items.map(i => ({ ...i, n: i.n + to.count(i.name) }));
+        // the helper, one retry', kits.ts legHelper) with the SAME shortfall list, and the delta above was added to the pack
+        // that already held the first load: stafforb x2, water x60, shark x10 -> 28/28, 'C kit incomplete: rope'. A retry
+        // (label '<label> (retry)' right after '<label>') reuses the first call's pack totals. SR_BANKC_RETRY_TOTALS=0 reverts.
+        const base = label.replace(/ \(retry\)$/, '');
+        const reuse = process.env.SR_BANKC_RETRY_TOTALS !== '0' && base !== label && this.last?.label === base && this.last.to === to ? this.last.items : undefined;
+        if (reuse) { say('bank-helper', `${label}: retry of '${base}': same pack totals as the first visit (no re-add)`); items = reuse.map(i => ({ ...i })); }
+        else if (process.env.SR_BANKC_DELTA !== '0') items = items.map(i => ({ ...i, n: i.n + to.count(i.name) }));
+        this.last = { label: base, to, items: items.map(i => ({ ...i })) };
         say('bank-helper', `${label}: fetching ${items.map(i => `${i.name}x${i.n}`).join(',')} from the bank${process.env.SR_BANKC_DELTA !== '0' ? ' (pack totals)' : ''}`);
-        await this.bank(to, items, to.inv().map(s => objDebugName(s.obj)));
+        // pip-restock-slots: stacks released by lend() are banked on this visit (not kept, not protected)
+        const rel = this.release.get(to.loginUser) ?? [];
+        this.release.delete(to.loginUser);
+        if (rel.length) { (to as any).srBankRelease = rel; say('bank-helper', `${label}: banking released ${rel.join(',')} for room (no helper to lend them to)`); }
+        try { await this.bank(to, items, to.inv().map(s => objDebugName(s.obj)).filter(n => !rel.includes(n))); }
+        finally { if (rel.length) delete (to as any).srBankRelease; }
         return items.every(i => to.count(i.name) >= i.n);
     }
-    async lend(): Promise<boolean> { return true; }
+    /** no helper bot to hold the stacks: lend() marks them for the NEXT hand-off's bank visit to bank instead (they stay in the
+     *  bank; the next leg's supply-in withdraws what it needs). Only PiP's restock lends (route-legs pip, restockReleasePlan). */
+    private release = new Map<string, string[]>();
+    async lend(from?: SpeedBot, items?: Item[], label?: string): Promise<boolean> {
+        if (!from || !items?.length || !pipRestockReleaseOn()) return true;   // SR_PIP_RESTOCK_RELEASE=0: the old no-op
+        const names = [...new Set(items.filter(i => !/^trail_|key/.test(i.name) && i.name !== 'blankrune').map(i => i.name))];
+        this.release.set(from.loginUser, names);
+        say('bank-helper', `${label ?? 'lend'}: ${from.loginUser} releases ${names.join(',')} to the bank visit`);
+        return true;
+    }
     async handBack(): Promise<boolean> { return true; }
     async ensure(): Promise<SpeedBot> { throw new Error('no helper bot in a cheatless run (BankHelper)'); }
     lock<T>(fn: () => Promise<T>): Promise<T> { return fn(); }
@@ -721,7 +1000,7 @@ export class BankHelper {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// helpers: one helper account; --sim STAGING fills it by cheat and puts it next to the trainee, then a real trade
+// helpers: one helper account; --sim STAGING fills it by cheat and puts it next to the account, then a real trade
 // ---------------------------------------------------------------------------------------------------------------------
 export class Helper {
     bot: SpeedBot | null = null;
@@ -737,7 +1016,7 @@ export class Helper {
         await this.bot.tick(2);
         return this.bot;
     }
-    /** stage `items` on the helper next to `to` and trade them over. Returns trainee ticks. */
+    /** stage `items` on the helper next to `to` and trade them over. Returns account ticks. */
     handoff(to: SpeedBot, items: Item[], label: string): Promise<boolean> { return this.lock(() => this.handoff0(to, items, label)); }
     private async handoff0(to: SpeedBot, items: Item[], label: string): Promise<boolean> {
         items = items.filter(i => i.n > 0);
@@ -758,7 +1037,7 @@ export class Helper {
         say('helper', `${label} -> ${to.loginUser}: ${items.map(i => `${i.name}x${i.n}`).join(',')} ${r.ok ? 'OK' : 'FAILED'} in ${to.tickCount - t0} t`);
         return r.ok;
     }
-    /** the trainee hands `items` to the helper to free pack slots (a real trade); `handBack` returns them later. In --sim the
+    /** the account hands `items` to the helper to free pack slots (a real trade); `handBack` returns them later. In --sim the
      *  helper's pack is re-staged by cheat between hand-offs, so what it holds is tracked here, not in its pack. */
     lent = new Map<string, Item[]>();
     lend(from: SpeedBot, items: Item[], label: string): Promise<boolean> {
@@ -786,7 +1065,6 @@ export class Helper {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// the Regicide messenger watcher (regicide_kings_messenger.rs2): armed by the relog after Underground Pass. The messenger
 // spawns next to the player and walks up (ai_opplayer2); his dialogue sets regicide_quest = received_message and gives the
 // summons (3206). The watcher pages through his dialogue whenever it is open (modules that hold dialogs would not), and
 // between quests it talks to him if he is in view. Regicide's run() starts at once when the summons is held.
@@ -796,18 +1074,18 @@ const MESSENGER = 1210;
 const MSG_RE = /King Lathas sent this message|The messenger gives you a scroll|I take it you are/i;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// TravelHelper: a second account that brings the trainee its quest kit. Its BANK is filled by a setup cheat once at the start
+// TravelHelper: a second account that brings the account its quest kit. Its BANK is filled by a setup cheat once at the start
 // (it walks to Draynor bank itself first). For each hand-off it withdraws the items (plus its own travel jewellery) from its
-// bank, travels to the trainee by itself (walk + glory / ring / necklace: a fresh account has magic 1) and trades.
-// `dispatch()` sends it ahead to a known meeting tile while the trainee is still busy, so the trade is usually waiting.
+// bank, travels to the account by itself (walk + glory / ring / necklace: a fresh account has magic 1) and trades.
+// `dispatch()` sends it ahead to a known meeting tile while the account is still busy, so the trade is usually waiting.
 // Meeting points the helper cannot reach on a live server (inside
-// the Kharazi jungle / Shaman caves) fall back to a trainee bank visit (`fallback`).
+// the Kharazi jungle / Shaman caves) fall back to an account bank visit (`fallback`).
 // ---------------------------------------------------------------------------------------------------------------------
-/** session 9: sharks a helper carries on Karamja jungle trips (and eats at <= 60% hp); SR_HELPER_FOOD=0 = none */
+/** sharks a helper carries on Karamja jungle trips (and eats at <= 60% hp); SR_HELPER_FOOD=0 = none */
 const HELPER_FOOD = Number(process.env.SR_HELPER_FOOD ?? 4);
 export const HELPER_TRAVEL: Item[] = [{ name: 'amulet_of_glory_4', n: 1 }, { name: 'ring_of_dueling_8', n: 1 }, { name: 'necklace_of_minigames_8', n: 1 }, { name: 'coins', n: 200 }];
-/** travel jewellery is matched by family (charges change the item name: glory_4 -> glory_3; qrn1c re-banked for that) */
-// fix 122 (qrn4 + qrp2 watchdog kills: the MM helper spent its last glory charge, then walked from the Grand Tree trunk to
+/** travel jewellery is matched by family (charges change the item name: glory_4 -> glory_3; a sim run re-banked for that) */
+// (sim runs watchdog kills: the MM helper spent its last glory charge, then walked from the Grand Tree trunk to
 // Edgeville bank and the walker spun): a glory with one charge left counts as missing, so the refill trip still has a teleport
 const TRAVEL_FAMILY: Array<[RegExp, string]> = [[/^amulet_of_glory_[2-4]$/, 'amulet_of_glory_4'], [/^ring_of_dueling_[1-8]$/, 'ring_of_dueling_8'], [/^necklace_of_minigames_[1-8]$/, 'necklace_of_minigames_8']];
 export const helperUnreachable = (t: Tile): boolean =>
@@ -828,7 +1106,7 @@ export class TravelHelper extends Helper {
         if (HELPER_FOOD) this.eatWatch(this.bot);
         return this.bot;
     }
-    /** session 9 (allchaos qu09c: the level-3 helper DIED 6 x on the Karamja jungle walk to the Legends belt (and qt45c 2 x):
+    /** (a chaos run: the level-3 helper DIED 6 x on the Karamja jungle walk to the Legends belt (and a sim run 2 x):
      *  the B kit was lost with it, segment B failed): eat a shark at <= 60% hp (jungle trips carry HELPER_FOOD sharks). */
     private eatWatch(b: SpeedBot): void {
         void (async () => {
@@ -852,7 +1130,7 @@ export class TravelHelper extends Helper {
         return sum([...this.stock, ...HELPER_TRAVEL.map(i => ({ ...i, n: /^amulet_of_glory/.test(i.name) ? i.n * nG : /^(ring_of_dueling|necklace_of_minigames)/.test(i.name) ? i.n * nJ : i.n * 10 })), ...(HELPER_FOOD > 0 ? [{ name: 'shark', n: HELPER_FOOD * 5 }] : [])]).filter(i => i.n > 0);
     }
     /** run-route --live (or any cheat-blocked start): the bank is pre-stocked. Walk to Draynor bank, read the bank, log every
-     *  missing item as a warning (no abort: a short hand-off falls back to the trainee's bank visit, see handoff()). */
+     *  missing item as a warning (no abort: a short hand-off falls back to the account's bank visit, see handoff()). */
     private async checkBank(): Promise<void> {
         const b = this.bot!;
         const t = await travelTo(b, { x: 3092, z: 3244, level: 0 }, this.known, { near: 3, tag: 'helper' });
@@ -863,7 +1141,7 @@ export class TravelHelper extends Helper {
         const short: Item[] = [];
         for (const i of want) { let id = -1; try { id = objId(i.name); } catch { continue; } const n = i.n - b.bankCount(id); if (n > 0) short.push({ name: i.name, n }); }
         b.closeBank(); await b.tick(1);
-        for (const i of short) say('helper', `${this.name}: WARNING LIVE bank check: pre-stocked bank lacks ${i.name} x${i.n} (a hand-off needing it falls back to the trainee's bank)`);
+        for (const i of short) say('helper', `${this.name}: WARNING LIVE bank check: pre-stocked bank lacks ${i.name} x${i.n} (a hand-off needing it falls back to the account's bank)`);
         say('helper', `${this.name} at Draynor bank (${t.ticks} t, ok ${t.ok}); LIVE pre-stocked bank checked: ${want.length - short.length}/${want.length} kinds complete${short.length ? `, ${short.length} short` : ''} (no cheat fill)`);
         this.stocked = true;
     }
@@ -871,12 +1149,12 @@ export class TravelHelper extends Helper {
         const b = this.bot!;
         const t = await travelTo(b, { x: 3092, z: 3244, level: 0 }, this.known, { near: 3, tag: 'helper' });
         say('helper', `${this.name} at Draynor bank (${t.ticks} t, ok ${t.ok}); stocking its bank (${this.stock.length} kinds)`);
-        // session 7 (glory supply): a helper used <= 5 rubs per one-shot (qt3/qt4/qt18: 2 glories out at most); it is stocked
+        // (glory supply): a helper used <= 5 rubs per one-shot (2 glories out at most); it is stocked
         // with SR_HELPER_GLORIES (default 5) charged glories, not 10 (the other travel jewellery keeps x10)
-        // session 8 (allchaos qt41c: 3 full glories spent by Legends segment C (qp 119), then 'bank edgeville lacks
+        // (a chaos run: 3 full glories spent by Legends segment C (qp 119), then 'bank edgeville lacks
         // amulet_of_glory_4' and no walk route Edgeville -> Karamja: the belt meeting failed, route STOPPED): 5 each
         const want = this.stockWant();
-        let test407b = process.env.SR_TEST_407B === '1';
+        let test407b = process.env.SR_TEST_STOCK === '1';
         const fill = async (queue: Item[]): Promise<void> => {
         while (queue.length) {
             const batch: Item[] = []; let slots = 0;
@@ -890,8 +1168,8 @@ export class TravelHelper extends Helper {
             }
             if (b.inv().length) await localSetup(b, { clear: true });
             await localSetup(b, { items: batch });
-            if (test407b) { test407b = false; say('helper', `TEST 407b: batch 1 not deposited (wiped)`); await localSetup(b, { clear: true }); continue; }
-            // fix 125 (qrn6c lacked the demon kit's runes: a batch whose bank did not open was wiped by the next fill)
+            if (test407b) { test407b = false; say('helper', `TEST: batch 1 not deposited (wiped)`); await localSetup(b, { clear: true }); continue; }
+            // (a sim run lacked the demon kit's runes: a batch whose bank did not open was wiped by the next fill)
             for (let k = 0; k < 6 && b.inv().length; k++) {
                 const ob = await b.openBank({ radius: 16, kind: k % 2 === 0 ? 'npc' : 'any', maxTicks: 15 });
                 if (ob.ok) { await b.depositAll([]); await b.tick(1); b.closeBank(); await b.tick(1); }
@@ -901,19 +1179,19 @@ export class TravelHelper extends Helper {
         }
         };
         await fill(want.map(i => ({ ...i })));
-        // session 11 fix 407b (qx510c: a partition drop (ws 1006) at tick 100 mid-stocking lost lockpick, rune_pickaxe, soulrune,
+        // (a partition drop (ws 1006) at tick 100 mid-stocking lost lockpick, rune_pickaxe, soulrune,
         // opal, jade (+2 law); first seen as 'bank edgeville lacks ...' at Legends' belt meeting 1300 t later -> 'quest kit incomplete',
         // the retry 'no room (free 4 < 5)' -> ROUTE STOPPED qp 119). Verify the bank holds every stocked kind; re-stock the
-        // shortfall (3 passes). SR_STOCK_VERIFY=0 reverts. TEST: SR_TEST_407B=1 wipes batch 1 undeposited - the verify must refill it.
+        // shortfall (3 passes). SR_STOCK_VERIFY=0 reverts. TEST: SR_TEST_STOCK=1 wipes batch 1 undeposited - the verify must refill it.
         if (process.env.SR_STOCK_VERIFY !== '0') for (let pass = 0; pass < 3; pass++) {
             for (let k = 0; k < 6 && !b.bankOpen(); k++) await b.openBank({ radius: 16, kind: k % 2 === 0 ? 'npc' : 'any', maxTicks: 15 });
-            if (!b.bankOpen()) { say('helper', `${this.name}: 407b verify: bank did not open`); break; }
+            if (!b.bankOpen()) { say('helper', `${this.name}: verify: bank did not open`); break; }
             await b.tick(1);
             const short: Item[] = [];
             for (const i of want) { let id = -1; try { id = objId(i.name); } catch { continue; } const n = i.n - b.bankCount(id); if (n > 0) short.push({ name: i.name, n }); }
             b.closeBank(); await b.tick(1);
-            if (!short.length) { if (pass) say('helper', `${this.name}: 407b bank complete after re-stock`); break; }
-            say('helper', `${this.name}: 407b bank short after stocking (pass ${pass + 1}): ${short.map(i => `${i.name}x${i.n}`).join(',')} - re-stocking`);
+            if (!short.length) { if (pass) say('helper', `${this.name}: bank complete after re-stock`); break; }
+            say('helper', `${this.name}: bank short after stocking (pass ${pass + 1}): ${short.map(i => `${i.name}x${i.n}`).join(',')} - re-stocking`);
             await fill(short);
         }
         this.stocked = true;
@@ -945,7 +1223,7 @@ export class TravelHelper extends Helper {
         let need = sum([...items, ...travel, ...(c.count('coins') < 50 ? [{ name: 'coins', n: 200 }] : []), ...food]).filter(i => i.n > 0);
         // keep the jewellery we already hold (any charge)
         let keep = c.inv().map(sl => objDebugName(sl.obj)).filter(n => TRAVEL_FAMILY.some(([re]) => re.test(n)));
-        // fix 137 (qrqa: PiP 25-27 essence + glory + ring + necklace + coins = 29-31 slots: 'pack too small for the kit', the
+        // (qrqa: PiP 25-27 essence + glory + ring + necklace + coins = 29-31 slots: 'pack too small for the kit', the
         // helper came empty): a big kit leaves the optional travel items (coins, games necklace, ring) in the bank; glory stays
         for (const opt of [/^shark$/, /^coins$/, /^necklace_of_minigames_\d$/, /^ring_of_dueling_\d$/]) {
             if (slots(need) + keep.length <= 28) break;
@@ -962,18 +1240,18 @@ export class TravelHelper extends Helper {
     override handoff(to: SpeedBot, items: Item[], label: string): Promise<boolean> {
         items = items.filter(i => i.n > 0);
         if (!items.length) return Promise.resolve(true);
-        if (helperUnreachable(to.pos())) { say('helper', `${label}: ${JSON.stringify(to.pos())} is out of a helper's reach: trainee bank visit`); return this.fallback(to, items); }
+        if (helperUnreachable(to.pos())) { say('helper', `${label}: ${JSON.stringify(to.pos())} is out of a helper's reach: account bank visit`); return this.fallback(to, items); }
         this.goal = to.pos();
         const want = [...items];
         const run = this.lock(async () => {
             const c = await this.ensure();
             const t0 = to.tickCount;
             LENIENT.add(c.loginUser.toLowerCase());
-            // fix lg-2 (Legends cheatless proof lgc1, C meeting: the trainee waited 236 t): the helper stood ready at the meeting
-            // with every item, but fetch() saw its glory at 1 charge (fix 122 counts that as missing) and went to the bank for a
-            // fresh one first. Ready and next to the trainee: trade now (the refill rides on its next bank visit; glory_1 still
+            // fix lg-2 (Legends cheatless proof lgc1, C meeting: the account waited 236 t): the helper stood ready at the meeting
+            // with every item, but fetch() saw its glory at 1 charge (counts that as missing) and went to the bank for a
+            // fresh one first. Ready and next to the account: trade now (the refill rides on its next bank visit; glory_1 still
             // reaches a bank).
-            // session 8 (allchaos qt45m Legends B: the helper waited loaded at the belt (2816,2945), the main asked from the anvil
+            // (a chaos run Legends B: the helper waited loaded at the belt (2816,2945), the main asked from the anvil
             // (2858,2922), 47 tiles: not 'ready' -> fetch() re-banked for a fresh glory (its own was at 1 charge), the walk back
             // failed and the kit never came): a loaded helper within 80 tiles on our level just walks over (the glory refill
             // rides on its next bank visit). SR_HELPER_NEAR=0 reverts to 6 tiles.
@@ -986,23 +1264,23 @@ export class TravelHelper extends Helper {
             if (!items.length) return false;
             for (let k = 0; k < 3 && cheb(c.tile(), to.tile()) > 3 || (k < 3 && c.minusedlevel !== to.minusedlevel); k++) await travelTo(c, to.pos(), this.known, { near: 2, tag: 'helper' });
             let r: { ok: boolean; ticks: number; message?: string } = { ok: false, ticks: 0 };
-            // session 8 (allchaos qt36m MM phase 2 kit: 3 x both-sides timeout, the trainee just inside the Grand Tree trunk door
+            // (a chaos run MM phase 2 kit: 3 x both-sides timeout, the account just inside the Grand Tree trunk door
             // (2465,3493) and the helper outside (2465,3489) with 'no walk route' in): after a miss the waiting TRAINEE walks to
-            // the helper (door-aware walker; only when the helper is within 12 tiles on our level: qt42m walked out of the
+            // the helper (door-aware walker; only when the helper is within 12 tiles on our level: a sim run walked out of the
             // Kharazi jungle toward a helper stuck at Edgeville), then the trade again; 4 tries. SR_TRADE_MEET=0 reverts.
             const meet = process.env.SR_TRADE_MEET !== '0';
             for (let k = 0; k < (meet ? 4 : 3) && !r.ok; k++) {
-                if (meet && k > 0 && c.minusedlevel === to.minusedlevel && cheb(c.tile(), to.tile()) <= 12 && (cheb(c.tile(), to.tile()) > 1 || k > 1)) { const ct = c.tile(); await to.walkTo(ct.x, ct.z, { near: 1, maxTicks: 40, log: false }); say('helper', `${label}: trainee walked to the helper -> ${JSON.stringify(to.tile())} (helper ${JSON.stringify(ct)})`); }
+                if (meet && k > 0 && c.minusedlevel === to.minusedlevel && cheb(c.tile(), to.tile()) <= 12 && (cheb(c.tile(), to.tile()) > 1 || k > 1)) { const ct = c.tile(); await to.walkTo(ct.x, ct.z, { near: 1, maxTicks: 40, log: false }); say('helper', `${label}: account walked to the helper -> ${JSON.stringify(to.tile())} (helper ${JSON.stringify(ct)})`); }
                 r = await tradeIn(to, c, items, { maxTicks: 40 }); if (!r.ok) { say('helper', `${label} try ${k + 1}: ${r.message?.slice(0, 160)}`); await to.tick(2); }
             }
-            say('helper', `${label} -> ${to.loginUser}: ${items.map(i => `${i.name}x${i.n}`).join(',')} ${r.ok ? 'OK' : 'FAILED'}; trainee waited ${to.tickCount - t0} t`);
+            say('helper', `${label} -> ${to.loginUser}: ${items.map(i => `${i.name}x${i.n}`).join(',')} ${r.ok ? 'OK' : 'FAILED'}; account waited ${to.tickCount - t0} t`);
             return r.ok && !missing.length;
         });
-        // never let a helper problem stop the route: whatever did not arrive comes from the trainee's bank
+        // never let a helper problem stop the route: whatever did not arrive comes from the account's bank
         return run.catch(e => { say('helper', `${label}: ${(e as Error).message.slice(0, 160)}`); return false; })
             .then(async ok => ok || this.fallback(to, want.filter(i => to.count(i.name) < i.n).map(i => ({ name: i.name, n: i.n - to.count(i.name) }))));
     }
-    /** the trainee trades `items` to the helper to free slots (PiP); `handBack` returns them */
+    /** the account trades `items` to the helper to free slots (PiP); `handBack` returns them */
     override lend(from: SpeedBot, items: Item[], label: string): Promise<boolean> {
         return this.lock(async () => {
             const c = await this.ensure();
@@ -1018,13 +1296,13 @@ export class TravelHelper extends Helper {
         let items: Item[] = lent;
         const ok = await this.lock(async () => {
             const c = await this.ensure();
-            // session 9 (qt47/qt51 PiP: ~1,400 t of helper travel into the mausoleum gates, then 'holds none of the items': a bank
+            // (sim runs PiP: ~1,400 t of helper travel into the mausoleum gates, then 'holds none of the items': a bank
             // visit had deposited them): nothing to give = no trip
             if (process.env.SR_HANDBACK_HELD !== '0' && !items.some(i => c.count(i.name) > 0)) { say('helper', `${label} (hand back): skipped, ${this.name} holds none of ${items.map(i => i.name).join(',')}`); return false; }
             items = items.filter(i => c.count(i.name) > 0).map(i => ({ name: i.name, n: Math.min(i.n, c.count(i.name)) }));
             for (let k = 0; k < 3 && cheb(c.tile(), to.tile()) > 3; k++) await travelTo(c, to.pos(), this.known, { near: 2, tag: 'helper' });
-            // fix 142 (qrqa + qrqc PiP hand back FAILED: the helper stopped at a gate 3407,9899 the trainee had passed): the
-            // trainee walks to the helper instead
+            // (qrqa + qrqc PiP hand back FAILED: the helper stopped at a gate 3407,9899 the account had passed): the
+            // account walks to the helper instead
             if (cheb(c.tile(), to.tile()) > 3 && c.minusedlevel === to.minusedlevel) await to.walkTo(c.tile().x, c.tile().z, { near: 1, maxTicks: 80, log: false });
             const r = await tradeIn(to, c, items, { maxTicks: 40 });
             say('helper', `${label} (hand back): ${r.ok ? 'OK' : `FAILED (${r.message?.slice(0, 120)})`}`);
@@ -1069,9 +1347,9 @@ export class MessengerWatcher {
                 }
                 if (this.held() && this.caughtAt < 0) { this.caughtAt = b.tickCount; say(this.tag, `summons received (${this.pages} pages paged by the watcher)`); }
                 if (this.held() && b.chatModalId === -1) {
-                    // fix 69: the summons is flavour (the messenger sets %regicide_quest itself, regicide_kings_messenger.rs2:24-25;
+                    // the summons is flavour (the messenger sets %regicide_quest itself, regicide_kings_messenger.rs2:24-25;
                     // the item only opens a letter, quest_regicide.rs2:1). Record Regicide's 'msg' segment as done and drop it:
-                    // it took Priest in Peril's key slot (qri2m 'golden key pickup' with 28/28) and was lost once in a bank.
+                    // it took Priest in Peril's key slot ('golden key pickup' with 28/28) and was lost once in a bank.
                     markRegicideMsg(b.loginUser);
                     try { await b.dropAll([objId(SUMMONS)], 4); } catch { /* keep it */ }
                     say(this.tag, `summons ${b.count(SUMMONS) ? 'still held' : 'dropped'}; Regicide 'msg' marked done`);
@@ -1203,7 +1481,7 @@ export async function bankGlories(bot: SpeedBot | null | undefined, done: Set<st
         await bot.tick(1);
         const keepIds = [...new Set(bot.inv().filter(s => !GLORY_ANY.test(objDebugName(s.obj))).map(s => s.obj))];
         for (let k = 0; k < 3 && held().length; k++) { await bot.depositAll(keepIds); await bot.tick(2); }
-        await bot.tick(5);   // the ledger reads the bank while it is open (qt26m: closed 2 t after the deposit, the snapshot missed it)
+        await bot.tick(5);   // the ledger reads the bank while it is open (closed 2 t after the deposit, the snapshot missed it)
         const r = held().length ? `FAILED, still holding ${held().map(s => objDebugName(s.obj)).join(',')}` : `deposited ${what} at bank ${plan.bank.id}`;
         bot.closeBank(); await bot.tick(1);
         say(tag, `[glory-bank] ${bot.loginUser}: ${r}`);

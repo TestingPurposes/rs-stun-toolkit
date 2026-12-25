@@ -382,20 +382,20 @@ export async function runBlackArm(bot: SpeedBot, partner: string, o: { log?: boo
     try {
         const joinedItems = () => has(O.half2) || has(O.cert);
         const fast = bot.count(O.xbow) >= 2 && !has(O.half1);   // variant FAST: a helper gave us the crossbows
-        const KAT = [/^I've heard you're the Black Arm Gang\.$/, /^I'd rather not reveal my sources\.$/, /^I want to become a member of your gang\.$/, /^Well, you can give me a try can't you\?$/, /^Ok, no problem\.$/];   // fix 362: katrine1 + katrine2
+        const KAT = [/^I've heard you're the Black Arm Gang\.$/, /^I'd rather not reveal my sources\.$/, /^I want to become a member of your gang\.$/, /^Well, you can give me a try can't you\?$/, /^Ok, no problem\.$/];   // katrine1 + katrine2
         // ---- 1. tramp + Katrine (spoken_katrine) — no observable: skipped only when already past it ----
         if (!joinedItems() && !(bot.count(O.xbow) >= 2 && has(O.half1))) {
             await chat(bot, N.tramp, T.tramp, [R, M4[3]!, R, R, M2[1]!, R, R, R],
                 [/^Is there anything down this alleyway\?$/, /^Do you think they would let me join\?$/], 'tramp');
             log.split('tramp');
-            // session 11 fix 362 (qx182p: a scheduled sim drop 1 t after Katrine's first page closed the dialog, chat() saw no
+            // (a scheduled sim drop 1 t after Katrine's first page closed the dialog, chat() saw no
             // dialog and returned: spoken_katrine (katrine.rs2:68) never set, katrine2 got the first-time menu with no answers,
             // 'dialog did not finish' after 3 tries -> both routes STOPPED (arrav is NO_RETRY, route.ts:62; PAIR.failed is
             // never reset). katrine1 must SHOW the line after the varp ('Great! You'll find ...'), or the got-yet/joined
             // lines when a drop came after it; katrine2 answers the join menu too. AR_KAT=0 reverts. TEST: AR_KAT_TEST=1
-            // skips katrine1 (= the qx182 state).
+            // skips katrine1 (= the sim run state).
             const katFix = process.env.AR_KAT !== '0';
-            if (process.env.AR_KAT_TEST === '1') log(`362 TEST: katrine1 skipped`);
+            if (process.env.AR_KAT_TEST === '1') log(`TEST: katrine1 skipped`);
             else await chat(bot, N.katrine, T.katrine, [R, R, M3[0]!, R, R, M3[0]!, R, R, M3[0]!, R, R, R, R, M2[0]!, R, R, R, R, R, R, M2[0]!, R, R], KAT, 'katrine1',
                 katFix ? { expect: /Great! You'll find|crossbows for me yet|You can join our gang now/i } : {});
             log.split('katrine1');
@@ -407,7 +407,7 @@ export async function runBlackArm(bot: SpeedBot, partner: string, o: { log?: boo
         }
         // ---- 2. Katrine: joined ----
         if (bot.count(O.xbow) >= 2) {
-            await converse(bot, N.katrine, T.katrine, [R, R, R, R], () => bot.count(O.xbow) === 0 && !inDialog(bot), process.env.AR_KAT !== '0' ? KAT : [], 'katrine2', process.env.AR_KAT !== '0' ? { maxTicks: 60, tries: 4 } : { maxTicks: 20 });   // fix 362
+            await converse(bot, N.katrine, T.katrine, [R, R, R, R], () => bot.count(O.xbow) === 0 && !inDialog(bot), process.env.AR_KAT !== '0' ? KAT : [], 'katrine2', process.env.AR_KAT !== '0' ? { maxTicks: 60, tries: 4 } : { maxTicks: 20 });
             log.split('katrine2');
         }
         // ---- 3. cupboard -> arravshield2 ----

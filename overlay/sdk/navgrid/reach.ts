@@ -19,9 +19,8 @@
 // runtime paths do that after init today. Call resetReach() after such an edit.
 import { initPathfinding, isFlagged, isTileWalkable, reachedLoc } from '../pathfinding.js';
 import { collisionZones } from '../collision-store';   // flat [level, zoneX, zoneZ] * n (NOT the JSON import: Bun pins it)
-import { readFileSync, existsSync } from 'fs';
-import { fileURLToPath } from 'url';
 import { locDims, locForceApproach } from './locmeta.js';
+import { loadUpperFloor, hasFloor } from './upper-air.js';
 
 export interface RCoord { level: number; x: number; z: number }
 export interface REdge { level: number; x: number; z: number; dest: RCoord; locId?: number; shape?: number; angle?: number; stand?: { x: number; z: number } }
@@ -95,21 +94,8 @@ export function buildReach(): void {
 // No sane route does that and no planner output relies on it, but it made every island look reachable. With
 // upper-floor.json present the gate treats air as wall (its "null" then also refuses such air routes); without the
 // file the gate falls back to raw rsmod connectivity.
-let floorCache: Map<string, Uint8Array> | null | undefined;
-function loadUpperFloor(): Map<string, Uint8Array> | null {
-    if (floorCache !== undefined) return floorCache;
-    const p = fileURLToPath(new URL('./upper-floor.json', import.meta.url));
-    if (!existsSync(p)) return floorCache = null;
-    const raw = JSON.parse(readFileSync(p, 'utf8')) as Record<string, string>;
-    floorCache = new Map(Object.entries(raw).map(([k, b]) => [k, new Uint8Array(Buffer.from(b, 'base64'))]));
-    return floorCache;
-}
-function hasFloor(floor: Map<string, Uint8Array>, l: number, x: number, z: number): boolean {
-    const bits = floor.get(`${x >> 6}_${z >> 6}_${l}`);
-    if (!bits) return false;
-    const i = ((x & 63) << 6) + (z & 63);
-    return (bits[i >> 3]! & (1 << (i & 7))) !== 0;
-}
+// rsmod itself now blocks air too (upper-air.ts, applied by every collision init), so this test is a
+// belt-and-braces duplicate unless NAV_UPPER_AIR=open; the loader lives in upper-air.ts.
 export function resetReach(): void { lab = null; zoneIdx = null; compSize = []; edgeCache.clear(); override = null; }
 export function reachStats() { return { built: !!lab, components: compSize.length - 1, buildMs }; }
 
@@ -241,18 +227,30 @@ export function minPortals(from: RCoord, to: RCoord, edges: REdge[], maxHops = 6
 /** Same, to an explicit goal component set (e.g. entranceComponents of a portal). */
 export function minPortalsTo(from: RCoord, goals: Set<number>, edges: REdge[], maxHops = 64): number | null {
     buildReach();
-    const starts = componentAt(from.level, from.x, from.z) && isTileWalkable(from.level, from.x, from.z)
+    let starts = componentAt(from.level, from.x, from.z) && isTileWalkable(from.level, from.x, from.z)
         ? [componentAt(from.level, from.x, from.z)] : componentsNear(from.level, from.x, from.z, 1);
+    // ISLAND POCKET : the MIDDLE
+    // Shilo stepping stone has no walkable tile within 1 (river all round), so starts was [] and every plan from it (dig AND
+    // bank) was refused here, although CHAIN RESUME rows shilo-stones-north@2 / -south@2 stand exactly on it. Seed hop 1
+    // from the edges whose stand IS the source tile (only rows the caller passed: chainResume off = none = the old null).
+    // Kharazi (2816,2938) never hit this: one of its neighbours is walkable. Never widen componentsNear instead: at r=2 the
+    // stone would "touch" both banks and claim a 0-portal walk across the river.
+    let base = 0;
+    if (!starts.length) {
+        const out = new Set<number>();
+        for (const e of edges) if (e.stand && e.level === from.level && e.stand.x === from.x && e.stand.z === from.z) for (const c of exitComps(e.dest)) out.add(c);
+        starts = [...out]; base = 1;
+    }
     if (!starts.length || !goals.size) return null;
-    for (const s of starts) if (goals.has(s)) return 0;
+    for (const s of starts) if (goals.has(s)) return base;
     const adj = adjacency(edges);
     const seen = new Set<number>(starts);
     let frontier = starts;
-    for (let hop = 1; hop <= maxHops && frontier.length; hop++) {
+    for (let hop = 1; hop + base <= maxHops && frontier.length; hop++) {
         const nextF: number[] = [];
         for (const c of frontier) for (const n of adj.get(c) ?? []) {
             if (seen.has(n)) continue;
-            if (goals.has(n)) return hop;
+            if (goals.has(n)) return hop + base;
             seen.add(n); nextF.push(n);
         }
         frontier = nextF;

@@ -27,7 +27,7 @@ Launcher: `server/webclient/headless/speedrun/legs/run-doric.ts`. The quest code
 The launcher checks the pack (and Magic, when it will teleport) and stops with a list of anything missing. The reward adds no items.
 
 ## Measured
-In the lockstep sim on a clean upstream checkout (rev 289, base 2012ab67f) plus this bundle, starting from Lumbridge, the quest completed in **56 and 58 ticks** (two runs): teleport at 4, Doric's first page at 53-55, the reward 3 ticks later.
+In the lockstep sim on a clean upstream checkout (rev 289, the commit version 1 was built on) plus this bundle, starting from Lumbridge, the quest completed in **56 and 58 ticks** (two runs): teleport at 4, Doric's first page at 53-55, the reward 3 ticks later.
 
 ## Limits
 - Completion is detected by the mining xp reward, because quest varps are not sent to the client.

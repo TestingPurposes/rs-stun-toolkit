@@ -96,7 +96,7 @@ export async function converse(bot: SpeedBot, type: number | number[], o: Conver
                 await bot.walkTo(o.stand.x, o.stand.z, { near: 2, maxTicks: Math.max(20, maxTicks - (bot.tickCount - t0)), log: false, closeDoors: true });
                 if (!npc(bot, type)) { await bot.tick(1); continue; }
                 // route runner: already at the stand with the npc in view but > near: walkTo returns at once, and
-                // a bare `continue` spun the event loop forever (both route accounts froze, sims qrd6/qrd7): wait a tick
+                // a bare `continue` spun the event loop forever (both route accounts froze, sims sim runs): wait a tick
                 await bot.tick(1);
                 continue;
             }

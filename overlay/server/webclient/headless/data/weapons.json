@@ -9,7 +9,8 @@
       "weapon_spear",
       "weapon_spiked",
       "weapon_claws",
-      "weapon_polearm"
+      "weapon_polearm",
+      "weapon_whip"
     ],
     "sources": {
       "objPack": "pack/obj.pack",
@@ -87,20 +88,20 @@
       }
     },
     "counts": {
-      "styleTables": 16,
-      "categoriesMapped": 16,
-      "controlledCapableWeapons": 65,
-      "shopSlots": 38,
+      "styleTables": 17,
+      "categoriesMapped": 17,
+      "controlledCapableWeapons": 67,
+      "shopSlots": 39,
       "reachableShopSlots": 15,
       "openShops": 3,
-      "keepers": 126,
-      "invs": 225,
+      "keepers": 132,
+      "invs": 229,
       "banks": 139,
-      "rangedSupplyItems": 38,
-      "rangedShopSlots": 40,
+      "rangedSupplyItems": 39,
+      "rangedShopSlots": 41,
       "reachableRangedShopSlots": 14,
       "toolSupplyItems": 8,
-      "toolShopSlots": 38,
+      "toolShopSlots": 37,
       "reachableToolShopSlots": 6
     },
     "toolChopAxes": [
@@ -396,6 +397,22 @@
       "controlledIndex": 0,
       "controlledType": "stab_style",
       "at": "scripts/skill_combat/configs/combat.dbrow:169"
+    },
+    {
+      "name": "weapon_whip_table",
+      "styles": [
+        "style_melee_accurate",
+        "style_melee_controlled",
+        "style_melee_defensive"
+      ],
+      "types": [
+        "slash_style",
+        "slash_style",
+        "slash_style"
+      ],
+      "controlledIndex": 1,
+      "controlledType": "slash_style",
+      "at": "scripts/skill_combat/configs/combat.dbrow:178"
     }
   ],
   "categoriesWithoutControlled": [
@@ -1714,7 +1731,7 @@
       "controlledStyleIndex": 2,
       "controlledDamageType": "stab_style",
       "members": false,
-      "cost": 50,
+      "cost": 1,
       "wieldAttackLevel": null,
       "wieldStrengthLevel": null,
       "wieldQuest": null,
@@ -1725,7 +1742,7 @@
       "crushAttack": -2,
       "strengthBonus": 12,
       "prayerBonus": 0,
-      "source": "scripts/quests/quest_demon/configs/demon.obj:43",
+      "source": "scripts/quests/quest_demon/configs/demon.obj:44",
       "shopSlots": 1,
       "reachableShopSlots": 0,
       "worldUnitsPerHour": 0,
@@ -2461,8 +2478,64 @@
       "crushAttack": -2,
       "strengthBonus": 28,
       "prayerBonus": 0,
-      "source": "scripts/quests/quest_viking/configs/viking.obj:1064",
+      "source": "scripts/quests/quest_viking/configs/viking.obj:1066",
       "shopSlots": 0,
+      "reachableShopSlots": 0,
+      "worldUnitsPerHour": 0,
+      "shipUnitsPerHour": 0,
+      "cheapestPrice": null,
+      "smith": null
+    },
+    {
+      "id": 4151,
+      "defName": "abyssal_whip",
+      "name": "Abyssal whip",
+      "category": "weapon_whip",
+      "styleTable": "weapon_whip_table",
+      "controlledStyleIndex": 1,
+      "controlledDamageType": "slash_style",
+      "members": true,
+      "cost": 100000,
+      "wieldAttackLevel": 70,
+      "wieldStrengthLevel": 0,
+      "wieldQuest": null,
+      "wieldSource": "scripts/levelrequire/scripts/tier70.rs2:10",
+      "attackRate": 4,
+      "stabAttack": 0,
+      "slashAttack": 82,
+      "crushAttack": 0,
+      "strengthBonus": 82,
+      "prayerBonus": 0,
+      "source": "scripts/skill_slayer/configs/slayer.obj:772",
+      "shopSlots": 0,
+      "reachableShopSlots": 0,
+      "worldUnitsPerHour": 0,
+      "shipUnitsPerHour": 0,
+      "cheapestPrice": null,
+      "smith": null
+    },
+    {
+      "id": 4158,
+      "defName": "slayer_leafbladed_spear",
+      "name": "Leaf-bladed spear",
+      "category": "weapon_spear",
+      "styleTable": "weapon_spear_table",
+      "controlledStyleIndex": 0,
+      "controlledDamageType": "stab_style",
+      "members": true,
+      "cost": 31000,
+      "wieldAttackLevel": null,
+      "wieldStrengthLevel": null,
+      "wieldQuest": null,
+      "wieldSource": null,
+      "attackRate": 5,
+      "stabAttack": 47,
+      "slashAttack": 42,
+      "crushAttack": 36,
+      "strengthBonus": 50,
+      "prayerBonus": 0,
+      "source": "scripts/skill_slayer/configs/slayer.obj:899",
+      "shopSlots": 1,
       "reachableShopSlots": 0,
       "worldUnitsPerHour": 0,
       "shipUnitsPerHour": 0,
@@ -2600,14 +2673,14 @@
             "z": 3381,
             "map": "m42_52.jm2"
           },
-          "source": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:204"
+          "source": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:205"
         }
       ],
       "keeperDefName": "siegfried_erkle",
       "keeperNpcId": 933,
       "keeperName": "Siegfried Erkle",
       "keeperWanders": true,
-      "keeperSource": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:204",
+      "keeperSource": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:205",
       "spawn": {
         "level": 2,
         "x": 2725,
@@ -2627,9 +2700,9 @@
       "stockRate": 100,
       "unitsPerHour": 120,
       "refillTicks": 400,
-      "priceAtFull": 75,
-      "priceAtLast": 78,
-      "costToEmptyShelf": 306,
+      "priceAtFull": 1,
+      "priceAtLast": 1,
+      "costToEmptyShelf": 4,
       "sellMultiplier": 1500,
       "delta": 20,
       "priceDisagreement": null,
@@ -2914,8 +2987,8 @@
     {
       "shopInv": "mm_scimitar_shop",
       "shopTitle": "Daga's Scimitar Smithy",
-      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:18",
-      "invScope": "temp",
+      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:24",
+      "invScope": "shared",
       "accessTier": "quest",
       "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
       "keepers": [
@@ -2955,7 +3028,7 @@
       "slot": 0,
       "stockBase": 10,
       "stockRate": 100,
-      "unitsPerHour": 0,
+      "unitsPerHour": 120,
       "refillTicks": 1000,
       "priceAtFull": 32,
       "priceAtLast": 37,
@@ -2964,13 +3037,13 @@
       "delta": 20,
       "priceDisagreement": null,
       "reachable": false,
-      "unreachableWhy": "inv has restock=no — the shelf never refills"
+      "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it"
     },
     {
       "shopInv": "mm_scimitar_shop",
       "shopTitle": "Daga's Scimitar Smithy",
-      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:18",
-      "invScope": "temp",
+      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:24",
+      "invScope": "shared",
       "accessTier": "quest",
       "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
       "keepers": [
@@ -3010,7 +3083,7 @@
       "slot": 1,
       "stockBase": 10,
       "stockRate": 200,
-      "unitsPerHour": 0,
+      "unitsPerHour": 60,
       "refillTicks": 2000,
       "priceAtFull": 112,
       "priceAtLast": 132,
@@ -3019,13 +3092,13 @@
       "delta": 20,
       "priceDisagreement": null,
       "reachable": false,
-      "unreachableWhy": "inv has restock=no — the shelf never refills"
+      "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it"
     },
     {
       "shopInv": "mm_scimitar_shop",
       "shopTitle": "Daga's Scimitar Smithy",
-      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:18",
-      "invScope": "temp",
+      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:24",
+      "invScope": "shared",
       "accessTier": "quest",
       "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
       "keepers": [
@@ -3065,7 +3138,7 @@
       "slot": 2,
       "stockBase": 8,
       "stockRate": 600,
-      "unitsPerHour": 0,
+      "unitsPerHour": 20,
       "refillTicks": 4800,
       "priceAtFull": 400,
       "priceAtLast": 456,
@@ -3074,13 +3147,13 @@
       "delta": 20,
       "priceDisagreement": null,
       "reachable": false,
-      "unreachableWhy": "inv has restock=no — the shelf never refills"
+      "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it"
     },
     {
       "shopInv": "mm_scimitar_shop",
       "shopTitle": "Daga's Scimitar Smithy",
-      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:18",
-      "invScope": "temp",
+      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:24",
+      "invScope": "shared",
       "accessTier": "quest",
       "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
       "keepers": [
@@ -3120,7 +3193,7 @@
       "slot": 3,
       "stockBase": 6,
       "stockRate": 400,
-      "unitsPerHour": 0,
+      "unitsPerHour": 30,
       "refillTicks": 2400,
       "priceAtFull": 1040,
       "priceAtLast": 1144,
@@ -3129,7 +3202,7 @@
       "delta": 20,
       "priceDisagreement": null,
       "reachable": false,
-      "unreachableWhy": "inv has restock=no — the shelf never refills"
+      "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it"
     },
     {
       "shopInv": "regicide_general_shop_2",
@@ -3150,14 +3223,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3205,14 +3278,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3260,14 +3333,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3315,14 +3388,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3370,14 +3443,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3425,14 +3498,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3480,14 +3553,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3535,14 +3608,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -3900,6 +3973,113 @@
       "priceDisagreement": null,
       "reachable": true,
       "unreachableWhy": null
+    },
+    {
+      "shopInv": "slayershop",
+      "shopTitle": "Slayer Equipment",
+      "invSource": "scripts/skill_slayer/configs/slayershop.inv:2",
+      "invScope": "shared",
+      "accessTier": "quest",
+      "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
+      "keepers": [
+        {
+          "defName": "slayer_master_1",
+          "npcId": 70,
+          "name": "Turael",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 2931,
+            "z": 3536,
+            "map": "m45_55.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:1"
+        },
+        {
+          "defName": "slayer_master_2",
+          "npcId": 1596,
+          "name": "Mazchna",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 3511,
+            "z": 3509,
+            "map": "m54_54.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:40"
+        },
+        {
+          "defName": "slayer_master_3",
+          "npcId": 1597,
+          "name": "Vannaka",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 3147,
+            "z": 9914,
+            "map": "m49_154.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:77"
+        },
+        {
+          "defName": "slayer_master_4",
+          "npcId": 1598,
+          "name": "Chaeldar",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 3212,
+            "z": 9551,
+            "map": "m50_149.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:118"
+        },
+        {
+          "defName": "slayer_master_5",
+          "npcId": 1599,
+          "name": "Duradel",
+          "wanders": false,
+          "spawn": {
+            "level": 1,
+            "x": 2931,
+            "z": 3287,
+            "map": "m45_51.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:142"
+        }
+      ],
+      "keeperDefName": "slayer_master_1",
+      "keeperNpcId": 70,
+      "keeperName": "Turael",
+      "keeperWanders": false,
+      "keeperSource": "scripts/skill_slayer/configs/slayer_masters.npc:1",
+      "spawn": {
+        "level": 0,
+        "x": 2931,
+        "z": 3536,
+        "map": "m45_55.jm2"
+      },
+      "nearestBank": {
+        "x": 2824,
+        "z": 3453,
+        "locId": 591,
+        "dist": 107
+      },
+      "objId": 4158,
+      "objDefName": "slayer_leafbladed_spear",
+      "slot": 2,
+      "stockBase": 50,
+      "stockRate": 100,
+      "unitsPerHour": 120,
+      "refillTicks": 5000,
+      "priceAtFull": 31000,
+      "priceAtLast": 32519,
+      "costToEmptyShelf": 1587975,
+      "sellMultiplier": 1000,
+      "delta": 1,
+      "priceDisagreement": null,
+      "reachable": false,
+      "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it"
     },
     {
       "shopInv": "swordshop",
@@ -5058,6 +5238,17 @@
       "reachableShopSlots": 0,
       "worldUnitsPerHour": 0,
       "cheapestPrice": null
+    },
+    {
+      "id": 4160,
+      "defName": "slayer_broad_arrows",
+      "category": "arrows",
+      "cost": 1,
+      "members": true,
+      "shopSlots": 1,
+      "reachableShopSlots": 0,
+      "worldUnitsPerHour": 0,
+      "cheapestPrice": null
     }
   ],
   "rangedShopSlots": [
@@ -6101,14 +6292,14 @@
             "z": 3378,
             "map": "m42_52.jm2"
           },
-          "source": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:164"
+          "source": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:165"
         }
       ],
       "keeperDefName": "fionella",
       "keeperNpcId": 932,
       "keeperName": "Fionella",
       "keeperWanders": true,
-      "keeperSource": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:164",
+      "keeperSource": "scripts/areas/area_ardougne_east/configs/legends_guild/legends_guild.npc:165",
       "spawn": {
         "level": 1,
         "x": 2725,
@@ -6157,14 +6348,14 @@
             "z": 3161,
             "map": "m39_49.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:780"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:783"
         }
       ],
       "keeperDefName": "treevillage_shopkeeper1",
       "keeperNpcId": 471,
       "keeperName": "Bolkoy",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:780",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:783",
       "spawn": {
         "level": 1,
         "x": 2527,
@@ -6213,14 +6404,14 @@
             "z": 3487,
             "map": "m38_54.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:689"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:692"
         }
       ],
       "keeperDefName": "gnome_gulluck",
       "keeperNpcId": 602,
       "keeperName": "Gulluck",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:689",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:692",
       "spawn": {
         "level": 2,
         "x": 2468,
@@ -6269,14 +6460,14 @@
             "z": 3487,
             "map": "m38_54.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:689"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:692"
         }
       ],
       "keeperDefName": "gnome_gulluck",
       "keeperNpcId": 602,
       "keeperName": "Gulluck",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:689",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:692",
       "spawn": {
         "level": 2,
         "x": 2468,
@@ -6325,14 +6516,14 @@
             "z": 3487,
             "map": "m38_54.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:689"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:692"
         }
       ],
       "keeperDefName": "gnome_gulluck",
       "keeperNpcId": 602,
       "keeperName": "Gulluck",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:689",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:692",
       "spawn": {
         "level": 2,
         "x": 2468,
@@ -6377,29 +6568,29 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2514,
-            "z": 3385,
-            "map": "m39_52.jm2"
+            "x": 2671,
+            "z": 3737,
+            "map": "m41_58.jm2"
           },
-          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98"
+          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99"
         }
       ],
       "keeperDefName": "lathas_shopkeeper",
       "keeperNpcId": 561,
       "keeperName": "Shop keeper",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98",
+      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99",
       "spawn": {
         "level": 0,
-        "x": 2514,
-        "z": 3385,
-        "map": "m39_52.jm2"
+        "x": 2671,
+        "z": 3737,
+        "map": "m41_58.jm2"
       },
       "nearestBank": {
-        "x": 2554,
-        "z": 3322,
-        "locId": 591,
-        "dist": 63
+        "x": 2620,
+        "z": 3894,
+        "locId": 590,
+        "dist": 157
       },
       "objId": 882,
       "objDefName": "bronze_arrow",
@@ -6433,29 +6624,29 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2514,
-            "z": 3385,
-            "map": "m39_52.jm2"
+            "x": 2671,
+            "z": 3737,
+            "map": "m41_58.jm2"
           },
-          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98"
+          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99"
         }
       ],
       "keeperDefName": "lathas_shopkeeper",
       "keeperNpcId": 561,
       "keeperName": "Shop keeper",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98",
+      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99",
       "spawn": {
         "level": 0,
-        "x": 2514,
-        "z": 3385,
-        "map": "m39_52.jm2"
+        "x": 2671,
+        "z": 3737,
+        "map": "m41_58.jm2"
       },
       "nearestBank": {
-        "x": 2554,
-        "z": 3322,
-        "locId": 591,
-        "dist": 63
+        "x": 2620,
+        "z": 3894,
+        "locId": 590,
+        "dist": 157
       },
       "objId": 841,
       "objDefName": "shortbow",
@@ -6489,29 +6680,29 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2514,
-            "z": 3385,
-            "map": "m39_52.jm2"
+            "x": 2671,
+            "z": 3737,
+            "map": "m41_58.jm2"
           },
-          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98"
+          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99"
         }
       ],
       "keeperDefName": "lathas_shopkeeper",
       "keeperNpcId": 561,
       "keeperName": "Shop keeper",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98",
+      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99",
       "spawn": {
         "level": 0,
-        "x": 2514,
-        "z": 3385,
-        "map": "m39_52.jm2"
+        "x": 2671,
+        "z": 3737,
+        "map": "m41_58.jm2"
       },
       "nearestBank": {
-        "x": 2554,
-        "z": 3322,
-        "locId": 591,
-        "dist": 63
+        "x": 2620,
+        "z": 3894,
+        "locId": 590,
+        "dist": 157
       },
       "objId": 839,
       "objDefName": "longbow",
@@ -7201,6 +7392,114 @@
       "reachable": false,
       "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
       "objCategory": "weapon_bow"
+    },
+    {
+      "shopInv": "slayershop",
+      "shopTitle": "Slayer Equipment",
+      "invSource": "scripts/skill_slayer/configs/slayershop.inv:2",
+      "invScope": "shared",
+      "accessTier": "quest",
+      "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
+      "keepers": [
+        {
+          "defName": "slayer_master_1",
+          "npcId": 70,
+          "name": "Turael",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 2931,
+            "z": 3536,
+            "map": "m45_55.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:1"
+        },
+        {
+          "defName": "slayer_master_2",
+          "npcId": 1596,
+          "name": "Mazchna",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 3511,
+            "z": 3509,
+            "map": "m54_54.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:40"
+        },
+        {
+          "defName": "slayer_master_3",
+          "npcId": 1597,
+          "name": "Vannaka",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 3147,
+            "z": 9914,
+            "map": "m49_154.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:77"
+        },
+        {
+          "defName": "slayer_master_4",
+          "npcId": 1598,
+          "name": "Chaeldar",
+          "wanders": false,
+          "spawn": {
+            "level": 0,
+            "x": 3212,
+            "z": 9551,
+            "map": "m50_149.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:118"
+        },
+        {
+          "defName": "slayer_master_5",
+          "npcId": 1599,
+          "name": "Duradel",
+          "wanders": false,
+          "spawn": {
+            "level": 1,
+            "x": 2931,
+            "z": 3287,
+            "map": "m45_51.jm2"
+          },
+          "source": "scripts/skill_slayer/configs/slayer_masters.npc:142"
+        }
+      ],
+      "keeperDefName": "slayer_master_1",
+      "keeperNpcId": 70,
+      "keeperName": "Turael",
+      "keeperWanders": false,
+      "keeperSource": "scripts/skill_slayer/configs/slayer_masters.npc:1",
+      "spawn": {
+        "level": 0,
+        "x": 2931,
+        "z": 3536,
+        "map": "m45_55.jm2"
+      },
+      "nearestBank": {
+        "x": 2824,
+        "z": 3453,
+        "locId": 591,
+        "dist": 107
+      },
+      "objId": 4160,
+      "objDefName": "slayer_broad_arrows",
+      "slot": 3,
+      "stockBase": 50000,
+      "stockRate": 5,
+      "unitsPerHour": 2400,
+      "refillTicks": 250000,
+      "priceAtFull": 1,
+      "priceAtLast": 6,
+      "costToEmptyShelf": 285000,
+      "sellMultiplier": 1000,
+      "delta": 1,
+      "priceDisagreement": null,
+      "reachable": false,
+      "unreachableWhy": "quest: UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
+      "objCategory": "arrows"
     },
     {
       "shopInv": "upassgeneralshop",
@@ -8146,9 +8445,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2371,
-            "z": 9461,
-            "map": "m37_147.jm2"
+            "x": 2992,
+            "z": 3920,
+            "map": "m46_61.jm2"
           },
           "source": "scripts/areas/area_falador/configs/falador.npc:72"
         },
@@ -8173,15 +8472,15 @@
       "keeperSource": "scripts/areas/area_falador/configs/falador.npc:72",
       "spawn": {
         "level": 0,
-        "x": 2371,
-        "z": 9461,
-        "map": "m37_147.jm2"
+        "x": 2992,
+        "z": 3920,
+        "map": "m46_61.jm2"
       },
       "nearestBank": {
         "x": 2620,
         "z": 3894,
         "locId": 590,
-        "dist": 5567
+        "dist": 372
       },
       "objId": 590,
       "objDefName": "tinderbox",
@@ -8216,9 +8515,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 3080,
-            "z": 3511,
-            "map": "m48_54.jm2"
+            "x": 3287,
+            "z": 3887,
+            "map": "m51_60.jm2"
           },
           "source": "scripts/areas/area_edgeville/configs/edgeville.npc:1"
         },
@@ -8243,15 +8542,15 @@
       "keeperSource": "scripts/areas/area_edgeville/configs/edgeville.npc:1",
       "spawn": {
         "level": 0,
-        "x": 3080,
-        "z": 3511,
-        "map": "m48_54.jm2"
+        "x": 3287,
+        "z": 3887,
+        "map": "m51_60.jm2"
       },
       "nearestBank": {
         "x": 3095,
         "z": 3498,
         "locId": 590,
-        "dist": 15
+        "dist": 389
       },
       "objId": 590,
       "objDefName": "tinderbox",
@@ -8356,9 +8655,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2767,
-            "z": 3855,
-            "map": "m43_60.jm2"
+            "x": 3214,
+            "z": 3733,
+            "map": "m50_58.jm2"
           },
           "source": "scripts/areas/area_karamja/configs/karamja.npc:59"
         },
@@ -8383,15 +8682,15 @@
       "keeperSource": "scripts/areas/area_karamja/configs/karamja.npc:59",
       "spawn": {
         "level": 0,
-        "x": 2767,
-        "z": 3855,
-        "map": "m43_60.jm2"
+        "x": 3214,
+        "z": 3733,
+        "map": "m50_58.jm2"
       },
       "nearestBank": {
-        "x": 2620,
-        "z": 3894,
+        "x": 3095,
+        "z": 3498,
         "locId": 590,
-        "dist": 147
+        "dist": 235
       },
       "objId": 590,
       "objDefName": "tinderbox",
@@ -8500,14 +8799,14 @@
             "z": 3035,
             "map": "m39_47.jm2"
           },
-          "source": "scripts/areas/area_yanille/configs/ogre.npc:521"
+          "source": "scripts/areas/area_yanille/configs/ogre.npc:527"
         }
       ],
       "keeperDefName": "ogre_trader1",
       "keeperNpcId": 873,
       "keeperName": "Ogre trader",
       "keeperWanders": true,
-      "keeperSource": "scripts/areas/area_yanille/configs/ogre.npc:521",
+      "keeperSource": "scripts/areas/area_yanille/configs/ogre.npc:527",
       "spawn": {
         "level": 0,
         "x": 2518,
@@ -8557,14 +8856,14 @@
             "z": 3161,
             "map": "m39_49.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:780"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:783"
         }
       ],
       "keeperDefName": "treevillage_shopkeeper1",
       "keeperNpcId": 471,
       "keeperName": "Bolkoy",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:780",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:783",
       "spawn": {
         "level": 1,
         "x": 2527,
@@ -8614,14 +8913,14 @@
             "z": 3487,
             "map": "m38_54.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:689"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:692"
         }
       ],
       "keeperDefName": "gnome_gulluck",
       "keeperNpcId": 602,
       "keeperName": "Gulluck",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:689",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:692",
       "spawn": {
         "level": 2,
         "x": 2468,
@@ -8671,14 +8970,14 @@
             "z": 3487,
             "map": "m38_54.jm2"
           },
-          "source": "scripts/areas/area_gnome/configs/gnome.npc:689"
+          "source": "scripts/areas/area_gnome/configs/gnome.npc:692"
         }
       ],
       "keeperDefName": "gnome_gulluck",
       "keeperNpcId": 602,
       "keeperName": "Gulluck",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:689",
+      "keeperSource": "scripts/areas/area_gnome/configs/gnome.npc:692",
       "spawn": {
         "level": 2,
         "x": 2468,
@@ -8724,9 +9023,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2500,
-            "z": 2967,
-            "map": "m39_46.jm2"
+            "x": 2767,
+            "z": 3122,
+            "map": "m43_48.jm2"
           },
           "source": "scripts/areas/area_karamja/configs/karamja.npc:168"
         }
@@ -8738,15 +9037,15 @@
       "keeperSource": "scripts/areas/area_karamja/configs/karamja.npc:168",
       "spawn": {
         "level": 0,
-        "x": 2500,
-        "z": 2967,
-        "map": "m39_46.jm2"
+        "x": 2767,
+        "z": 3122,
+        "map": "m43_48.jm2"
       },
       "nearestBank": {
-        "x": 2611,
+        "x": 2616,
         "z": 3089,
-        "locId": 590,
-        "dist": 122
+        "locId": 591,
+        "dist": 151
       },
       "objId": 590,
       "objDefName": "tinderbox",
@@ -8781,9 +9080,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2500,
-            "z": 2967,
-            "map": "m39_46.jm2"
+            "x": 2767,
+            "z": 3122,
+            "map": "m43_48.jm2"
           },
           "source": "scripts/areas/area_karamja/configs/karamja.npc:168"
         }
@@ -8795,15 +9094,15 @@
       "keeperSource": "scripts/areas/area_karamja/configs/karamja.npc:168",
       "spawn": {
         "level": 0,
-        "x": 2500,
-        "z": 2967,
-        "map": "m39_46.jm2"
+        "x": 2767,
+        "z": 3122,
+        "map": "m43_48.jm2"
       },
       "nearestBank": {
-        "x": 2611,
+        "x": 2616,
         "z": 3089,
-        "locId": 590,
-        "dist": 122
+        "locId": 591,
+        "dist": 151
       },
       "objId": 1351,
       "objDefName": "bronze_axe",
@@ -8838,9 +9137,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2500,
-            "z": 2967,
-            "map": "m39_46.jm2"
+            "x": 2767,
+            "z": 3122,
+            "map": "m43_48.jm2"
           },
           "source": "scripts/areas/area_karamja/configs/karamja.npc:168"
         }
@@ -8852,15 +9151,15 @@
       "keeperSource": "scripts/areas/area_karamja/configs/karamja.npc:168",
       "spawn": {
         "level": 0,
-        "x": 2500,
-        "z": 2967,
-        "map": "m39_46.jm2"
+        "x": 2767,
+        "z": 3122,
+        "map": "m43_48.jm2"
       },
       "nearestBank": {
-        "x": 2611,
+        "x": 2616,
         "z": 3089,
-        "locId": 590,
-        "dist": 122
+        "locId": 591,
+        "dist": 151
       },
       "objId": 1349,
       "objDefName": "iron_axe",
@@ -8895,9 +9194,9 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2641,
-            "z": 3171,
-            "map": "m41_49.jm2"
+            "x": 2960,
+            "z": 3899,
+            "map": "m46_60.jm2"
           },
           "source": "scripts/areas/area_ardougne_east/configs/port_khazard/port_khazard.npc:1"
         }
@@ -8909,15 +9208,15 @@
       "keeperSource": "scripts/areas/area_ardougne_east/configs/port_khazard/port_khazard.npc:1",
       "spawn": {
         "level": 0,
-        "x": 2641,
-        "z": 3171,
-        "map": "m41_49.jm2"
+        "x": 2960,
+        "z": 3899,
+        "map": "m46_60.jm2"
       },
       "nearestBank": {
-        "x": 2611,
-        "z": 3096,
-        "locId": 591,
-        "dist": 75
+        "x": 2620,
+        "z": 3894,
+        "locId": 590,
+        "dist": 340
       },
       "objId": 590,
       "objDefName": "tinderbox",
@@ -8952,29 +9251,29 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2514,
-            "z": 3385,
-            "map": "m39_52.jm2"
+            "x": 2671,
+            "z": 3737,
+            "map": "m41_58.jm2"
           },
-          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98"
+          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99"
         }
       ],
       "keeperDefName": "lathas_shopkeeper",
       "keeperNpcId": 561,
       "keeperName": "Shop keeper",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98",
+      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99",
       "spawn": {
         "level": 0,
-        "x": 2514,
-        "z": 3385,
-        "map": "m39_52.jm2"
+        "x": 2671,
+        "z": 3737,
+        "map": "m41_58.jm2"
       },
       "nearestBank": {
-        "x": 2554,
-        "z": 3322,
-        "locId": 591,
-        "dist": 63
+        "x": 2620,
+        "z": 3894,
+        "locId": 590,
+        "dist": 157
       },
       "objId": 1349,
       "objDefName": "iron_axe",
@@ -9009,29 +9308,29 @@
           "wanders": false,
           "spawn": {
             "level": 0,
-            "x": 2514,
-            "z": 3385,
-            "map": "m39_52.jm2"
+            "x": 2671,
+            "z": 3737,
+            "map": "m41_58.jm2"
           },
-          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98"
+          "source": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99"
         }
       ],
       "keeperDefName": "lathas_shopkeeper",
       "keeperNpcId": 561,
       "keeperName": "Shop keeper",
       "keeperWanders": false,
-      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:98",
+      "keeperSource": "scripts/areas/area_combat_training/configs/combat_training_camp.npc:99",
       "spawn": {
         "level": 0,
-        "x": 2514,
-        "z": 3385,
-        "map": "m39_52.jm2"
+        "x": 2671,
+        "z": 3737,
+        "map": "m41_58.jm2"
       },
       "nearestBank": {
-        "x": 2554,
-        "z": 3322,
-        "locId": 591,
-        "dist": 63
+        "x": 2620,
+        "z": 3894,
+        "locId": 590,
+        "dist": 157
       },
       "objId": 1353,
       "objDefName": "steel_axe",
@@ -9109,63 +9408,6 @@
       "tool": "burn"
     },
     {
-      "shopInv": "mm_general_shop",
-      "shopTitle": "Ifaba's General Store",
-      "invSource": "scripts/quests/quest_mm/configs/quest_mm.inv:42",
-      "invScope": "temp",
-      "accessTier": "quest",
-      "accessNote": "UNCLASSIFIED — add it to SHOP_ACCESS in extract-weapons.mjs before planning around it",
-      "keepers": [
-        {
-          "defName": "mm_ifaba",
-          "npcId": 1436,
-          "name": "Ifaba",
-          "wanders": true,
-          "spawn": {
-            "level": 0,
-            "x": 2754,
-            "z": 2775,
-            "map": "m43_43.jm2"
-          },
-          "source": "scripts/quests/quest_mm/configs/quest_mm.npc:547"
-        }
-      ],
-      "keeperDefName": "mm_ifaba",
-      "keeperNpcId": 1436,
-      "keeperName": "Ifaba",
-      "keeperWanders": true,
-      "keeperSource": "scripts/quests/quest_mm/configs/quest_mm.npc:547",
-      "spawn": {
-        "level": 0,
-        "x": 2754,
-        "z": 2775,
-        "map": "m43_43.jm2"
-      },
-      "nearestBank": {
-        "x": 2611,
-        "z": 3089,
-        "locId": 590,
-        "dist": 314
-      },
-      "objId": 590,
-      "objDefName": "tinderbox",
-      "slot": 4,
-      "stockBase": 2,
-      "stockRate": 50,
-      "unitsPerHour": 0,
-      "refillTicks": 100,
-      "priceAtFull": 1,
-      "priceAtLast": 1,
-      "costToEmptyShelf": 2,
-      "sellMultiplier": 1000,
-      "delta": 20,
-      "priceDisagreement": null,
-      "reachable": false,
-      "unreachableWhy": "inv has restock=no — the shelf never refills",
-      "objCategory": null,
-      "tool": "burn"
-    },
-    {
       "shopInv": "regicide_general_shop_2",
       "shopTitle": "Quatermaster's Stores",
       "invSource": "scripts/quests/quest_regicide/configs/regicide.inv:20",
@@ -9184,14 +9426,14 @@
             "z": 3140,
             "map": "m34_49.jm2"
           },
-          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652"
+          "source": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659"
         }
       ],
       "keeperDefName": "regicidegeneralshopkeeper",
       "keeperNpcId": 1208,
       "keeperName": "Quartermaster",
       "keeperWanders": false,
-      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:652",
+      "keeperSource": "scripts/quests/quest_regicide/configs/quest_regicide.npc:659",
       "spawn": {
         "level": 0,
         "x": 2194,
@@ -9640,14 +9882,14 @@
             "z": 3497,
             "map": "m54_54.jm2"
           },
-          "source": "scripts/areas/area_canifis/configs/canifis.npc:561"
+          "source": "scripts/areas/area_canifis/configs/canifis.npc:573"
         }
       ],
       "keeperDefName": "werewolfshopkeeper3",
       "keeperNpcId": 1040,
       "keeperName": "Fidelio",
       "keeperWanders": true,
-      "keeperSource": "scripts/areas/area_canifis/configs/canifis.npc:561",
+      "keeperSource": "scripts/areas/area_canifis/configs/canifis.npc:573",
       "spawn": {
         "level": 0,
         "x": 3475,

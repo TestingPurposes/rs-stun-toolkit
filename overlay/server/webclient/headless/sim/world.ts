@@ -104,7 +104,9 @@ export class SimEntity {
         if (run && moved) this.validateAndAdvanceStep();
     }
 
-    teleport(x: number, z: number) { this.x = x; this.z = z; this.clearWaypoints(); this.teleported = true; }
+    // a teleport ends this tick's walk too (steps cleared): otherwise a jump AFTER a step this tick (a glory lands after
+    // movement) was sent to the client as a 1-step walk and the bot's own tile desynced by the whole jump (sim proof)
+    teleport(x: number, z: number) { this.x = x; this.z = z; this.clearWaypoints(); this.steps = []; this.teleported = true; }
 }
 
 export type NpcBehavior =

@@ -4,9 +4,8 @@
 // ⛔ THE GAP: extract-portals.mjs reads `case <coord> :` lines, so every ladder whose handler is the DEFAULT branch
 // `~climb_ladder(movecoord(coord(), dx, dlevel, dz), ...)` (ladders.rs2: laddertop, ladder, laddermiddle op2/op3,
 // laddertop_directional, ladder_directional, ladder_cellar, ladder_from_cellar, ladder_from_cellar_directional,
-// ladder_cellar_inside_down) is INVISIBLE to the planner. The clue reach audit found these ladders next
+// ladder_cellar_inside_down) is INVISIBLE to the planner. A reach audit found these ladders next
 // to 20+ unreachable targets (house upper floors, the Legends'/Witchaven-side hellhound cave, Taverley's north ladder).
-// Gap 1 in learnings/navgrid-and-pathing.md, generalised.
 //
 // SEMANTICS (ladders.rs2:42-103, climb_ladder :154): `coord()` is the PLAYER's tile, so you land on YOUR stand tile
 // shifted by (dx, dlevel, dz). So each map placement becomes one portal PER INTERACTION FACE: stand = a walkable tile

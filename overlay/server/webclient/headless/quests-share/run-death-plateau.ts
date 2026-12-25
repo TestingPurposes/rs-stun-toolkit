@@ -15,7 +15,8 @@
 //   LIVE  (any server, NO cheats — every staff command throws):
 //     bun headless/quests-share/run-death-plateau.ts --live <account>
 //       reads bots/<account>/bot.env. Requirements (REQUIREMENTS below): no quests, no levels for the quest itself.
-//       Carry: an IRON BAR (no script gets one: no shop stocks it), coins (~3,500: the dice with Harold are bold-play bets
+//       Carry: an IRON BAR (no script gets one: no shop stocks it), a premade BLURBERRY SPECIAL (Blurberry's bar, Gnome Stronghold: Harold gets it and loses
+//       every roll; without it a roll wins 44 % of the time and about 1 run in 5 goes broke), coins (~3,500: the dice with Harold are bold-play bets
 //       of up to 1,000 gp — fund >= 3,200 — plus ale 2 gp; phase 1 needs ~400 more). Phase 1 needs Fishing 20 (fly
 //       fishing trout), Cooking 15 (trout; burnt ones are dropped and re-fished) and enough combat to cross White Wolf
 //       Mountain (a level-3 account died there in the sim; ~40 melee, 50 defence/hitpoints walk it). Free slots: the pack must fit 10 bread
@@ -23,7 +24,7 @@
 //       bots/<account>/death-plateau.json. DP_SKIP_SUPPLIES=1 skips phase 1.
 //   SIM   (a LOCAL engine with staff cheats):
 //     LC_HOST=localhost:<port> SIM_LOCKSTEP=1 bun headless/quests-share/run-death-plateau.ts --sim [name] [--gather]
-//       fresh account: drops the tutorial kit, gives an iron bar + 5,000 coins, teleports to Denulth (Burthorpe). Without
+//       fresh account: drops the tutorial kit, gives an iron bar, a Blurberry Special and 3,500 coins, teleports to Denulth (Burthorpe). Without
 //       --gather it also gives the 10 bread + 10 trout (phase 1 skipped); with --gather it sets Fishing 40 / Cooking 40
 //       (+ attack/strength 40, defence/hitpoints 50 for the White Wolf Mountain walk)
 //       and phase 1 gathers them cheat-free. Refuses a non-local host. Use a new name per run.
@@ -40,7 +41,7 @@ export const REQUIREMENTS = {
     items: 'iron bar (Dunstan makes the spiked boots from it; not gathered), coins for the dice',
     start: 'anywhere on the mainland (phase 2 lives around Burthorpe)',
 } as const;
-export const SUPPLY: Item[] = [{ name: 'iron_bar', id: IRON_BAR, n: 1 }, { name: 'coins', id: COINS, n: 3500 }, { name: 'bread', id: BREAD, n: 10 }, { name: 'trout', id: TROUT, n: 10 }];
+export const SUPPLY: Item[] = [{ name: 'iron_bar', id: IRON_BAR, n: 1 }, { name: 'premade_blurberry_special', id: 2028, n: 1 }, { name: 'coins', id: COINS, n: 3500 }, { name: 'bread', id: BREAD, n: 10 }, { name: 'trout', id: TROUT, n: 10 }];
 
 const mode = parseMode(TAG, 'run-death-plateau.ts --live <account> | --sim [name] [--gather] | --supply');
 if (mode.kind === 'supply') {
@@ -74,8 +75,8 @@ await loginAndRun(bot, mode, TAG);
 if (mode.kind === 'sim') {
     await simSetup(bot, mode, {
         stats: gather ? { fishing: 40, cooking: 40, attack: 40, strength: 40, defence: 50, hitpoints: 50 } : {},   // the Seers walk crosses White Wolf Mountain: a level-3 account died there (sim)
-        items: gather ? SUPPLY.filter(i => i.id === IRON_BAR || i.id === COINS).map(i => i.id === COINS ? { ...i, n: 5000 } : i)
-            : SUPPLY.map(i => i.id === COINS ? { ...i, n: 5000 } : i),
+        items: gather ? SUPPLY.filter(i => ![BREAD, TROUT].includes(i.id))
+            : SUPPLY,
         tele: { x: 2898, z: 3528 },
     }, levelForDisplayedXp);
 }

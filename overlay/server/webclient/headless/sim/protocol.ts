@@ -61,6 +61,9 @@ export type LocalPlayerUpdate =
     | { kind: 'walk'; dir: number }
     | { kind: 'run'; dir1: number; dir2: number }
     | { kind: 'teleport'; level: number; localX: number; localZ: number; jump: boolean };
+/** the local player's own extended blocks this tick (engine info.ts writes the viewer's own masks first: its FACE_ENTITY,
+ *  its hitmarks, anim/spotanim; never its appearance here) — optional on every local update kind */
+export type LocalExt = Omit<PeerExt, 'appearance'>;
 
 /** A hitsplat to attach to an npc's extended-info block (dmg/type/current-hp/max-hp). */
 export interface NpcHitsplat { damage: number; type: number; hp: number; maxHp: number }
@@ -75,22 +78,56 @@ export type NpcTickUpdate =
 // getPlayerPosNewVis, leanclient.ts:603-717). `appearance` on an entry queues an extended
 // APPEARANCE block carrying the peer's base37 NAME — which is exactly what
 // LeanBot.playerName()/findPlayerIndexByName() decode, so a named peer becomes resolvable.
+//
+// PLAYER LOOKS: `appearance` may also be a full PeerAppearance (headicons bitmask, worn objs per
+// appearance slot, combat level) — the Player.generateAppearance layout (engine Player.ts:1405-1480) — and an entry may
+// carry the ANIM (0x2) / SPOTANIM (0x100) extended blocks (engine rsbuf/messages.ts PlayerInfoAnim p2 seq + p1 delay;
+// SPOTANIM p2 id + p4 (height<<16 | delay)). `ext` = an oldVis peer that did not move but has extended blocks (the
+// update bit + op 0, leanclient getPlayerPosOldVis op === 0). A plain string keeps the historic name-only blob.
+export interface PeerAppearance {
+    name: string;
+    /** headicons bitmask: bit 0 skull, 3 protect melee, 4 protect missiles, 5 protect magic (player/configs/headicon.constant) */
+    headicons: number;
+    /** obj id worn in appearance slots 0..11 (wearpos order hat back front rhand torso lhand arms legs head hands feet jaw), 0 = none */
+    worn: number[];
+    combatLevel: number;
+}
+/** one hitmark (engine PlayerInfoDamage: p1 damage, p1 type, p1 current hp, p1 base hp; types ^hitmark_block 0 / ^hitmark_damage 1 /
+ *  ^hitmark_poison 2, skill_combat/configs/hitmark.constant). Player.applyDamage alternates DAMAGE (0x10) / DAMAGE2 (0x400) by hitmarkSlot. */
+export interface PeerHit { damage: number; type: number; hp: number; maxHp: number }
+/** FACE_ENTITY (0x4): the interaction target (a player = its slot + 32768, an npc = its nid, -1 = none -> sent as 65535;
+ *  PathingEntity.setFaceEntity, sent when it changes, and to a new observer when it is not -1, rsbuf/info.ts:204-206) */
+export interface PeerExt { appearance?: string | PeerAppearance; anim?: { id: number; delay: number }; spotanim?: { id: number; height: number; delay: number };
+    faceEntity?: number; damage?: PeerHit; damage2?: PeerHit }
 export type PeerTickUpdate =
     | { kind: 'keep' }
-    | { kind: 'walk'; dir: number; appearance?: string }
-    | { kind: 'run'; dir1: number; dir2: number; appearance?: string }
+    | ({ kind: 'ext' } & PeerExt)
+    | ({ kind: 'walk'; dir: number } & PeerExt)
+    | ({ kind: 'run'; dir1: number; dir2: number } & PeerExt)
     | { kind: 'remove' }
-    | { kind: 'add'; index: number; relX: number; relZ: number; appearance: string }; // rel to the VIEWER's POST-move tile
+    | ({ kind: 'add'; index: number; relX: number; relZ: number; appearance: string | PeerAppearance } & PeerExt); // rel to the VIEWER's POST-move tile
+export const hasExt = (e: PeerExt): boolean => !!(e.appearance || e.anim || e.spotanim || e.faceEntity !== undefined || e.damage || e.damage2);
 
 // The appearance blob LeanBot.playerName() walks (Player.generateAppearance layout):
 // gender(1) headicons(1) 12*slot(1, 0=empty) 5*colour(1) 7*anim(2) name37(8).
-function appearanceBlob(name: string): Uint8Array {
+// A PeerAppearance writes the full engine layout: ... name37(8) combatLevel(1) skillLevel(2), a worn slot as p2(0x200 + obj).
+function appearanceBlob(a: string | PeerAppearance): Uint8Array {
     const w = new ByteWriter();
-    w.p1(0); w.p1(0);
-    for (let i = 0; i < 12; i++) w.p1(0);
+    if (typeof a === 'string') {
+        w.p1(0); w.p1(0);
+        for (let i = 0; i < 12; i++) w.p1(0);
+        for (let i = 0; i < 5; i++) w.p1(0);
+        for (let i = 0; i < 7; i++) w.p2(0);
+        w.p8(JString.toUserhash(a));
+        return w.take();
+    }
+    w.p1(0); w.p1(a.headicons & 0xff);
+    for (let i = 0; i < 12; i++) { const obj = a.worn[i] ?? 0; if (obj > 0) w.p2(0x200 + obj); else w.p1(0); }
     for (let i = 0; i < 5; i++) w.p1(0);
     for (let i = 0; i < 7; i++) w.p2(0);
-    w.p8(JString.toUserhash(name));
+    w.p8(JString.toUserhash(a.name));
+    w.p1(a.combatLevel & 0xff);
+    w.p2(0);
     return w.take();
 }
 
@@ -116,7 +153,7 @@ export class ServerPacketStream {
         return out;
     }
 
-    playerInfo(update: LocalPlayerUpdate): Uint8Array {
+    playerInfo(update: LocalPlayerUpdate & { ext?: LocalExt }): Uint8Array {
         return this.playerInfoFull(update, [], []);
     }
 
@@ -126,25 +163,33 @@ export class ServerPacketStream {
     // exists the 2047 terminator IS required — the decoder's newVis loop guard (bitPos+10 < size*8)
     // would otherwise walk into the appearance bytes; with no extended bytes the terminator must be
     // OMITTED (<=7 bits of padding never trip the guard, and a terminator desyncs gBitEnd).
-    playerInfoFull(update: LocalPlayerUpdate, tracked: PeerTickUpdate[], adds: Extract<PeerTickUpdate, { kind: 'add' }>[]): Uint8Array {
+    playerInfoFull(update: LocalPlayerUpdate & { ext?: LocalExt }, tracked: PeerTickUpdate[], adds: Extract<PeerTickUpdate, { kind: 'add' }>[]): Uint8Array {
         const w = new ByteWriter();
-        const extended: string[] = [];   // appearance blobs to append, in queue order
+        const extended: PeerExt[] = [];   // extended blocks to append, in queue order
         w.bitStart();
-        if (update.kind === 'none') w.pBit(1, 0);
-        else if (update.kind === 'walk') { w.pBit(1, 1); w.pBit(2, 1); w.pBit(3, update.dir); w.pBit(1, 0); }
-        else if (update.kind === 'run') { w.pBit(1, 1); w.pBit(2, 2); w.pBit(3, update.dir1); w.pBit(3, update.dir2); w.pBit(1, 0); }
-        else { w.pBit(1, 1); w.pBit(2, 3); w.pBit(2, update.level); w.pBit(7, update.localX); w.pBit(7, update.localZ); w.pBit(1, update.jump ? 1 : 0); w.pBit(1, 0); }
+        // the local player's own extended block goes FIRST in the queue (leanclient getPlayerPosLocal: op 0 = no move + ext)
+        const lx = update.ext && hasExt(update.ext) ? update.ext : null;
+        if (lx) extended.push(lx);
+        const lb = lx ? 1 : 0;
+        if (update.kind === 'none') { if (lx) { w.pBit(1, 1); w.pBit(2, 0); } else w.pBit(1, 0); }
+        else if (update.kind === 'walk') { w.pBit(1, 1); w.pBit(2, 1); w.pBit(3, update.dir); w.pBit(1, lb); }
+        else if (update.kind === 'run') { w.pBit(1, 1); w.pBit(2, 2); w.pBit(3, update.dir1); w.pBit(3, update.dir2); w.pBit(1, lb); }
+        else { w.pBit(1, 1); w.pBit(2, 3); w.pBit(2, update.level); w.pBit(7, update.localX); w.pBit(7, update.localZ); w.pBit(1, update.jump ? 1 : 0); w.pBit(1, lb); }
         w.pBit(8, tracked.length); // oldVis
         for (const t of tracked) {
             if (t.kind === 'keep') w.pBit(1, 0);
-            else if (t.kind === 'walk') {
+            else if (t.kind === 'ext') {
+                if (!hasExt(t)) { w.pBit(1, 0); continue; }
+                w.pBit(1, 1); w.pBit(2, 0);   // no movement, extended update follows (op 0)
+                extended.push(t);
+            } else if (t.kind === 'walk') {
                 w.pBit(1, 1); w.pBit(2, 1); w.pBit(3, t.dir);
-                w.pBit(1, t.appearance ? 1 : 0);
-                if (t.appearance) extended.push(t.appearance);
+                w.pBit(1, hasExt(t) ? 1 : 0);
+                if (hasExt(t)) extended.push(t);
             } else if (t.kind === 'run') {
                 w.pBit(1, 1); w.pBit(2, 2); w.pBit(3, t.dir1); w.pBit(3, t.dir2);
-                w.pBit(1, t.appearance ? 1 : 0);
-                if (t.appearance) extended.push(t.appearance);
+                w.pBit(1, hasExt(t) ? 1 : 0);
+                if (hasExt(t)) extended.push(t);
             } else if (t.kind === 'remove') { w.pBit(1, 1); w.pBit(2, 3); }
             else throw new Error('add entries go in the adds list');
         }
@@ -154,15 +199,25 @@ export class ServerPacketStream {
             w.pBit(5, a.relX & 31); w.pBit(5, a.relZ & 31);
             w.pBit(1, 1); // jump-teleport into view (refreshes fine x/z)
             w.pBit(1, 1); // extended: the add always carries its APPEARANCE (name)
-            extended.push(a.appearance);
+            extended.push(a);
         }
         if (extended.length) w.pBit(11, 2047);
         w.bitEnd();
-        for (const name of extended) {
-            const blob = appearanceBlob(name);
-            w.p1(0x1);           // PlayerUpdate.APPEARANCE
-            w.p1(blob.length);
-            for (const b of blob) w.p1(b);
+        for (const x of extended) {
+            // mask byte(s): engine info.ts writeBlocks — masks > 0xff -> ip2(masks | BIG 0x80): low byte first
+            // engine order (rsbuf/info.ts writeBlocks): APPEARANCE, ANIM, FACE_ENTITY, SAY, DAMAGE, FACE_COORD, CHAT, SPOT_ANIM, EXACT_MOVE, DAMAGE2
+            const mask = (x.appearance ? 0x1 : 0) | (x.anim ? 0x2 : 0) | (x.faceEntity !== undefined ? 0x4 : 0) | (x.damage ? 0x10 : 0) | (x.spotanim ? 0x100 : 0) | (x.damage2 ? 0x400 : 0);
+            if (mask > 0xff) { w.p1((mask & 0xff) | 0x80); w.p1(mask >> 8); } else w.p1(mask);
+            if (x.appearance) {
+                const blob = appearanceBlob(x.appearance);
+                w.p1(blob.length);   // PlayerUpdate.APPEARANCE
+                for (const b of blob) w.p1(b);
+            }
+            if (x.anim) { w.p2(x.anim.id); w.p1(x.anim.delay); }   // PlayerUpdate.ANIM
+            if (x.faceEntity !== undefined) w.p2(x.faceEntity < 0 ? 65535 : x.faceEntity);   // FACE_ENTITY
+            if (x.damage) { w.p1(x.damage.damage); w.p1(x.damage.type); w.p1(x.damage.hp); w.p1(x.damage.maxHp); }   // DAMAGE
+            if (x.spotanim) { w.p2(x.spotanim.id); w.p4(((x.spotanim.height & 0xffff) << 16) | (x.spotanim.delay & 0xffff)); }   // SPOTANIM
+            if (x.damage2) { w.p1(x.damage2.damage); w.p1(x.damage2.type); w.p1(x.damage2.hp); w.p1(x.damage2.maxHp); }   // DAMAGE2
         }
         return this.frame(ServerProt.PLAYER_INFO, w.take());
     }
@@ -203,6 +258,13 @@ export class ServerPacketStream {
             w.p1(h.damage & 0xff); w.p1(h.type & 0xff); w.p1(h.hp & 0xff); w.p1(h.maxHp & 0xff);
         }
         return this.frame(ServerProt.NPC_INFO, w.take());
+    }
+
+    /** UPDATE_PID (login: our own player slot, g2 slot + g1 members; Client.ts UPDATE_PID / leanbot selfPid). Without it a bot
+     *  can never read "FACE_ENTITY = me + 32768" (who attacks US). */
+    updatePid(slot: number, members = 1): Uint8Array {
+        const w = new ByteWriter(); w.p2(slot); w.p1(members);
+        return this.frame(ServerProt.UPDATE_PID, w.take());
     }
 
     rebuildNormal(zoneX: number, zoneZ: number): Uint8Array {
@@ -383,12 +445,18 @@ export class ServerPacketStream {
 
 export type ClientAction =
     | { type: 'move'; opcode: number; opclick: boolean; ctrl: number; path: Array<{ x: number; z: number }> }
-    | { type: 'opnpc'; op: 1 | 2 | 3; index: number }
+    | { type: 'opnpc'; op: 1 | 2 | 3 | 4 | 5; index: number }
     | { type: 'oploc'; op: 1 | 2 | 3 | 4 | 5; x: number; z: number; locId: number }
     | { type: 'opheld'; op?: number; obj: number; slot: number; com: number }   // op = raw opcode: ClientProt.OPHELD1 (eat/bury/light; 76 @289, 185 @274), ClientProt.OPHELD5 (DROP; 79 @289, 42 @274)
     | { type: 'opobj'; op: 1 | 2 | 3 | 4 | 5; x: number; z: number; obj: number }   // op3 = Take a ground item
     | { type: 'wield'; obj: number; slot: number; com: number }
     | { type: 'opplayer4'; index: number }
+    // OPPLAYER1..3: op2 = "Attack" in the wilderness ([opplayer2,_] pvp_combat.rs2:1). Before this
+    // the parser had no size for them, so an attack packet desynced every later action in that flush.
+    | { type: 'opplayer'; op: 1 | 2 | 3; index: number }
+    // OPPLAYERT: cast a magic-tab spell on a player. OpPlayerTDecoder: g2 playerSlot, g2 spellCom
+    // (ClientGameProt OPPLAYERT size 4); the engine routes it to [applayert,magic:<spell>] (pvp_magic.rs2:11-36).
+    | { type: 'opplayert'; index: number; spellCom: number }
     | { type: 'invbutton'; op: 1 | 2 | 3 | 4 | 5; obj: number; slot: number; com: number }
     | { type: 'countreply'; n: number }
     | { type: 'oplocu'; x: number; z: number; locId: number; obj: number; slot: number; com?: number }
@@ -414,10 +482,11 @@ export type ClientAction =
 // rev 289: keyed by the ClientProt ENUM, never by raw numbers — every opcode changed 274 -> 289.
 const CLIENT_SIZES: Record<number, number> = {
     [ClientProt.MOVE_GAMECLICK]: -1, [ClientProt.MOVE_OPCLICK]: -1, [ClientProt.MOVE_MINIMAPCLICK]: -1,
-    [ClientProt.OPNPC1]: 2, [ClientProt.OPNPC2]: 2, [ClientProt.OPNPC3]: 2,
+    [ClientProt.OPNPC1]: 2, [ClientProt.OPNPC2]: 2, [ClientProt.OPNPC3]: 2, [ClientProt.OPNPC4]: 2, [ClientProt.OPNPC5]: 2,   // engine ClientGameProt(30, 2) / (247, 2)
     [ClientProt.OPLOC1]: 6, [ClientProt.OPLOC2]: 6, [ClientProt.OPLOC3]: 6, [ClientProt.OPLOC4]: 6, [ClientProt.OPLOC5]: 6,
-    [ClientProt.OPHELD1]: 6, [ClientProt.OPHELD5]: 6, [ClientProt.OPHELD2]: 6,          // OPHELD1 / OPHELD5 / OPHELD2 (wield-wear)
-    [ClientProt.OPPLAYER4]: 2,
+    [ClientProt.OPHELD1]: 6, [ClientProt.OPHELD5]: 6, [ClientProt.OPHELD2]: 6, [ClientProt.OPHELD4]: 6,   // OPHELD1 / OPHELD5 / OPHELD2 (wield-wear) / OPHELD4 (rub: the glory)
+    [ClientProt.OPPLAYER1]: 2, [ClientProt.OPPLAYER2]: 2, [ClientProt.OPPLAYER3]: 2, [ClientProt.OPPLAYER4]: 2,
+    [ClientProt.OPPLAYERT]: 4,
     [ClientProt.INV_BUTTON1]: 6, [ClientProt.INV_BUTTON2]: 6, [ClientProt.INV_BUTTON3]: 6, [ClientProt.INV_BUTTON4]: 6, [ClientProt.INV_BUTTON5]: 6,
     [ClientProt.RESUME_P_COUNTDIALOG]: 4,                              // the bank amount reply
     [ClientProt.IF_BUTTON]: 2, [ClientProt.RESUME_PAUSEBUTTON]: 2, [ClientProt.CLOSE_MODAL]: 0, [ClientProt.NO_TIMEOUT]: 0,
@@ -459,13 +528,13 @@ export class ClientActionParser {
                     out.push({ type: 'move', opcode, opclick: opcode === ClientProt.MOVE_OPCLICK, ctrl, path });
                     break;
                 }
-                case ClientProt.OPNPC1: case ClientProt.OPNPC2: case ClientProt.OPNPC3:
-                    out.push({ type: 'opnpc', op: opcode === ClientProt.OPNPC1 ? 1 : opcode === ClientProt.OPNPC2 ? 2 : 3, index: g2() });
+                case ClientProt.OPNPC1: case ClientProt.OPNPC2: case ClientProt.OPNPC3: case ClientProt.OPNPC4: case ClientProt.OPNPC5:
+                    out.push({ type: 'opnpc', op: opcode === ClientProt.OPNPC1 ? 1 : opcode === ClientProt.OPNPC2 ? 2 : opcode === ClientProt.OPNPC4 ? 4 : opcode === ClientProt.OPNPC5 ? 5 : 3, index: g2() });
                     break;
                 case ClientProt.OPLOC1: case ClientProt.OPLOC2: case ClientProt.OPLOC3: case ClientProt.OPLOC4: case ClientProt.OPLOC5:
                     out.push({ type: 'oploc', op: OPLOC_OP[opcode]!, x: g2(), z: g2(), locId: g2() });
                     break;
-                case ClientProt.OPHELD1: case ClientProt.OPHELD5:
+                case ClientProt.OPHELD1: case ClientProt.OPHELD5: case ClientProt.OPHELD4:
                     out.push({ type: 'opheld', op: opcode, obj: g2(), slot: g2(), com: g2() });
                     break;
                 case ClientProt.OPHELD2:
@@ -477,6 +546,10 @@ export class ClientActionParser {
                     out.push({ type: 'opobj', op: OPOBJ_OP[opcode]!, x: g2(), z: g2(), obj: g2() });
                     break;
                 case ClientProt.OPPLAYER4: out.push({ type: 'opplayer4', index: g2() }); break;
+                case ClientProt.OPPLAYER1: out.push({ type: 'opplayer', op: 1, index: g2() }); break;
+                case ClientProt.OPPLAYER2: out.push({ type: 'opplayer', op: 2, index: g2() }); break;
+                case ClientProt.OPPLAYER3: out.push({ type: 'opplayer', op: 3, index: g2() }); break;
+                case ClientProt.OPPLAYERT: { const index = g2(), spellCom = g2(); out.push({ type: 'opplayert', index, spellCom }); break; }
                 case ClientProt.INV_BUTTON1: case ClientProt.INV_BUTTON2: case ClientProt.INV_BUTTON3: case ClientProt.INV_BUTTON4: case ClientProt.INV_BUTTON5:
                     out.push({ type: 'invbutton', op: INV_BUTTON_OP[opcode]!, obj: g2(), slot: g2(), com: g2() });
                     break;
@@ -489,7 +562,6 @@ export class ClientActionParser {
                 case ClientProt.OPNPCU: { const index = g2(), obj = g2(), slot = g2(); g2(); out.push({ type: 'opnpcu', index, obj, slot }); break; }
                 case ClientProt.OPHELDU: { const obj = g2(), slot = g2(); g2(); const useObj = g2(), useSlot = g2(); g2(); out.push({ type: 'opheldu', obj, slot, useObj, useSlot }); break; }
                 case ClientProt.OPHELDT: { const obj = g2(), slot = g2(); g2(); const spellCom = g2(); out.push({ type: 'opheldt', obj, slot, spellCom }); break; }
-                // OPNPCT — cast a magic-tab spell ON AN NPC (the magic lane's whole attack). Its SIZE was
                 // already declared so the parser stayed aligned, but it fell through to `default` and a
                 // CAST was invisible to assertions — the same gap OPOBJ and OPHELDT each had, and here it
                 // would make every magicbot test vacuous: "it did not send OPNPC2" would pass whether the

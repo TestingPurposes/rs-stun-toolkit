@@ -15,7 +15,7 @@
 // loc debugname. That misread the model-variant suffix in names like
 // `inaccastledoubledoorropen` as a door STATE and walled 497 of 513 edges that are ordinary
 // openable doors (loc 1530/1519/1516/1536/1512) — sealing the Ardougne bank rooms and
-// parking 168 trainees. Openability is now decided by the same handler test that
+// parking many bots. Openability is now decided by the same handler test that
 // sdk/navgrid/extract-scripted-doors.mjs uses. Do not reintroduce a name-based test.
 // Generated 2026-10-11T19:57:11.878Z.
 

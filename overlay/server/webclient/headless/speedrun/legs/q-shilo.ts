@@ -24,15 +24,17 @@
 // Every phase checks an OBSERVABLE (item, stat, position) before and after; a finished phase is recorded in
 // logs/shilo/<acct>.json so a relaunch resumes. Coordinates: content jm2 scans + rsmod (sim/shilo-geo.test.ts checks each).
 // LOCAL (cheats, engine copy on :8891):  LC_HOST=localhost:8891 bun headless/speedrun/legs/q-shilo.ts local <user> <phase|all> [--setup]
-// LIVE:  LC_HOST=rs-sdk-demo.fly.dev bun headless/speedrun/legs/q-shilo.ts live <acct> [all|<phase>...]
+// LIVE:  LC_HOST=rs-sdk.maxbittker.com bun headless/speedrun/legs/q-shilo.ts live <acct> [all|<phase>...]
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { resolve } from 'path';
 import { SpeedBot, localSetup, objId, cheb } from '../core.js';
 import { BANKS } from '../../bank-sites.js';
+import { onKaramjaIsland } from './karamja-area.js';
+import { tombResumeOn, recessesDone, dolmenVerdict } from './shilo-todo.js';
 import { isTileWalkable } from '../../../../../sdk/pathfinding';
 import * as rsmodPF from '../../../../vendor/rsmod-pathfinder';
 import {
-    nav, npc, npcsOf, inDialog, walkOp, locAt, opNpcGo, routeToLoc, dismiss, msgsSince, type Tile, type NpcRef,
+    nav, npc, npcsOf, inDialog, walkOp, locAt, opNpcGo, routeToLoc, dismiss, msgsSince, pickupGo, type Tile, type NpcRef,
 } from './q-lib.js';
 
 // ---- ids (content/pack/obj.pack, npc.pack, loc.pack) ----------------------------------------------------------------------
@@ -108,6 +110,14 @@ export function readProg(acct: string): { done: string[]; notes?: Record<string,
 function writeProg(acct: string, p: { done: string[]; notes?: Record<string, unknown> }): void {
     try { mkdirSync(LOGDIR, { recursive: true }); writeFileSync(progPath(acct), JSON.stringify({ ...p, ts: Date.now() }, null, 1)); } catch { /* best effort */ }
 }
+/** merge into the progress file's notes (shilo-todo.ts ShiloNotes: azrCrumpledRead, crumpledUnread, banked, azrVoids) */
+function setNote(acct: string, kv: Record<string, unknown>): void { const p = readProg(acct); p.notes = { ...(p.notes ?? {}), ...kv }; writeProg(acct, p); }
+/** a quest item the content re-issues only while none is in inv+bank+worn (obj_gettotal) was reported there by its loc's reply */
+function noteBanked(acct: string, item: string, on: boolean): void {
+    const cur = ((readProg(acct).notes ?? {}).banked as string[] | undefined) ?? [];
+    const next = on ? [...new Set([...cur, item])] : cur.filter(x => x !== item);
+    if (next.length !== cur.length) setNote(acct, { banked: next });
+}
 
 // ---- small helpers ----------------------------------------------------------------------------------------------------------
 let T0 = 0;
@@ -116,8 +126,8 @@ function fail(bot: SpeedBot, s: string): never { throw new Error(`${s} @ ${JSON.
 const has = (bot: SpeedBot, o: number, n = 1) => bot.count(o) >= n;
 const lvl = (bot: SpeedBot, s: string) => bot.stat(s).level;
 function inBox(t: Tile, x0: number, z0: number, x1: number, z1: number): boolean { return t.x >= x0 && t.x <= x1 && t.z >= z0 && t.z <= z1; }
-/** on the Karamja landmass (rc-solo onKaramja: the island box) */
-export function onKaramja(t: Tile): boolean { return t.z < 4000 && t.x >= 2740 && t.x <= 2970 && t.z >= 2880 && t.z <= 3240; }
+/** on the Karamja landmass (the island's map squares minus the Rimmington / Mudskipper corners: karamja-area.ts) */
+export function onKaramja(t: Tile): boolean { return onKaramjaIsland(t); }
 
 /** Protect from Melee on/off (Ah Za Rhoon and Rashiliyia's tomb are full of undead that attack on sight). */
 function pray(bot: SpeedBot, on: boolean): void {
@@ -325,15 +335,26 @@ function useOnNpcNow(bot: SpeedBot, obj: number, type: number): () => boolean {
 
 // ---- shop / bank -------------------------------------------------------------------------------------------------------------
 /** Open the shop of npc `type` (OPNPC3 Trade) and buy each item up to its target count. */
-async function shop(bot: SpeedBot, label: string, type: number, at: Tile, want: Array<{ obj: number; n: number }>): Promise<void> {
+/** critical = items the quest cannot go on without (Jiminua's only spade may be sold out: another player bought it)
+*  -> 'k-mound: tools missing'): a sold-out critical item is waited for with the
+ *  shop open (restock, up to SR_SHOP_RESTOCK_WAIT_T, default 300 t), and the shop FAILS if it is still missing (never DONE without it). */
+export async function shop(bot: SpeedBot, label: string, type: number, at: Tile, want: Array<{ obj: number; n: number }>, critical: number[] = []): Promise<void> {
     const need = () => want.filter(w => bot.count(w.obj) < w.n);
+    const crit = critical.filter(id => want.some(w => w.obj === id));
     if (!need().length) return;
     await go(bot, at, 4, label);
     if (!(await act(bot, `${label}: open`, opNpcNow(bot, type, 3), () => bot.shopIsOpen(), { answers: [/^Yes/, /What are you selling/, /^Sure/], max: 60 }))) fail(bot, `${label}: shop did not open`);
     for (let k = 0; k < 80 && need().length; k++) {
         const w = need()[0]!;
+        if (bot.shopStockOf(w.obj) <= 0 && crit.includes(w.obj) && process.env.SR_SHOP_RESTOCK_WAIT !== '0') {
+            const maxT = Number(process.env.SR_SHOP_RESTOCK_WAIT_T ?? 300) || 300;
+            log(bot, `${label}: ${w.obj} sold out - a critical item: waiting for the restock (max ${maxT} t)`);
+            await bot.until(() => bot.shopStockOf(w.obj) > 0 || !bot.shopIsOpen(), maxT);
+            if (bot.shopStockOf(w.obj) <= 0) { await closeAll(bot); fail(bot, `${label}: ${w.obj} still sold out after ${maxT} t (critical: never DONE without it)`); }
+            log(bot, `${label}: ${w.obj} restocked`); continue;
+        }
         if (bot.shopStockOf(w.obj) <= 0) { log(bot, `${label}: ${w.obj} sold out`); want = want.filter(x => x !== w); continue; }
-        if (bot.free() <= 0 && bot.count(w.obj) === 0) { log(bot, `${label}: pack full`); break; }
+        if (bot.free() <= 0 && bot.count(w.obj) === 0) { log(bot, `${label}: pack full (${w.obj} not bought)`); break; }
         bot.shopBuy(w.obj, w.n - bot.count(w.obj)); bot.queueFlush();
         await bot.tick(1);
     }
@@ -495,6 +516,12 @@ async function mDruidic(bot: SpeedBot): Promise<void> {
     await closeAll(bot);
     log(bot, `m-druidic: DONE herblore=${lvl(bot, 'herblore')}`);
 }
+/** route existing.ts glory-free Karamja legs (qp/route/karamja-in.ts): Port Sarim -> Musa Point by ship (30 gp), outside runPhases */
+export async function sailToKaramja(bot: SpeedBot): Promise<void> {
+    await nav();
+    const h = bot.holdDialogs; bot.holdDialogs = true;
+    try { await mBoat(bot); } finally { bot.holdDialogs = h; }
+}
 async function mBoat(bot: SpeedBot): Promise<void> {
     if (onKaramja(bot.tile())) return;
     if (bot.count(O.coins) < 30) fail(bot, 'm-boat: no fare');
@@ -508,18 +535,104 @@ async function mBoat(bot: SpeedBot): Promise<void> {
 // =====================================================================================================================
 // KARAMJA
 // =====================================================================================================================
-async function kShop(bot: SpeedBot): Promise<void> {
-    const want = [
-        { obj: O.spade, n: 1 }, { obj: O.chisel, n: 1 }, { obj: O.rope, n: 1 }, { obj: O.tinderbox, n: 1 }, { obj: O.hammer, n: 1 },
-        ...(has(bot, O.wire) ? [] : [{ obj: O.bronzeBar, n: lvl(bot, 'smithing') >= 4 ? 1 : 2 }]),
-        ...(has(bot, O.litCandle) || has(bot, O.unlitCandle) ? [] : [{ obj: O.unlitCandle, n: 1 }]),
+/** leftovers k-shop always drops (needle, thread, a spare staff) */
+export const SHOP_JUNK = [1733, 1734, 1381, 1171, 1007, O.rawChicken, O.rawBeef, O.rawRat, O.rawBear, 1059];
+/**
+ *  ROOM IN THE SHOP: seen at (2770,3120) with the pack full of rope x3, tinderbox x2, bones and the zq* items: the leg's retry
+ *  keep (route-legs shilo keep: rope 954, tinderbox 590) carries every copy held, and Karamja has NO bank in rev 289 (karamja-out.ts)).
+ *  Pure: what to drop so `need` slots are free. ALLOWLIST with floors, one slot at a time, in this order: SHOP_JUNK (all), bones above
+ *  `bones` (k-tomb's 3), tinderboxes above `tinderbox`, ropes above `rope` (the k-mound fissure + the Legends winch), sharks above
+ *  `sharks`. Nothing else is ever a candidate (zq* quest items, spade, keep/precious lists stay by construction). */
+export function shopRoomPlan(i: { inv: Array<{ obj: number; count: number }>; free: number; need: number; bones: number; rope: number; tinderbox: number; sharks: number }):
+    { drops: Array<{ obj: number; n: number }>; free: number; fits: boolean } {
+    const held = new Map<number, number>(); for (const s of i.inv) held.set(s.obj, (held.get(s.obj) ?? 0) + 1);   // slots per obj (all non-stackable)
+    const drops: Array<{ obj: number; n: number }> = []; let free = i.free;
+    const shed = (obj: number, floor: number, always = false) => {
+        let n = 0; while ((always || free < i.need) && (held.get(obj) ?? 0) - n > floor) { n++; free++; }
+        if (n) drops.push({ obj, n });
+    };
+    for (const j of SHOP_JUNK) shed(j, 0, true);
+    shed(O.bones, i.bones); shed(O.tinderbox, i.tinderbox); shed(O.rope, i.rope); shed(O.shark, i.sharks);
+    return { drops, free, fits: free >= i.need };
+}
+/** the k-shop buy list: the hammer + bronze bars only while k-smith still has work (no wire, no Beads of the Dead: kSmith returns at
+ *  once then, and k-jungle drops the hammer anyway) */
+export function kShopWant(count: (o: number) => number, smithing: number, moundAhead = true, ropeReserve = 1): Array<{ obj: number; n: number }> {
+    const smith = count(O.wire) === 0 && count(O.deadBeads) === 0;
+    // CAIRN FIX (LIVE: 'k-cairn1: no pommel @ (2766,9366)'): past k-mound the spade / tinderbox / candle have no
+    // phase left (k-mound is their only user) and every extra buy is a slot the dolmen's pommel needs. The rope stays while the
+    // Legends winch reserve is on; the chisel (k-beads, k-tomb key) and hammer + bars (k-smith) stay as before.
+    if (!moundAhead) return [
+        { obj: O.chisel, n: 1 },
+        ...(ropeReserve > 0 ? [{ obj: O.rope, n: 1 }] : []),
+        ...(smith ? [{ obj: O.hammer, n: 1 }, { obj: O.bronzeBar, n: smithing >= 4 ? 1 : 2 }] : []),
     ];
-    // room first (live: craft-lane needle/thread + the old staff of air filled the pack at Jiminua's): drop leftovers that are
-    // no quest item, then sharks down to 8 if the buys still do not fit
+    return [
+        { obj: O.spade, n: 1 }, { obj: O.chisel, n: 1 }, { obj: O.rope, n: 1 }, { obj: O.tinderbox, n: 1 },
+        ...(smith ? [{ obj: O.hammer, n: 1 }, { obj: O.bronzeBar, n: smithing >= 4 ? 1 : 2 }] : []),
+        ...(count(O.litCandle) > 0 || count(O.unlitCandle) > 0 ? [] : [{ obj: O.unlitCandle, n: 1 }]),
+    ];
+}
+/** SH_CAIRN_FIX=0 reverts the cairn fix (k-shop past k-mound, the route RE-SHOP gate, the dolmen room) */
+export const cairnFixOn = (): boolean => process.env.SH_CAIRN_FIX !== '0';
+/** ROOM AT THE DOLMEN (LIVE: k-shop filled the pack to 28/28, then 'k-cairn1: no pommel'). The dolmen (oploc2,zqdolmen,
+ *  quest_zombiequeen.rs2:1091-1093) inv_adds the pommel while ~zqhaspommel is false; on a FULL pack inv_add's overflow goes to the
+ *  floor (engine InvOps.ts INV_ADD -> World.addObj), and the floor copy is not counted (obj_gettotal = inv+bank+worn), so every search
+ *  drops another pommel at our feet and has(pommel) never turns true. Pure: what to drop so `need` slots are free. ALLOWLIST with
+ *  floors, in order: SHOP_JUNK, tinderboxes + candles (k-mound is behind us), the hammer once the wire / Beads exist, bones above
+ *  k-tomb's 3, ropes above `rope`, sharks above 2. Never a zq* item, the spade, the chisel, coins or runes. */
+export function cairnRoomPlan(i: { inv: Array<{ obj: number; count: number }>; free: number; need: number; rope: number; wireMade: boolean; keepLight?: boolean }):
+    { drops: Array<{ obj: number; n: number }>; free: number; fits: boolean } {
+    const held = new Map<number, number>(); for (const s of i.inv) held.set(s.obj, (held.get(s.obj) ?? 0) + 1);
+    const drops: Array<{ obj: number; n: number }> = []; let free = i.free;
+    const shed = (obj: number, floor: number) => {
+        let n = 0; while (free < i.need && (held.get(obj) ?? 0) - n > floor) { n++; free++; }
+        if (n) drops.push({ obj, n });
+    };
+    for (const j of SHOP_JUNK) shed(j, 0);
+    // keepLight (the k-azr gallows, inside Ah Za Rhoon): the candles stay, the tinderbox only goes after the rest
+    if (!i.keepLight) { shed(O.tinderbox, 0); shed(O.unlitCandle, 0); shed(O.litCandle, 0); }
+    if (i.wireMade) shed(O.hammer, 0);
+    // sharks above 2 (NOT the leg's foodFloor 4 - a full pack in the gallows room must still free the corpse slot; the
+    // k-tomb heal (SH_TOMB_HEAL) restocks food before the tomb instead)
+    shed(O.bones, 3); shed(O.rope, i.rope); shed(O.shark, 2);
+    if (i.keepLight) shed(O.unlitCandle, 0);
+    return { drops, free, fits: free >= i.need };
+}
+async function dropPlan(bot: SpeedBot, drops: Array<{ obj: number; n: number }>): Promise<void> {
+    for (const d of drops) {
+        const goal = Math.max(0, bot.count(d.obj) - d.n);
+        for (let k = 0; k < d.n + 4 && bot.count(d.obj) > goal; k++) {   // one slot per pass, re-checked (dropItem may refuse)
+            const slot = bot.slot(d.obj); if (slot < 0) break;
+            const c0 = bot.count(d.obj); bot.dropItem(d.obj, slot); bot.queueFlush();
+            await bot.until(() => bot.count(d.obj) < c0, 4);
+        }
+    }
+}
+const ropeReserve = (): number => Math.max(0, Number(process.env.SR_SHILO_ROPE_RESERVE ?? 1) || 0);
+async function kShop(bot: SpeedBot, acct = ''): Promise<void> {
+    const done = (() => { try { return acct ? readProg(acct).done : []; } catch { return [] as string[]; } })();
+    // (LIVE: 'k-mound: tools missing' in 17 t: k-mound was done earlier but the route re-runs it (k-azr in the todo
+    // -> k-mound first); judging by the done list skipped the tinderbox/candle. k-mound counts as ahead when THIS run lists it.)
+    const moundAhead = !cairnFixOn() || !done.includes('k-mound') || RUN_WHICH.includes('k-mound');
+    const want = kShopWant(id => bot.count(id), lvl(bot, 'smithing'), moundAhead, ropeReserve());
     const need = want.filter(w => bot.count(w.obj) < w.n).reduce((n, w) => n + (w.n - bot.count(w.obj)), 0);
-    await bot.dropAll([1733, 1734, 1381, 1171, 1007, O.rawChicken, O.rawBeef, O.rawRat, O.rawBear, 1059]);
-    for (let k = 0; k < 10 && bot.free() < need && bot.count(O.shark) > 8; k++) { bot.dropItem(O.shark, bot.slot(O.shark)); await bot.tick(1); }
-    await shop(bot, 'k-shop Jiminua', N.jiminua, T.jiminua, want);
+    if (need > 0) {
+        const plan = shopRoomPlan({
+            inv: bot.inv(), free: bot.free(), need,
+            bones: done.includes('k-tomb') ? 0 : 3,
+            // 1 for the k-mound fissure (while k-mound is ahead) + SR_SHILO_ROPE_RESERVE (default 1: the Legends winch, segment C)
+            rope: ((cairnFixOn() ? moundAhead : !done.includes('k-mound')) ? 1 : 0) + ropeReserve(),
+            tinderbox: 1, sharks: 8,
+        });
+        if (plan.drops.length) log(bot, `k-shop room: need ${need}, free ${bot.free()}: drop ${plan.drops.map(d => `${d.obj}x${d.n}`).join(',')}`);
+        await dropPlan(bot, plan.drops);
+        if (bot.free() < need) await (await import('./make-room.js')).makeRoom(bot, need + 1, 'the Jiminua shop and the wampum belt');   // full-pack
+        if (bot.free() < need) fail(bot, `k-shop Jiminua: no room: need ${need} slots, free ${bot.free()} after dropping the surplus (quest items and the keep list are never dropped; no bank on Karamja)`);
+    }
+    // the k-mound tools are critical (spade, rope, tinderbox, a candle): never DONE without them
+    // (shop() keeps only the critical ids that are in `want`: past k-mound only the reserve rope can be)
+    await shop(bot, 'k-shop Jiminua', N.jiminua, T.jiminua, want, [O.spade, O.rope, O.tinderbox, O.unlitCandle]);
 }
 const SMITH_COL1 = 1119, SMITH_COL5 = 1123;
 async function kSmith(bot: SpeedBot): Promise<void> {
@@ -644,6 +757,30 @@ async function leaveRoguesCave(bot: SpeedBot): Promise<void> {
 
 // ---- Shilo Village ------------------------------------------------------------------------------------------------------------
 const MOSOL_BELT = [/^I'll go to see the Shaman\./, /^Yes, I'm sure and I'll take the Wampum belt/, /^What can we do\?/, /^Rashiliyia\? Who is she\?/, /^Why do I need to run\?/];
+/**
+ * (shilo-gallows, LIVE: 'k-belt: no wampum belt' x2, ~2430 t each: Mosol's wampum choice seen again and
+ * again). Mosol's belt is inv_add (mosol_rei.rs2:105): a FULL pack drops it on the floor (InvOps INV_ADD overflow -> World.addObj),
+ * and the next talk hands out another one (obj_gettotal counts inv+bank+worn, not the floor), so the old loop re-talked for ever.
+ * V2: a free slot before every talk (eat a shark when the pack is full), a belt on the floor is picked up, the undead near Mosol
+ * are killed to the end (killUndead). SH_BELT_V2=0 = the old flow.
+ */
+const BELT_V2 = process.env.SH_BELT_V2 !== '0';
+function beltOnFloor(bot: SpeedBot): boolean { return !!(bot as any).findGroundItem(O.belt, 10); }
+async function beltPrep(bot: SpeedBot): Promise<void> {
+    await closeAll(bot);
+    if (bot.free() === 0) {
+        const s = bot.slot(O.shark);
+        if (s >= 0) { log(bot, 'k-belt: pack full - eating a shark so the belt fits (mosol_rei.rs2:105 inv_add overflow -> floor)'); bot.opHeld1(O.shark, s); bot.queueFlush(); await bot.tick(3); }
+        else log(bot, 'k-belt: pack FULL and no shark to eat - the belt will drop to the floor (picked up below if a slot opens)');
+    }
+    for (let k = 0; k < 6 && !has(bot, O.belt) && bot.free() > 0; k++) {
+        const g = (bot as any).findGroundItem(O.belt, 10);
+        if (!g) break;
+        log(bot, `k-belt: a wampum belt lies at (${g.x},${g.z}) - picking it up`);
+        pickupGo(bot, O.belt, { x: g.x, z: g.z });
+        await bot.until(() => has(bot, O.belt), 15);
+    }
+}
 async function kBelt(bot: SpeedBot): Promise<void> {
     if (has(bot, O.belt)) return;
     // Mosol Rei wanders outside the gates; look for him from a few tiles (live: the first walk ended at (2880,2952) and the
@@ -656,6 +793,16 @@ async function kBelt(bot: SpeedBot): Promise<void> {
         await goK(bot, spot, 1, 'k-belt');
         if (!npc(bot, N.mosol)) { const seen = [...new Set(Array.from({ length: bot.npcCount }, (_, i) => bot.npcs[bot.npcIndices[i]!]?.typeId ?? -1))]; log(bot, `k-belt: no Mosol in view at (${spot.x},${spot.z}); npcs ${JSON.stringify(seen)}`); continue; }
         // live: Mosol stood next to us among a dozen zombies (504/505) and ignored every Talk-to — clear the undead near him first
+        if (BELT_V2) {
+            await beltPrep(bot);
+            if (has(bot, O.belt)) break;
+            // only the undead that can swing at us (next to us or Mosol): the crowd behind Shilo's fence (x < 2878) is unreachable
+            await killUndead(bot, 'k-belt', () => { const m = npc(bot, N.mosol); return npcsOf(bot, AZR_UNDEAD as any).filter(q => q.d <= 2 || (!!m && cheb(q, m) <= 2)); }, async () => { await bot.tick(1); eatIfLow(bot); }, bot.tickCount + 300, 60);
+            pray(bot, false);
+            await act(bot, 'mosol', opNpcNow(bot, N.mosol, 1), () => has(bot, O.belt) || beltOnFloor(bot), { answers: MOSOL_BELT, max: 160, every: 12 });
+            if (beltOnFloor(bot)) await beltPrep(bot);
+            continue;
+        }
         for (let k = 0; k < 8; k++) {
             const m = npc(bot, N.mosol); if (!m) break;
             const z = npcsOf(bot, [504, 505, 502, 503] as any).find(q => Math.max(Math.abs(q.x - m.x), Math.abs(q.z - m.z)) <= 6);
@@ -680,7 +827,7 @@ async function kStart(bot: SpeedBot): Promise<void> {
     log(bot, 'k-start: Shilo Village started');
 }
 /** Cross the river over the three stepping stones (2925, 2948..2950): each OPLOC1 on the ADJACENT stone hops one tile onto it
- *  (shortcuts.rs2 _karamja_stepping_stone; agility roll 50..253 — a slip washes you onto a bank with 10-20% damage, then retry).
+ *  (shortcuts.rs2 _karamja_stepping_stone; agility roll 50..253 — a slip washes you onto a bank with % damage, then retry).
  *  dir +1 = north (MAIN south strip -> EAST), -1 = south. */
 async function crossStones(bot: SpeedBot, dir: 1 | -1): Promise<void> {
     const want: KRegion = dir === 1 ? 'east' : 'main';
@@ -712,7 +859,7 @@ async function kMound(bot: SpeedBot): Promise<void> {
     await closeAll(bot);
     const rope0 = bot.count(O.rope);
     await act(bot, 'mound dig', anyLocNow(bot, [2217, 2218, 2219], L.mound.x, L.mound.z, { use: O.spade }), () => msgsSince(bot, T0).some(m => /small fissure|already excavated/.test(m)), { max: 30, every: 10 });
-    if (has(bot, O.unlitCandle) && !has(bot, O.litCandle)) await act(bot, 'light candle', useOnItemNow(bot, O.tinderbox, O.unlitCandle), () => has(bot, O.litCandle), { max: 8, every: 3 });
+    if (has(bot, O.unlitCandle) && !has(bot, O.litCandle)) await act(bot, 'light candle', useOnItemNow(bot, O.tinderbox, O.unlitCandle), () => has(bot, O.litCandle), { max: 40, every: 8 });
     const FISSURE = [2217, 2218, 2219];   // ahzarhoon_entrance / _fissure / _fissure_withrope (loc_change'd in place, 50-tick revert)
     if (has(bot, O.litCandle)) await act(bot, 'candle -> fissure', anyLocNow(bot, FISSURE, L.mound.x, L.mound.z, { use: O.litCandle }), () => !has(bot, O.litCandle), { max: 30, every: 10, anyChoice: true });
     await closeAll(bot);
@@ -737,38 +884,77 @@ async function rubbleThrough(bot: SpeedBot, label: string, stand: Tile, sender: 
     }
     if (!done()) fail(bot, `k-azr: ${label}`);
 }
-async function kAzr(bot: SpeedBot): Promise<void> {
-    const inside = () => bot.tile().z > 9200 && bot.tile().z < 9420;
-    if (!inside()) return;
-    pray(bot, true);
-    if (!has(bot, O.plaque)) {
-        await go(bot, { x: 2900, z: 9380 }, 2, 'azr stone');
-        await act(bot, 'chisel -> stone', useOnLocNow(bot, O.chisel, L.secretStone), () => has(bot, O.plaque), { max: 40, every: 8, anyChoice: true });
-        await closeAll(bot);
+/**
+ * Kill the undead `pick()` returns, one at a time, each to the END (attack re-sent every 20 t, `each` t cap), Protect from Melee on.
+ * Fix 112's version gave up after 40 t and walked off to the dialog while the zombie (59 hp) kept swinging: every swing is an
+ * if_close (npc_combat_melee.rs2:36) that kills a suspended dialog. `step` = one tick (callers track deaths / eat in it).
+ */
+async function killUndead(bot: SpeedBot, label: string, pick: () => NpcRef[], step: () => Promise<void>, tEnd: number, each = 120): Promise<void> {
+    const gaveUp = new Set<number>();   // unreachable / unkillable in `each` t (e.g. behind Shilo's fence): never re-picked
+    for (let k = 0; k < 10 && bot.tickCount < tEnd && !bot.disposed; k++) {
+        const z = pick().find(q => !gaveUp.has(q.idx));
+        if (!z) return;
+        pray(bot, true);
+        const alive = () => npcsOf(bot, [z.type] as any).find(q => q.idx === z.idx);
+        const t0 = bot.tickCount; let lastOp = -100;
+        while (bot.tickCount - t0 < each && alive() && !bot.disposed) {
+            if (bot.chatModalId !== -1) { bot.closeModal(); bot.chatModalId = -1; }
+            if (bot.tickCount - lastOp >= 20) { const q = alive(); if (q) { opNpcGo(bot, q, 2); bot.queueFlush(); } lastOp = bot.tickCount; }
+            await step();
+        }
+        if (alive()) { gaveUp.add(z.idx); log(bot, `${label}: ${z.type}@${z.x},${z.z} still up after ${each} t - skipped`); }
     }
-    if (bot.tile().z > 9344) {
-        await rubbleThrough(bot, 'rubble', { x: 2887, z: 9374 }, () => opLocNow(bot, L.rubbleN, 2, { x: 2887, z: 9374 }), () => bot.tile().z < 9344);
+}
+/** mesbox text joined in component order (chat.rs2:440 split_init: one 470 px line per component) */
+function saidText(bot: SpeedBot, re: RegExp): boolean { return re.test([...bot.ifText.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join(' ').replace(/\s+/g, ' ')); }
+function unsayText(bot: SpeedBot, re: RegExp): void { for (const [k, v] of [...bot.ifText.entries()]) if (re.test(v)) bot.ifText.delete(k); }
+/** Ah Za Rhoon undead (npc.pack 502 zqskeleton_unarmed, 503 zqskeleton_armed, 504 zqzombie_unarmed, 505 zqzombie_armed) */
+export const AZR_UNDEAD = [502, 503, 504, 505];
+/** The gallows footprint (zqgallows 2x2 @2934,9325, quest_zombiequeen.loc:100). */
+const GALLOWS_BOX = { x0: 2934, z0: 9325, x1: 2935, z1: 9326 };
+export function distToGallows(t: Tile): number { return Math.max(Math.max(GALLOWS_BOX.x0 - t.x, 0, t.x - GALLOWS_BOX.x1), Math.max(GALLOWS_BOX.z0 - t.z, 0, t.z - GALLOWS_BOX.z1)); }
+export type MistPatch = { x: number; z: number; until: number };
+/**
+ * Pick the gallows search stand: a tile on a side of the footprint (no corner), walkable, >= 3 tiles (cheb) from every live mist
+ * patch (zq_greenmist huntall radius 1 around the death tile, quest_zombiequeen.rs2:69; +1 margin) and >= 3 from every undead
+ * (cowardly huntrange 1 -> a swing -> if_close); nearest first. Pure for tests: `walkable` and the lists are passed in.
+ */
+export function gallowsStand(me: Tile, now: number, mist: MistPatch[], undead: Tile[], walkable: (x: number, z: number) => boolean): Tile | null {
+    const out: Tile[] = [];
+    for (let x = GALLOWS_BOX.x0 - 1; x <= GALLOWS_BOX.x1 + 1; x++) for (let z = GALLOWS_BOX.z0 - 1; z <= GALLOWS_BOX.z1 + 1; z++) {
+        const t = { x, z };
+        if (distToGallows(t) !== 1) continue;
+        const corner = (x === GALLOWS_BOX.x0 - 1 || x === GALLOWS_BOX.x1 + 1) && (z === GALLOWS_BOX.z0 - 1 || z === GALLOWS_BOX.z1 + 1);
+        if (corner) continue;
+        let ok = false; try { ok = walkable(x, z); } catch { ok = false; }
+        if (!ok) continue;
+        if (mist.some(m => m.until > now && cheb(m, t) <= 2)) continue;
+        if (undead.some(u => cheb(u, t) <= 2)) continue;
+        out.push(t);
     }
-    if (!has(bot, O.crumpled)) {
-        await go(bot, { x: 2938, z: 9285 }, 1, 'azr sacks');
-        await act(bot, 'sacks', opLocNow(bot, L.sacks, 2), () => has(bot, O.crumpled), { max: 40, anyChoice: true });
-        await closeAll(bot);
-    }
-    await act(bot, 'read crumpled', () => { const s = bot.slot(O.crumpled); if (s < 0) return false; bot.opHeld1(O.crumpled, s); bot.queueFlush(); }, () => false, { answers: [/^Yes please\./], max: 25, every: 30, quiet: true });
-    await closeAll(bot);
-    for (let k = 0; k < 6 && !has(bot, O.tattered); k++) {
-        await go(bot, { x: 2886, z: 9318 }, 1, 'azr book');
-        await act(bot, 'rubble book', opLocNow(bot, L.rubbleBook, 2), () => has(bot, O.tattered), { answers: [/^Yes, I'm quite sure\./], max: 30, every: 12 });
-        await closeAll(bot);
-    }
-    if (!has(bot, O.tattered)) fail(bot, 'k-azr: no tattered scroll');
-    // session 11 fix 378 TEST: SH_TEST378=1 skips this read (what qx269m's zombie if_close did) -> the crawl at the cairn fails
-    // with msgs=[] unless fix 378 (SH_TATTERED) re-reads there
-    if (process.env.SH_TEST378 !== '1') await act(bot, 'read tattered', () => { const s = bot.slot(O.tattered); if (s < 0) return false; bot.opHeld1(O.tattered, s); bot.queueFlush(); }, () => false, { answers: [/^Yes please\./], max: 25, every: 30, quiet: true });
-    await closeAll(bot);
-    if (!has(bot, O.zadimus) && !has(bot, O.boneShard)) {
+    out.sort((a, b) => cheb(a, me) - cheb(b, me) || a.x - b.x || a.z - b.z);
+    return out[0] ?? null;
+}
+/**
+ * k-azr's gallows step (shilo-gallows). LIVE: 'gallows: NOT done after 40 ticks - chat=363 ...
+ * [You search the gallows... x4] npcs=505@2933,9325', a green mist hit (hp 90 -> 81), then 'k-azr: no Zadimus corpse'.
+ * Cause (content + engine, verified): the search is [oploc2,zqgallows] mes + p_delay(2) + ~mesbox + ~p_choice2
+ * (quest_zombiequeen.rs2:922), a script suspended on PAUSEBUTTON. Every undead swing runs if_close (npc_combat_melee.rs2:36
+ * playerhit_n_melee, a MISS too) and every mist round runs queue(damage_player) -> ~damage_self -> if_close (damage.rs2:5);
+ * Player.closeModal drops a PAUSEBUTTON-suspended activeScript (engine Player.ts:824). The mist is cast on the tile where a zombie
+ * died (undead_one.rs2:4 -> zq_greenmist, 4 rounds 4 t apart, radius 1) - i.e. right where an earlier fix had just killed it next to
+ * the gallows - and an earlier fix gave up on a kill after 40 t (a 59 hp zombie outlives that at mid melee), so it kept swinging
+ * through every re-op (act() re-ops every 12 t).
+ * Remedy: kill the undead near the gallows to the end (attack re-sent every 20 t, 120 t cap each), note each zombie's death
+ * tile, search from a side tile >= 3 from every live mist patch and undead (else wait the mist out), op ONCE and drive the
+ * mesbox + choice; a dialog that closes without the corpse is an interruption -> next round (clear again). 6 rounds, 900 t cap.
+ * SH_GALLOWS_V2=0 = the old an earlier fix flow (kill switch).
+ */
+export async function azrGallows(bot: SpeedBot, verify: boolean): Promise<void> {
+    const said = (re: RegExp) => saidText(bot, re), unsay = (re: RegExp) => unsayText(bot, re);
+    if (process.env.SH_GALLOWS_V2 === '0') {
         await go(bot, { x: 2933, z: 9326 }, 1, 'azr gallows');
-        // route runner (fix 112, qrh7m + qrl3m 'no Zadimus corpse': 4 searches, the gallows mesbox (363) never continued while
+        // route runner ('no Zadimus corpse': 4 searches, the gallows mesbox (363) never continued while
         // a zombie (502/505) hit us; same remedy as k-belt's Mosol): clear the undead near the gallows first, then search
         for (let r = 0; r < 3 && !has(bot, O.zadimus); r++) {
             for (let k = 0; k < 8; k++) {
@@ -781,10 +967,234 @@ async function kAzr(bot: SpeedBot): Promise<void> {
             }
             pray(bot, false);
             await go(bot, { x: 2933, z: 9326 }, 1, 'azr gallows');
-            await act(bot, 'gallows', opLocNow(bot, L.gallows, 2), () => has(bot, O.zadimus), { answers: [/^Yes, I may find something else on the corpse\./], max: 40, every: 12 });
+            unsay(/search|nothing|eerie/i);
+            await act(bot, 'gallows', opLocNow(bot, L.gallows, 2), () => has(bot, O.zadimus) || (verify && said(/You search but find nothing/)), { answers: [/^Yes, I may find something else on the corpse\./], max: 40, every: 12 });
+            if (verify && said(/You search but find nothing/)) break;
         }
+        return;
+    }
+    if (process.env.SH_GALLOWS_V3 !== '0') return azrGallowsV3(bot, verify);
+    const done = () => has(bot, O.zadimus) || (verify && said(/You search but find nothing/));
+    const mist: MistPatch[] = [];
+    let seen = new Map<number, { type: number; x: number; z: number }>();
+    const undeadNear = (r: number) => npcsOf(bot, AZR_UNDEAD as any).filter(q => distToGallows(q) <= r || q.d <= 2);
+    // a zombie that vanishes near the gallows died: its tile casts the mist (undead_one.rs2:2-5) ~4..16 t later
+    const track = () => {
+        const now = new Map(npcsOf(bot, AZR_UNDEAD as any).map(q => [q.idx, { type: q.type, x: q.x, z: q.z }] as const));
+        for (const [idx, q] of seen) if (!now.has(idx) && (q.type === 504 || q.type === 505) && distToGallows(q) <= 10) mist.push({ x: q.x, z: q.z, until: bot.tickCount + 22 });
+        seen = now;
+    };
+    const step = async () => { await bot.tick(1); track(); eatIfLow(bot); };
+    const live = () => mist.filter(m => m.until > bot.tickCount);
+    const tEnd = bot.tickCount + 900;
+    track();
+    for (let r = 0; r < 6 && !done() && bot.tickCount < tEnd && !bot.disposed; r++) {
+        // 1) clear: every undead within 6 of the footprint (or next to us), each fought to the end
+        await killUndead(bot, 'gallows', () => undeadNear(6), step, tEnd);
+        // 2) a stand clear of the mist and the undead (else wait the mist out)
+        let stand: Tile | null = null;
+        for (let w = 0; w < 30 && bot.tickCount < tEnd && !bot.disposed; w++) {
+            stand = gallowsStand(bot.tile(), bot.tickCount, mist, undeadNear(8), (x, z) => isTileWalkable(0, x, z));
+            if (stand || undeadNear(6).length) break;
+            await step();
+        }
+        if (!stand) { log(bot, `gallows: round ${r}: no clear stand (undead ${undeadNear(8).map(q => `${q.type}@${q.x},${q.z}`).join(' ') || '-'}, mist ${live().length})`); continue; }
+        // 3) search ONCE and drive the dialog; never re-op while it is open
+        unsay(/search|nothing|eerie/i);
+        const hp0 = bot.stat('hitpoints').cur, s0 = bot.tickCount;
+        log(bot, `gallows: round ${r}: search from (${stand.x},${stand.z}) mist ${live().map(m => `${m.x},${m.z}`).join(' ') || '-'}`);
+        opLocNow(bot, L.gallows, 2, stand)();
+        let opened = false, lastChat = -1, why = '';
+        while (bot.tickCount - s0 < 40 && !done() && !bot.disposed) {
+            if (bot.chatModalId !== -1) {
+                opened = true; lastChat = bot.tickCount;
+                const a = answerDialog(bot, [/^Yes, I may find something else on the corpse\./]);
+                if (a === 'stuck') { why = `unplanned choice [${bot.dialogOptions().map(x => x.text).join(' | ')}]`; bot.closeModal(); bot.chatModalId = -1; break; }
+            } else if (opened && bot.tickCount - lastChat > 3) { why = 'dialog closed (if_close: a swing / the mist)'; break; }
+            else if (!opened && bot.tickCount - s0 > 15) { why = 'no dialog'; break; }
+            await step();
+        }
+        if (done()) break;
+        log(bot, `gallows: round ${r} interrupted: ${why || 'timeout'} - hp ${hp0}->${bot.stat('hitpoints').cur} undead ${undeadNear(8).map(q => `${q.type}@${q.x},${q.z}`).join(' ') || '-'} mist ${live().map(m => `${m.x},${m.z}`).join(' ') || '-'}`);
+    }
+    pray(bot, false);
+}
+/** undead of AZR_UNDEAD facing a PLAYER (npc faceEntity >= 32768 = 32768 + pid: in combat with someone) within `r` of us */
+function azrAttackers(bot: SpeedBot, r: number): NpcRef[] {
+    return npcsOf(bot, AZR_UNDEAD as any).filter(q => q.d <= r && (((bot.npcs[q.idx] as any)?.faceEntity ?? -1) >= 32768));
+}
+/**
+ * k-azr gallows V3 (shilo-gallows-v3). Seen (V2): r0-r2 'search from (2933,9325)' while the bot stood
+ * 45 tiles away at (2888,9283) - V2 never walked: opLocNow's single route + the 15 t 'no dialog' cut each walk short and still
+ * counted it as a round (the sim reproduces it on every seed: 2-3 of the 6 rounds spent walking from the bookcase / the rubble).
+ * Then r3-r5 at the stand: 'dialog closed' with no adjacent undead and no mist. What closes the suspended search
+ * (quest_zombiequeen.rs2:922 PAUSEBUTTON; Player.closeModal drops it, engine Player.ts:824) - sim engine instrumented with the
+ * caller of every closeModal: a prayer click (protectfrommelee.rs2:2 if_close; our own pray() after the corpse, sim t494), an undead
+ * melee swing (Npc.tryInteract -> npc_combat_melee.rs2:36, a miss too), damage_self (mist / poison, damage.rs2:5) and every
+ * OP* / MOVE packet (clearPendingAction). V3: (1) walk to the gallows and ONTO the stand first - walks are never rounds; (2) clear
+ * every undead within 8 of the footprint, next to us, or facing a player within 12 (in combat: it walks in and swings), each to
+ * the end; (3) search ONCE from the stand (an OPLOC with no MOVE) and drive the pages with no other client packet: no eat unless
+ * hp <= 35%, no prayer click, one answer per page (re-sent only if the page has not moved for 4 t); (4) a close logs its evidence
+ * (game messages, hp, undead with distance + in-combat flag F, mist) so a live miss names its cause. 'find nothing' = in the bank.
+ * SH_GALLOWS_V3=0 = V2.
+ */
+async function azrGallowsV3(bot: SpeedBot, verify: boolean): Promise<void> {
+    const said = (re: RegExp) => saidText(bot, re), unsay = (re: RegExp) => unsayText(bot, re);
+    const done = () => has(bot, O.zadimus) || (verify && said(/You search but find nothing/));
+    const mist: MistPatch[] = [];
+    let seen = new Map<number, { type: number; x: number; z: number }>();
+    const undeadNear = (r: number) => npcsOf(bot, AZR_UNDEAD as any).filter(q => distToGallows(q) <= r || q.d <= 2);
+    // a zombie that vanishes near the gallows died: its tile casts the mist (undead_one.rs2:2-5) ~4..16 t later
+    const track = () => {
+        const now = new Map(npcsOf(bot, AZR_UNDEAD as any).map(q => [q.idx, { type: q.type, x: q.x, z: q.z }] as const));
+        for (const [idx, q] of seen) if (!now.has(idx) && (q.type === 504 || q.type === 505) && distToGallows(q) <= 12) mist.push({ x: q.x, z: q.z, until: bot.tickCount + 22 });
+        seen = now;
+    };
+    const live = () => mist.filter(m => m.until > bot.tickCount);
+    const fightStep = async () => { await bot.tick(1); track(); eatIfLow(bot); };
+    const quietStep = async () => { await bot.tick(1); track(); eatIfLow(bot, 0.35); };
+    const foes = () => { const m = new Map<number, NpcRef>(); for (const q of [...azrAttackers(bot, 12), ...undeadNear(8)]) m.set(q.idx, q); return [...m.values()].sort((a, b) => a.d - b.d); };
+    const desc = () => npcsOf(bot, AZR_UNDEAD as any).filter(q => q.d <= 10).map(q => `${q.type}@${q.x},${q.z}d${q.d}${((bot.npcs[q.idx] as any)?.faceEntity ?? -1) >= 32768 ? 'F' : ''}`).join(' ') || '-';
+    const tEnd = bot.tickCount + 1200;
+    let rounds = 0, preps = 0;
+    track();
+    while (rounds < 6 && preps < 16 && !done() && bot.tickCount < tEnd && !bot.disposed) {
+        preps++;
+        // 0) to the gallows first: a walk is not a round (go() retries, and fails the leg if it never arrives)
+        if (distToGallows(bot.tile()) > 3) { const f0 = bot.tile(); await go(bot, { x: 2934, z: 9323 }, 2, 'azr gallows'); track(); log(bot, `gallows v3: prep ${preps}: walk to the gallows from (${f0.x},${f0.z}) -> (${bot.tile().x},${bot.tile().z})`); continue; }
+        // 1) clear: undead near the footprint / next to us / in combat within 12, each fought to the end
+        await killUndead(bot, 'gallows', foes, fightStep, tEnd);
+        // 2) a stand clear of the mist and the undead (else wait the mist out)
+        let stand: Tile | null = null;
+        for (let w = 0; w < 30 && bot.tickCount < tEnd && !bot.disposed; w++) {
+            stand = gallowsStand(bot.tile(), bot.tickCount, mist, undeadNear(8), (x, z) => isTileWalkable(0, x, z));
+            if (stand || undeadNear(6).length) break;
+            await fightStep();
+        }
+        if (!stand) { log(bot, `gallows v3: prep ${preps}: no clear stand (undead ${desc()}, mist ${live().length})`); continue; }
+        // 3) ONTO the stand (not a round), then re-check: something may have walked in meanwhile
+        if (cheb(bot.tile(), stand) !== 0) { const f0 = bot.tile(); await go(bot, stand, 0, 'azr gallows stand'); track(); log(bot, `gallows v3: prep ${preps}: onto the stand (${stand.x},${stand.z}) from (${f0.x},${f0.z}) -> (${bot.tile().x},${bot.tile().z})${cheb(bot.tile(), stand) ? ' NOT reached' : ''}`); continue; }
+        if (foes().some(q => q.d <= 3) || azrAttackers(bot, 12).length) { log(bot, `gallows v3: prep ${preps}: foes near the stand (${foes().filter(q => q.d <= 3).map(q => `${q.type}@${q.x},${q.z}d${q.d}`).join(' ') || '-'}; attackers ${azrAttackers(bot, 12).map(q => `${q.type}@${q.x},${q.z}`).join(' ') || '-'}) - fight them first`); continue; }
+        // 3b) ROOM FOR THE CORPSE (seen: 6 rounds of 5 pages each = the choice taken and inv_add(zqzadimusbones) run,
+        // quest_zombiequeen.rs2:933-939, but a FULL pack drops it on the floor, and obj_gettotal never counts the floor, so every
+        // search re-gave one to the floor). First pick up a corpse lying here, else free one slot (cairnRoomPlan allowlist).
+        // SH_GALLOWS_ROOM=0 reverts.
+        if (process.env.SH_GALLOWS_ROOM !== '0') {
+            if (bot.free() < 1) {
+                const plan = cairnRoomPlan({ inv: bot.inv(), free: bot.free(), need: 1, rope: ropeReserve(), wireMade: has(bot, O.wire) || has(bot, O.deadBeads), keepLight: true });
+                log(bot, `gallows room: free ${bot.free()}: drop ${plan.drops.map(d => `${d.obj}x${d.n}`).join(',') || 'nothing allowed'}`);
+                await dropPlan(bot, plan.drops);
+                if (bot.free() < 1) fail(bot, `k-azr: pack full, no slot for the Zadimus corpse (a full pack drops it on the floor); nothing on the drop allowlist: inv=${JSON.stringify(bot.inv().map(s => s.obj))}`);
+            }
+            const g = (bot as any).findGroundItem?.(O.zadimus, 10);
+            if (g) {
+                log(bot, `gallows room: a Zadimus corpse lies at (${g.x},${g.z}) - picking it up`);
+                pickupGo(bot, O.zadimus, { x: g.x, z: g.z });
+                await bot.until(() => has(bot, O.zadimus), 15); track();
+                if (done()) break;
+                continue;
+            }
+        }
+        // 4) the round: ONE search from the stand (OPLOC, no MOVE) and its pages - no other client packet while it is open
+        rounds++;
+        unsay(/search|nothing|eerie/i);
+        const hp0 = bot.stat('hitpoints').cur, s0 = bot.tickCount;
+        log(bot, `gallows v3: round ${rounds} at (${stand.x},${stand.z}) undead ${desc()} mist ${live().map(m => `${m.x},${m.z}`).join(' ') || '-'}`);
+        opLocNow(bot, L.gallows, 2, stand)();
+        let opened = false, lastChat = -1, page = -1, pageAt = -100, pages = 0, why = '', closedAt = -1;
+        while (bot.tickCount - s0 < 40 && !done() && !bot.disposed) {
+            if (bot.chatModalId !== -1) {
+                opened = true; lastChat = bot.tickCount;
+                if (bot.chatModalId !== page || bot.tickCount - pageAt >= 4) {
+                    page = bot.chatModalId; pageAt = bot.tickCount; pages++;
+                    const a = answerDialog(bot, [/^Yes, I may find something else on the corpse\./]);
+                    if (a === 'stuck') { why = `unplanned choice [${bot.dialogOptions().map(x => x.text).join(' | ')}]`; bot.closeModal(); bot.chatModalId = -1; break; }
+                }
+            } else if (opened && bot.tickCount - lastChat > 3) { why = 'dialog closed'; closedAt = lastChat + 1; break; }
+            else if (!opened && bot.tickCount - s0 > 12) { why = 'no dialog'; break; }
+            await quietStep();
+        }
+        if (done()) break;
+        const m = msgsSince(bot, s0).slice(-3).map(x => x.slice(0, 60));
+        log(bot, `gallows v3: round ${rounds} ${why || 'timeout'} (pages ${pages}${closedAt >= 0 ? `, closed ~${closedAt - s0} t after the op` : ''}) at (${bot.tile().x},${bot.tile().z}) hp ${hp0}->${bot.stat('hitpoints').cur} undead ${desc()} mist ${live().map(x => `${x.x},${x.z}`).join(' ') || '-'} msgs ${JSON.stringify(m)}`);
+    }
+    if (!done()) log(bot, `gallows v3: no corpse after ${rounds} rounds (${preps} preps) at (${bot.tile().x},${bot.tile().z})`);
+    pray(bot, false);
+}
+async function kAzr(bot: SpeedBot, acct = ''): Promise<void> {
+    const inside = () => bot.tile().z > 9200 && bot.tile().z < 9420;
+    // (shilo-azr-verify) VERIFY: k-azr is recorded done only with its outputs (crumpled scroll held + read, Zadimus
+    // failed on every retry. The stone, sacks, book and gallows re-issue only while NONE is in inv+bank+worn (obj_gettotal,
+    // inv_procs.rs2:233); their "already have one" reply is the in-leg proof that the item sits in the BANK (bankCount can read 0
+    // in a fresh process). SR_SHILO_AZR_VERIFY=0 = the old unchecked flow.
+    const verify = process.env.SR_SHILO_AZR_VERIFY !== '0';
+    // a mesbox is split into lines of 470 px (chat.rs2:440 split_init), one component each: match the components' text joined in
+    // component order, so a phrase that wraps still matches
+    const said = (re: RegExp) => re.test([...bot.ifText.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join(' ').replace(/\s+/g, ' '));
+    // ifText keeps an interface's last text: drop every component holding a word of the old reply first, so only THIS op's counts
+    const unsay = (re: RegExp) => { for (const [k, v] of [...bot.ifText.entries()]) if (re.test(v)) bot.ifText.delete(k); };
+    if (!inside()) { if (verify) fail(bot, 'k-azr: not inside Ah Za Rhoon (run k-mound first)'); return; }
+    const t0 = bot.tickCount;
+    // a RE-run (k-azr recorded done earlier, voided by shilo-todo): count it here, inside, for shilo-todo's AZR_VOID_CAP
+    if (acct && readProg(acct).done.includes('k-azr')) { const v = Number((readProg(acct).notes ?? {}).azrVoids ?? 0) + 1; setNote(acct, { azrVoids: v }); log(bot, `k-azr: re-run ${v} (voided earlier)`); }
+    pray(bot, true);
+    // chisel -> stone (quest_zombiequeen.rs2:783): every reply is a MESBOX, never a game message, so msgs=[] is normal. No plaque
+    // = Crafting < 9 ("You need a crafting skill of at least 9") or a plaque already in inv/bank/worn ("something has been cut").
+    // Nothing downstream tests the plaque (only Trufitus' decipher bit 1 and the journal): log the cause and go on.
+    if (!has(bot, O.plaque)) {
+        await go(bot, { x: 2900, z: 9380 }, 2, 'azr stone');
+        const sent = has(bot, O.chisel);
+        unsay(/cut|stone|crafting|skill|least/i);
+        await act(bot, 'chisel -> stone', useOnLocNow(bot, O.chisel, L.secretStone), () => has(bot, O.plaque) || (verify && said(/something has been cut from this stone|crafting skill of at least/)), { max: 40, every: 8, anyChoice: true });
         await closeAll(bot);
-        if (!has(bot, O.zadimus)) fail(bot, 'k-azr: no Zadimus corpse');
+        if (!has(bot, O.plaque)) log(bot, `k-azr: no plaque (${!sent ? 'no chisel held: op never sent' : said(/something has been cut/) ? 'one is already in the BANK (obj_gettotal)' : said(/crafting skill/) ? `crafting ${lvl(bot, 'crafting')} < 9` : 'no reply seen'}); not needed downstream`);
+    }
+    if (bot.tile().z > 9344) {
+        await rubbleThrough(bot, 'rubble', { x: 2887, z: 9374 }, () => opLocNow(bot, L.rubbleN, 2, { x: 2887, z: 9374 }), () => bot.tile().z < 9344);
+    }
+    let crumpledBanked = false;
+    if (!has(bot, O.crumpled)) {
+        await go(bot, { x: 2938, z: 9285 }, 1, 'azr sacks');
+        const ts = bot.tickCount, nothing = () => msgsSince(bot, ts).some(m => /You find nothing in the sacks/.test(m));
+        await act(bot, 'sacks', opLocNow(bot, L.sacks, 2), () => has(bot, O.crumpled) || (verify && nothing()), { max: 40, anyChoice: true });
+        await closeAll(bot);
+        crumpledBanked = !has(bot, O.crumpled) && nothing();
+        if (crumpledBanked) log(bot, 'k-azr: the sacks say "You find nothing": a crumpled scroll (608) is already in the BANK (:887 obj_gettotal)');
+    }
+    if (acct) noteBanked(acct, 'crumpled', crumpledBanked);
+    // () verified read: the bit is set on "Yes please." and the scroll interface opens right after (quest_zombiequeen.rs2:
+    // 894-899); done = that interface, one re-op if it never came (the old done:false read 'did not stick' live once).
+    // SR_SHILO_READ_VERIFY=0 = the old blind read.
+    const oldRead = process.env.SR_SHILO_READ_VERIFY === '0';
+    const readOk = () => !oldRead && [...bot.ifText.values()].some(v => /Rashiliyia/i.test(v)) && bot.chatModalId === -1 && bot.mainModalId !== -1;
+    const readDone = await act(bot, 'read crumpled', () => { const s = bot.slot(O.crumpled); if (s < 0) return false; bot.opHeld1(O.crumpled, s); bot.queueFlush(); }, readOk, { answers: [/^Yes please\./], max: oldRead ? 25 : 50, every: oldRead ? 30 : 22, quiet: true });
+    if (!oldRead && !readDone) log(bot, `k-azr: crumpled scroll read NOT confirmed (scroll held ${bot.count(O.crumpled)}): k-beads needs the read`);
+    if (readDone && acct) setNote(acct, { azrCrumpledRead: true, crumpledUnread: false });
+    await closeAll(bot);
+    // the book (:837): "You see nothing here but an empty bookcase" (mesbox) = a tattered scroll is already in inv/bank/worn;
+    // otherwise an agility roll (stat_random 75/250, :849) per try
+    let tatteredBanked = false;
+    unsay(/empty|bookcase|rocks/i);
+    for (let k = 0; k < 6 && !has(bot, O.tattered) && !tatteredBanked; k++) {
+        await go(bot, { x: 2886, z: 9318 }, 1, 'azr book');
+        await act(bot, 'rubble book', opLocNow(bot, L.rubbleBook, 2), () => has(bot, O.tattered) || (verify && said(/empty bookcase behind some rocks/)), { answers: [/^Yes, I'm quite sure\./], max: 30, every: 12 });
+        tatteredBanked = verify && !has(bot, O.tattered) && said(/empty bookcase behind some rocks/);
+        await closeAll(bot);
+    }
+    if (acct) noteBanked(acct, 'tattered', tatteredBanked);
+    if (tatteredBanked) log(bot, 'k-azr: the bookcase is empty: a tattered scroll (607) is already in the BANK; the route resume pulls it, the cairn crawl reads it');
+    else if (!has(bot, O.tattered)) fail(bot, 'k-azr: no tattered scroll');
+    // TEST: SH_TEST_TATTERED=1 skips this read (what a sim run's zombie if_close did) -> the crawl at the cairn fails
+    // with msgs=[] unless an earlier fix (SH_TATTERED) re-reads there
+    if (process.env.SH_TEST_TATTERED !== '1') await act(bot, 'read tattered', () => { const s = bot.slot(O.tattered); if (s < 0) return false; bot.opHeld1(O.tattered, s); bot.queueFlush(); }, () => false, { answers: [/^Yes please\./], max: 25, every: 30, quiet: true });
+    await closeAll(bot);
+    if (!has(bot, O.zadimus) && !has(bot, O.boneShard) && !has(bot, O.key)) {
+        await azrGallows(bot, verify);
+        await closeAll(bot);
+        const boneBanked = verify && !has(bot, O.zadimus) && !has(bot, O.key) && said(/You search but find nothing/);
+        if (acct) noteBanked(acct, 'bone shard', boneBanked);
+        if (boneBanked) log(bot, 'k-azr: the gallows "find nothing": a Zadimus corpse / bone shard / bone key is already in the BANK (:928 obj_gettotal)');
+        else if (!has(bot, O.zadimus)) fail(bot, 'k-azr: no Zadimus corpse');
     }
     // out: back through the rubble (the waterfall ledge is reached from the NORTH half only — rsmod: south landing -> (2939,9349)
     // ends at (2933,9329)), then the waterfall path (agility roll; a fall throws you out with damage — either way you leave;
@@ -797,6 +1207,22 @@ async function kAzr(bot: SpeedBot): Promise<void> {
     await closeAll(bot);
     pray(bot, false);
     log(bot, 'k-azr: out of Ah Za Rhoon');
+    if (!verify) return;
+    // the crumpled scroll may be read anywhere (opheld1): one more verified read out here, where no zombie closes the dialog
+    const notes = acct ? ((readProg(acct).notes ?? {}) as Record<string, unknown>) : {};
+    let readOk2 = readDone || (notes.azrCrumpledRead === true && notes.crumpledUnread !== true);
+    if (!readOk2 && has(bot, O.crumpled)) {
+        readOk2 = await act(bot, 'read crumpled (out)', () => { const s = bot.slot(O.crumpled); if (s < 0) return false; bot.opHeld1(O.crumpled, s); bot.queueFlush(); }, readOk, { answers: [/^Yes please\./], max: 50, every: 22, quiet: true });
+        await closeAll(bot);
+        if (readOk2 && acct) setNote(acct, { azrCrumpledRead: true, crumpledUnread: false });
+    }
+    const miss: string[] = [];
+    if (!readOk2 && !has(bot, O.crumpled)) miss.push(crumpledBanked
+        ? 'crumpled scroll (608) is in the BANK and unread (the sacks will not re-issue): the retry\'s resume pulls it; else MANUAL STEP: withdraw it and read it ("Yes please.")'
+        : 'no crumpled scroll (608) and no confirmed read');
+    if (!has(bot, O.zadimus) && !has(bot, O.boneShard) && !has(bot, O.key)) miss.push('no Zadimus corpse / bone shard / key held (in the BANK: the retry\'s resume pulls it; else MANUAL STEP: withdraw it)');
+    if (miss.length) fail(bot, `k-azr: outputs not verified (${bot.tickCount - t0} t): ${miss.join('; ')}`);
+    if (!readOk2) log(bot, `k-azr: crumpled scroll held ${bot.count(O.crumpled)}, read unconfirmed: k-beads reads it`);
 }
 async function kBury(bot: SpeedBot): Promise<void> {
     if (has(bot, O.boneShard) || has(bot, O.key)) return;
@@ -825,27 +1251,27 @@ async function cairnEastward(bot: SpeedBot): Promise<void> {
     }
     if (regionOf(bot.tile()) === 'cairn') fail(bot, 'cairn: climbing rocks eastward');
 }
-/** session 11 fix 378: read the tattered scroll (opheld1 -> mesbox -> "Yes please." sets ^zq_read_tattered_scroll, then opens the
+/** read the tattered scroll (opheld1 -> mesbox -> "Yes please." sets ^zq_read_tattered_scroll, then opens the
  *  scroll "Bervirius, son of King Danthalas..." — quest_zombiequeen.rs2:862-869, scroll.rs2:234-236); true once that text is up. */
 async function readTattered(bot: SpeedBot): Promise<boolean> {
     for (let k = 0; k < 3; k++) {
         await closeAll(bot);
-        const ok = await act(bot, 'read tattered (378)', () => { const s = bot.slot(O.tattered); if (s < 0) return false; bot.opHeld1(O.tattered, s); bot.queueFlush(); }, () => bot.mainModalId !== -1 && bot.chatModalId === -1 && [...bot.ifText.values()].some(v => /son of King Danthalas/.test(v)), { answers: [/^Yes please\./], max: 15, every: 8, quiet: true });
+        const ok = await act(bot, 'read tattered', () => { const s = bot.slot(O.tattered); if (s < 0) return false; bot.opHeld1(O.tattered, s); bot.queueFlush(); }, () => bot.mainModalId !== -1 && bot.chatModalId === -1 && [...bot.ifText.values()].some(v => /son of King Danthalas/.test(v)), { answers: [/^Yes please\./], max: 15, every: 8, quiet: true });
         await closeAll(bot);
         if (ok) return true;
     }
-    log(bot, 'read tattered (378): scroll text never shown');
+    log(bot, 'read tattered: scroll text never shown');
     return false;
 }
 /** Cairn Isle crawl-way -> Bervirius' tomb (agility roll; a fail hurts and you stay outside). */
 async function intoBervirius(bot: SpeedBot): Promise<void> {
     if (bot.tile().z > 9300) return;
-    // session 11 fix 378 (SH_TATTERED; qx269m 'cairn: not into the tomb' x2, 10+10 crawls with msgs=[] and chat 356 = the
+    // (SH_TATTERED; a sim run 'cairn: not into the tomb' x2, 10+10 crawls with msgs=[] and chat 356 = the
     // "nothing of significance" mesbox, quest_zombiequeen.rs2:613-647; the end save had zq_map_mechanisms (varp 117) = 0): the
     // Ah Za Rhoon read never set ^zq_read_tattered_scroll — a zombie melee hit runs if_close (npc_combat_melee.rs2:36) and kills
     // the "Yes please." choice, and that act fires once with done=false, so nobody saw it. Varp 117 is not transmitted:
     // re-read here (no undead on Cairn Isle; the setbit is idempotent) until the scroll text shows. The retry resumes at k-cairn1
-    // (route-legs fix 76) and passes here too. SH_TATTERED=0 reverts.
+    // (route-legs an earlier fix) and passes here too. SH_TATTERED=0 reverts.
     let read378 = process.env.SH_TATTERED === '0' || !has(bot, O.tattered);
     for (let k = 0; k < 8 && bot.tile().z < 9300; k++) {
         await goK(bot, { x: 2762, z: 2989 }, 1, 'cairn crawl');
@@ -871,14 +1297,34 @@ async function kCairn1(bot: SpeedBot): Promise<void> {
     if (has(bot, O.pommel) || has(bot, O.boneBeads) || has(bot, O.deadBeads)) { if (bot.tile().z > 9300) await outOfBervirius(bot); return; }
     await intoBervirius(bot);
     await go(bot, { x: 2766, z: 9366 }, 1, 'dolmen');
-    if (!(await act(bot, 'dolmen', opLocNow(bot, L.dolmen, 2), () => has(bot, O.pommel), { max: 40, every: 12, anyChoice: true }))) fail(bot, 'k-cairn1: no pommel');
+    if (cairnFixOn() && bot.free() < 1) {   // a full pack drops the pommel on the floor (cairnRoomPlan)
+        const plan = cairnRoomPlan({ inv: bot.inv(), free: bot.free(), need: 1, rope: ropeReserve(), wireMade: has(bot, O.wire) || has(bot, O.deadBeads) });
+        log(bot, `k-cairn1 room: free ${bot.free()}: drop ${plan.drops.map(d => `${d.obj}x${d.n}`).join(',') || 'nothing allowed'}`);
+        await dropPlan(bot, plan.drops);
+        if (bot.free() < 1) fail(bot, `k-cairn1: pack full, no slot for the pommel (a full pack drops it on the floor); nothing on the drop allowlist: inv=${JSON.stringify(bot.inv().map(s => s.obj))}`);
+    }
+    if (!(await act(bot, 'dolmen', opLocNow(bot, L.dolmen, 2), () => has(bot, O.pommel), { max: 40, every: 12, anyChoice: true }))) fail(bot, `k-cairn1: no pommel (free ${bot.free()})`);
     await closeAll(bot);
     await outOfBervirius(bot);
 }
-async function kBeads(bot: SpeedBot): Promise<void> {
+async function kBeads(bot: SpeedBot, acct = ''): Promise<void> {
     if (!has(bot, O.deadBeads) && !(bot as any).isWorn?.(O.deadBeads)) {
+        // (LIVE 'no Beads of the Dead' x2 at ~60 t) name the missing input up front instead of 60 t of no-ops:
+        // content quest_zombiequeen.rs2:1254 (bone beads: Crafting 15) / :1265-1270 (beads: the crumpled-scroll bit, Crafting 16,
+        // bronze wire). The route re-runs k-shop/k-smith/k-cairn1 for a lost pommel/wire/chisel (shilo-todo.ts).
+        const cr = lvl(bot, 'crafting'), t0b = bot.tickCount;
+        const lack = [
+            ...(cr < 16 ? [`crafting ${cr} < 16 (bone beads 15, Beads of the Dead 16)`] : []),
+            ...(!has(bot, O.boneBeads) && !has(bot, O.pommel) ? ['no ivory pommel (623) / bone beads (618): k-cairn1 dolmen'] : []),
+            ...(!has(bot, O.boneBeads) && !has(bot, O.chisel) ? ['no chisel'] : []),
+            ...(!has(bot, O.wire) ? ['no bronze wire (1794): k-shop bar+hammer, k-smith'] : []),
+        ];
+        if (lack.length) fail(bot, `k-beads: cannot make the Beads of the Dead: ${lack.join('; ')}`);
         if (!has(bot, O.boneBeads)) await act(bot, 'chisel -> pommel', useOnItemNow(bot, O.pommel, O.chisel), () => has(bot, O.boneBeads), { max: 15, every: 5, anyChoice: true });
         await closeAll(bot);
+        // (shilo-azr-verify) craft_ivorybeads (:1252) answers only by objbox/mesbox (no game message): no beads here = Crafting < 15
+        // or the op never landed; the wire step cannot work without them, so stop now with the evidence (was 3 x 15 t of no-ops)
+        if (!has(bot, O.boneBeads)) fail(bot, `k-beads: chisel -> pommel made no bone beads (pommel ${bot.count(O.pommel)} chisel ${bot.count(O.chisel)} crafting ${cr}; :1252 needs 15) modal=${JSON.stringify([...bot.ifText.values()].filter(v => /pommel|Crafting|beads/i.test(v)).slice(-2))}`);
         // the beads need zq_read_crumpled_scroll (set by READING the crumpled scroll: opheld1 -> mesbox -> "Yes please.");
         // live the Ah Za Rhoon read did not stick ("You're not really sure how this would fit together") — read it again here
         for (let k = 0; k < 3 && !has(bot, O.deadBeads); k++) {
@@ -888,15 +1334,63 @@ async function kBeads(bot: SpeedBot): Promise<void> {
             }
             await act(bot, 'wire -> beads', useOnItemNow(bot, O.boneBeads, O.wire), () => has(bot, O.deadBeads), { max: 15, every: 5, anyChoice: true });
             await closeAll(bot);
+            // bit 6 unset and no scroll to read: re-tries cannot help (shilo-todo voids k-mound + k-azr on the retry: the sacks
+            // re-issue once none is held/banked)
+            if (!has(bot, O.deadBeads) && msgsSince(bot, t0b).some(m => /not really sure how this would fit/i.test(m))) {
+                if (acct) setNote(acct, { crumpledUnread: true, azrCrumpledRead: false });
+                if (!has(bot, O.crumpled)) break;
+            }
         }
         await closeAll(bot);
-        if (!has(bot, O.deadBeads)) fail(bot, 'k-beads: no Beads of the Dead (crumpled scroll read? crafting 16?)');
+        if (!has(bot, O.deadBeads)) {
+            const ms = msgsSince(bot, t0b);
+            const why = ms.some(m => /not really sure how this would fit/i.test(m))
+                ? `the crumpled scroll was never read (%zq_map_mechanisms bit 6) and ${has(bot, O.crumpled) ? 'reading the held one did not set it' : 'none is held (bank? else Ah Za Rhoon sacks: k-mound + k-azr)'}`
+                : `wire step msgs ${JSON.stringify([...new Set(ms)].slice(-4))}`;
+            fail(bot, `k-beads: no Beads of the Dead: ${why}; held pommel ${bot.count(O.pommel)} beads ${bot.count(O.boneBeads)} wire ${bot.count(O.wire)} chisel ${bot.count(O.chisel)} scroll ${bot.count(O.crumpled)} crafting ${cr}`);
+        }
     }
     if (!(bot as any).isWorn?.(O.deadBeads)) { const r = await (bot as any).equipItem(O.deadBeads); log(bot, `k-beads: wear ${JSON.stringify(r)}`); }
 }
+/** prayer-gate: the journal text of a tomb door with all three bones in it (zombiequeen_journal.rs2:182-184) */
+export const recessesFilled = (text: string): boolean => /placed\s+three\s+bones\s+in\s+each\s+of\s+the\s+recesses/i.test(text);
+export async function tombFilled(bot: SpeedBot): Promise<boolean> {
+    if (process.env.SH_BONES_DONE === '0') return false;
+    // live: the first read said "not filled" for a door that was; the log could not say why. Read twice, and show what was read
+    for (let k = 0; k < 2; k++) {
+        try {
+            const j = await (await import('./qp/journal.js')).readJournal(bot, 'zombiequeen'), yes = j.ok && recessesFilled(j.text);
+            log(bot, `tomb door by the journal: ${yes ? 'filled' : 'not filled'} (read ${k + 1}: ok ${j.ok}, ${j.lines.length} lines, ${j.ticks} t, '..${j.text.slice(-140)}')`);
+            if (yes) return true;
+            if (j.ok && j.text.length > 40) return false;
+        } catch (e) { log(bot, `tomb door by the journal: ${(e as Error).message.slice(0, 120)}`); }
+        await bot.tick(2);
+    }
+    return false;
+}
 async function kTomb(bot: SpeedBot): Promise<void> {
     if (has(bot, O.corpse)) { if (bot.tile().z > 9400) await tombExit(bot); return; }
-    if (bot.count(O.bones) < 3 && bot.tile().z < 9400) fail(bot, 'k-tomb: need 3 bones');
+    const filled = bot.count(O.bones) < 3 && bot.tile().z < 9400 && (await tombFilled(bot));
+    if (filled) log(bot, 'k-tomb: no bones needed, the journal says the recesses are filled');
+    if (bot.count(O.bones) < 3 && bot.tile().z < 9400 && !filled) fail(bot, 'k-tomb: need 3 bones');
+    // (LIVE: 'Rashiliyia appears!' + 'invisible hands' at the tomb gate, then 'not inside the tomb room';
+    // zqdeadbeads 616 was in the PACK): quest_zombiequeen.rs2 rash_summon fires when the Beads of the Dead are NOT WORN; a route
+    // re-wear (amulet slot: the kit amulet back on) unequips them on a resume. Wear them before the tomb. SH_TOMB_BEADS=0 reverts.
+    if (process.env.SH_TOMB_BEADS !== '0' && has(bot, O.deadBeads) && !(bot as any).isWorn?.(O.deadBeads)) {
+        const r = await (bot as any).equipItem(O.deadBeads); await bot.tick(1);
+        log(bot, `k-tomb: Beads of the Dead back on (were in the pack): ${JSON.stringify(r)} worn=${(bot as any).isWorn?.(O.deadBeads)}`);
+        if (!(bot as any).isWorn?.(O.deadBeads)) fail(bot, 'k-tomb: could not wear the Beads of the Dead (Rashiliyia chokes anyone without them)');
+    }
+    // beads neither held nor worn = BANKED (a route bank stop deposited them). On the surface: withdraw
+    // + wear (nothing deposited); underground: never walk into the choke, fail with the reason (the retry starts on the surface).
+    if (process.env.SH_TOMB_BEADS !== '0' && !has(bot, O.deadBeads) && !(bot as any).isWorn?.(O.deadBeads)) {
+        const inBank = (() => { try { return bot.bankCount(O.deadBeads); } catch { return -1; } })();
+        const t = bot.tile(), karamja = t.x < 2980 && t.z < 3240;   // BOOTH_BANKS are all mainland: no walk from Karamja
+        if (bot.minusedlevel !== 0 || t.z >= 6400 || karamja) fail(bot, `k-tomb: Beads of the Dead not worn or held (bank ${inBank}) ${karamja ? 'on Karamja' : 'underground'} at ${t.x},${t.z}: Rashiliyia would choke at the gate; withdraw + wear them (bank stop) before the retry`);
+        await bank(bot, 'k-tomb beads', [...new Set(bot.inv().map(x => x.obj))], [{ obj: O.deadBeads, n: 1 }]);
+        if (has(bot, O.deadBeads)) { const r = await (bot as any).equipItem(O.deadBeads); await bot.tick(1); log(bot, `k-tomb: Beads of the Dead from the bank: ${JSON.stringify(r)} worn=${(bot as any).isWorn?.(O.deadBeads)}`); }
+        if (!(bot as any).isWorn?.(O.deadBeads)) fail(bot, `k-tomb: Beads of the Dead not in the pack, worn or bank (bank ${inBank}): Rashiliyia chokes anyone without them`);
+    }
     if (bot.tile().z < 9400) {
         await goK(bot, T.tombOutside, 1, 'k-tomb');
         for (let k = 0; k < 6 && bot.tile().z < 9400; k++) {
@@ -924,7 +1418,16 @@ async function kTomb(bot: SpeedBot): Promise<void> {
     }
     if (bot.tile().z > 9481 && bot.tile().z <= 9511) {
         await go(bot, { x: 2892, z: 9479 }, 1, 'tomb door');
+        const tDoor = bot.tickCount;
         for (let k = 0; k < 6 && bot.tile().z < 9481; k++) {
+            // TOMB RESUME (LIVE: attempt 2: 'There are no more recesses to fill, you filled them all.' x3 = the
+            // recesses are done, quest_zombiequeen.rs2:1399-1404): no more bones, open the door (op1 enters, :1351-1357). SH_TOMB_RESUME=0 = off.
+            if (tombResumeOn() && (filled || recessesDone(msgsSince(bot, tDoor)))) {
+                log(bot, `k-tomb: the recesses are filled already (resume): opening the door (try ${k + 1})`);
+                await act(bot, 'door (recesses done)', anyLocNow(bot, [2246, 2248, 2249, 2247, 2250], 2892, 9480, { op: 1 }, 2246), () => bot.tile().z >= 9481, { max: 10, every: 4, anyChoice: true });
+                await closeAll(bot);
+                continue;
+            }
             // thzq_tombrooml1 -> l2 -> l3 (2246/2248/2249) and r1 -> r2 (2247/2250) as the 3 recesses fill; the 3rd bone opens it
             await act(bot, 'bones -> door', anyLocNow(bot, [2246, 2248, 2249, 2247, 2250], 2892, 9480, { use: O.bones }, 2246), () => bot.tile().z >= 9481, { max: 12, every: 4, anyChoice: true });
             await closeAll(bot);
@@ -934,21 +1437,49 @@ async function kTomb(bot: SpeedBot): Promise<void> {
     if (!(bot.tile().z >= 9481 && bot.tile().z < 9495)) fail(bot, 'k-tomb: not inside the tomb room');
     pray(bot, true);
     const NAZ = [N.naz1, N.naz2, N.naz3];
+    let shown = -100;
     const end = bot.tickCount + 1500;
     let touched = -100;
+    // TOMB RESUME: a free slot for the corpse (inv_add overflow goes to the floor), and the dolmen's replies read (dolmenVerdict)
+    const resume = tombResumeOn(), tIn = bot.tickCount;
+    if (resume && bot.free() < 1) {
+        if (bot.count(O.bones) > 0) { bot.dropItem(O.bones, bot.slot(O.bones)); bot.queueFlush(); await bot.tick(2); }
+        else if (has(bot, O.shark)) { bot.opHeld1(O.shark, bot.slot(O.shark)); bot.queueFlush(); await bot.tick(3); }
+        log(bot, `k-tomb: made a slot for the corpse (free ${bot.free()})`);
+    }
+    let verdict: ReturnType<typeof dolmenVerdict> = null;
     while (!has(bot, O.corpse) && bot.tickCount < end) {
+        if (resume) {
+            verdict = dolmenVerdict(msgsSince(bot, tIn));
+            if (verdict === 'banked' || verdict === 'complete') break;
+        }
         eatIfLow(bot, 0.6);
         if (bot.chatModalId !== -1) { answerDialog(bot, [], { anyChoice: true }); await bot.tick(1); continue; }
+        if (process.env.SH_PRAY_AGAIN !== '0') {   // prayer-gate: lit again when it is out; the click drops the attack, so that too
+            if (bot.stat('prayer').cur > 0 && !bot.isPrayerActive('protectfrommelee')) { pray(bot, true); const q = npcsOf(bot, NAZ as any)[0]; if (q) opNpcGo(bot, q, 2); }
+            if (bot.tickCount - shown >= 50) { shown = bot.tickCount; log(bot, `k-tomb fight: hp ${bot.stat('hitpoints').cur}/${bot.stat('hitpoints').level} prayer ${bot.stat('prayer').cur} melee ${bot.isPrayerActive('protectfrommelee') ? 'on' : 'OFF'} sharks ${bot.count(O.shark)}`); }
+        }
         const corpseOnGround = (bot as any).findGroundItem(O.corpse, 6);
         if (corpseOnGround) { bot.opObj(corpseOnGround.x, corpseOnGround.z, O.corpse, 3); bot.queueFlush(); await bot.tick(2); continue; }
         const naz = npcsOf(bot, NAZ as any)[0] ?? null;
         if (naz) { if (bot.tickCount % 6 === 0) opNpcGo(bot, naz, 2); await bot.tick(1); continue; }
+        // 'The dolmen remains silent.' = a form is attacking us out of the npcsOf list's reach: fight what is near, then touch again
+        if (resume && verdict === 'busy') { const any = npcsOf(bot, [...NAZ, ...(N.undead as any)] as any).find(q => q.d <= 8); if (any && bot.tickCount % 6 === 0) opNpcGo(bot, any, 2); }
         const minion = npcsOf(bot, N.undead as any).find(q => q.d <= 2);
         if (minion && bot.tickCount % 6 === 0) { opNpcGo(bot, minion, 2); await bot.tick(1); continue; }
         if (bot.tickCount - touched > 25) { opLocNow(bot, L.rashDolmen, 1)(); touched = bot.tickCount; }
         await bot.tick(1);
     }
     if (bot.isPrayerActive('protectfrommelee')) { (bot as any).setPrayer('protectfrommelee', false); bot.queueFlush(); }
+    if (resume && verdict === 'complete') { log(bot, 'k-tomb: the dolmen says the quest is complete'); await tombExit(bot); return; }
+    if (resume && verdict === 'banked') {
+        // the corpse is in the BANK (obj_gettotal counts it; the dolmen never gives another): out of the tomb, then fail so the
+        // route's retry prep pulls it (609 is on the shilo leg's keep list -> existing.ts resumePull); k-tomb's first line then
+        // sees it held and is done
+        log(bot, `k-tomb: 'You find nothing new on the dolmen' = Rashiliyia's corpse is held elsewhere (bank ${(() => { try { return bot.bankCount(O.corpse); } catch { return '?'; } })()}): leaving the tomb`);
+        await tombExit(bot);
+        fail(bot, 'k-tomb: the corpse is in the bank (dolmen: nothing new) - the retry withdraws it');
+    }
     if (!has(bot, O.corpse)) fail(bot, 'k-tomb: no corpse');
     log(bot, 'k-tomb: Rashiliyia\'s corpse taken');
     await tombExit(bot);
@@ -994,16 +1525,16 @@ export const PHASES: Array<{ id: string; run: (bot: SpeedBot, acct: string) => P
     { id: 'm-bear', run: b => mBear(b) },
     { id: 'm-druidic', run: b => mDruidic(b) },
     { id: 'm-boat', run: b => mBoat(b) },
-    { id: 'k-shop', run: b => kShop(b) },
+    { id: 'k-shop', run: (b, a) => kShop(b, a) },
     { id: 'k-smith', run: b => kSmith(b) },
     { id: 'k-jungle', run: (b, a) => kJungle(b, a) },
     { id: 'k-belt', run: b => kBelt(b) },
     { id: 'k-start', run: b => kStart(b) },
     { id: 'k-mound', run: b => kMound(b) },
-    { id: 'k-azr', run: b => kAzr(b) },
+    { id: 'k-azr', run: (b, a) => kAzr(b, a) },
     { id: 'k-bury', run: b => kBury(b) },
     { id: 'k-cairn1', run: b => kCairn1(b) },
-    { id: 'k-beads', run: b => kBeads(b) },
+    { id: 'k-beads', run: (b, a) => kBeads(b, a) },
     { id: 'k-tomb', run: b => kTomb(b) },
     { id: 'k-cairn2', run: b => kCairn2(b) },
     { id: 'k-enter', run: b => kEnter(b) },
@@ -1021,7 +1552,10 @@ export const LOCAL_SETUP: Record<string, { stats?: Record<string, number>; items
     'k-belt': { vars: { druidquest: 4, junglepotion: 13 }, tele: { x: 2884, z: 2953 } },
 };
 
+/** the phases THIS run will execute (runPhases 'which'; 'all' = every phase not done) - kShop reads it */
+let RUN_WHICH: string[] = [];
 export async function runPhases(bot: SpeedBot, acct: string, which: string[]): Promise<void> {
+    { const pr = readProg(acct); RUN_WHICH = which[0] === 'all' ? PHASES.map(p => p.id).filter(id => !pr.done.includes(id)) : [...which]; }
     await nav();
     bot.holdDialogs = true;
     T0 = bot.tickCount;
@@ -1030,6 +1564,7 @@ export async function runPhases(bot: SpeedBot, acct: string, which: string[]): P
         if (which[0] !== 'all' && !which.includes(ph.id)) continue;
         if (which[0] === 'all' && prog.done.includes(ph.id)) continue;
         log(bot, `PHASE ${ph.id} — start`);
+        if (!bot.bankOpen()) await (await import('./make-room.js')).makeRoom(bot, ph.id === 'k-tomb' ? 1 : 2, `Shilo ${ph.id}`);   // full-pack: every phase is handed something
         await ph.run(bot, acct);
         const p = readProg(acct);
         if (!p.done.includes(ph.id)) p.done.push(ph.id);
@@ -1049,7 +1584,7 @@ if (import.meta.main) {
         bot = await SpeedBot.create(user);
         if (rest.includes('--setup')) { for (const w of which.slice(0, 1)) { const s = LOCAL_SETUP[w]; if (!s) continue; /* the FIRST phase's state only */ await localSetup(bot, s); for (const [k, v] of Object.entries(s.vars ?? {})) await bot.cheat(`setvar ${k} ${v}`); } }
     } else {
-        if (!process.env.LC_HOST) { console.error('live: set LC_HOST=rs-sdk-demo.fly.dev'); process.exit(1); }
+        if (!process.env.LC_HOST) { console.error('live: set LC_HOST=rs-sdk.maxbittker.com'); process.exit(1); }
         const { readBotEnv, createLive } = await import('./k-live.js');
         const creds = readBotEnv(user);
         console.log(`[shilo] LIVE as ${creds.user} on ${process.env.LC_HOST}`);

@@ -1,8 +1,10 @@
 rs-sdk-stun-toolkit
-Copyright (c) 2026 rs-sdk-stun-toolkit contributors. Licensed under the MIT License (see LICENSE).
+Copyright (c) 2026 rs-sdk-stun-toolkit contributors. Licensed under the MIT License (see LICENSE), except
+the game data listed below.
 
 This toolkit is an add-on for rs-sdk (https://github.com/MaxBittker/rs-sdk), built and tested on upstream
-commit 2012ab67f612524d8bcca97f6b085a539ba10e78. rs-sdk and its components are MIT-licensed:
+commit d2bdcffea1c3abf91c0bcea287730b0c9f76b30e. The code of rs-sdk and its components is
+MIT-licensed:
 
   rs-sdk (repository root LICENSE)                MIT, Copyright (c) 2025 Lost City
   server/engine (server/engine/LICENSE)           MIT, Copyright (c) 2023-2026 Lost City
@@ -11,31 +13,58 @@ commit 2012ab67f612524d8bcca97f6b085a539ba10e78. rs-sdk and its components are M
 
 Upstream-derived files. The files below are modified copies of rs-sdk files (whole-file replacements; the matching
 patches/<file>.diff shows our change against the base commit). They remain under the upstream MIT license and
-copyright notice above, with our modifications also offered under the MIT License:
+copyright notice above, with our modifications also offered under the MIT License. The one exception is explained below
+(rsmod-pathfinder):
 
   sdk/pathfinding.ts
   sdk/test/pathfinding-local.ts
   server/engine/src/app.ts
+  server/engine/src/cache/graphics/AnimFrame.ts
   server/engine/src/datastruct/LinkList.ts
   server/engine/src/engine/World.ts
   server/engine/src/engine/entity/EntityList.ts
   server/engine/src/engine/entity/NetworkPlayer.ts
+  server/engine/src/engine/routefinder/CollisionEngine.ts
+  server/engine/src/engine/script/handlers/InvOps.ts
   server/engine/src/engine/script/handlers/ServerOps.ts
+  server/engine/src/io/Packet.ts
   server/engine/src/network/game/client/handler/ClientCheatHandler.ts
+  server/engine/src/network/game/client/handler/OpNpcHandler.ts
   server/engine/src/server/ClientSocket.ts
   server/engine/src/server/login/LoginThread.ts
   server/engine/src/setup.ts
+  server/engine/src/util/SecureRandom.ts
   server/engine/src/web/index.ts
   server/vendor/rsmod-pathfinder/rsmod-pathfinder.js
   server/webclient/src/io/ClientStream.ts
   server/webclient/src/io/Packet.ts
 
+rsmod-pathfinder. server/vendor/rsmod-pathfinder/rsmod-pathfinder.js is a generated wrapper (wasm-pack) that rs-sdk vendors from
+https://github.com/MaxBittker/rsmod-pathfinder. rs-sdk ships no separate licence file for it, so its
+licence is not stated; we assume rs-sdk's MIT terms, as it comes from the same author. We ship that one file with
+a small change (a guard that recovers from a crash inside the wasm code); the wasm binary itself is not in this toolkit.
+
 Code ported from upstream. server/webclient/headless/leanclient.ts and the decode helpers next to it port the login
 handshake, the player/npc info decoders and the movement code of server/webclient/src (Client.ts, ClientPlayer.ts,
 ClientEntity.ts and related files), MIT, Copyright (c) 2023-2026 Lost City.
 
-Game data. sdk/navgrid/navgrid.bin, sdk/collision-data.bin and the JSON tables under sdk/navgrid/ and
-server/webclient/headless/data/ are derived from the rev-289 game cache and scripts that rs-sdk ships
-(server/content); the extractors that rebuild them are included (see GUIDE.md "Navgrid").
+Game data: NOT covered by the MIT License. These files hold facts and maps computed from the game content that rs-sdk
+ships (client protocol 289, game content revision 291):
 
-Both licenses are MIT, so the combined work is distributable under MIT as long as both copyright notices stay with it.
+  sdk/collision-data.bin                          a packed copy of rs-sdk's own sdk/collision-data.json (walls, water, doors)
+  sdk/navgrid/navgrid.bin, sdk/navgrid/*.json     route grid, floors, doors, ladders, stairs and transports of the game map
+  server/webclient/headless/data/*.json           item, weapon, spell, obstacle and tree tables
+  server/webclient/headless/item-values.ts, quest-state.ts, skilling-tables.ts, capability-tables.ts, door-table.ts
+  server/webclient/headless/speedrun/legs/waterfall-tomb-refuse.json
+  server/webclient/headless/speedrun/legs/qp/morytania/fenk-map.json
+
+The source is server/content and the files rs-sdk builds from it. Its README says: "Assets within are the intellectual property
+of Jagex Ltd. These do not get covered by our software license. They were originally obtained from their official software
+distribution channels then extracted here, and are included for historical preservation." The same holds for what is
+computed from them. We claim no rights in this data and cannot give you any. Dialog lines and item names quoted in the
+scripts are the game's text as well.
+
+The programs that make these files are ours or upstream's and are MIT. You can rebuild the data from your own rs-sdk
+checkout; GUIDE.md ("Navgrid") has the commands, and "bun sdk/collision-bin.ts" makes collision-data.bin.
+
+This toolkit is not affiliated with or endorsed by Jagex Ltd, Lost City or the rs-sdk authors.

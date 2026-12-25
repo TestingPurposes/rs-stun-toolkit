@@ -24,21 +24,21 @@
 //   engine/src/util/WorldConfig.ts:100,302          node.members (the F2P clamp switch)
 //
 // CROSS-CHECK, at generation time:
-//   * all 4089 obj ids agreed between obj.pack and the runtime server obj.dat debugname table
+//   * all 4205 obj ids agreed between obj.pack and the runtime server obj.dat debugname table
 //     (0 disagreements — the generator refuses to emit on even one)
-//   * the two halves of the obj table declared the same record count (4089)
+//   * the two halves of the obj table declared the same record count (4205)
 //   * 3 param ids resolved from param.pack and verified against the runtime param.dat
-//   * note linkage is symmetric: 1333 notes <-> 1333 bases, every base points back, and 0 objs
+//   * note linkage is symmetric: 1367 notes <-> 1367 bases, every base points back, and 0 objs
 //     carry a certlink in BOTH halves (the OC_CERT/OC_UNCERT disambiguation is unambiguous)
 //
 // ⛔ data/symbols/*.sym IS NOT AUTHORITATIVE AND IS NOT USED HERE. It is a stale build OUTPUT; the
 // compiler reads pack/*.pack (Compiler.ts:181) and the engine loads data/pack/*. For this package the
 // difference is not academic — param.sym would have made every obj lookup read the wrong field:
-//   param.sym: 0 of 252 ids agree, 212 DIVERGE, 40 absent.
-//     no_alchemy: pack+runtime=221  sym=115 (= attackrange)
-//     destroy_death: pack+runtime=50  sym=204 (= fishing_movement_enum)
-//     destroy_drop: pack+runtime=51  sym=ABSENT
-//   obj.sym:   3136 of 4089 ids agree, 0 diverge, 953 absent.
+//   param.sym: 0 of 253 ids agree, 212 DIVERGE, 41 absent.
+//     no_alchemy: pack+runtime=158  sym=115 (= bone_exp)
+//     destroy_death: pack+runtime=133  sym=204 (= fishing_struct)
+//     destroy_drop: pack+runtime=134  sym=ABSENT
+//   obj.sym:   3136 of 4205 ids agree, 0 diverge, 1069 absent.
 //
 // ⛔ COST IS NOT A MARKET PRICE. It is ObjType.cost, and it is the ONLY number the engine scales the
 // economy off: alchemy (alchemy.rs2:25/61), shop buy+sell (shop.rs2:140/151 -> ~calc_shop_value with
@@ -66,7 +66,7 @@ export interface ItemValue {
     readonly name: string | null;
     /** ObjType.cost — the single number the whole economy is scaled off (alchemy, shop prices, and
      *  the death keep-order). Defaults to 1 when the obj config omits `cost`, so 1 means "unpriced",
-     *  NOT "worth one coin": 1484 of 4089 objs sit at 1, including coins itself. */
+     *  NOT "worth one coin": 1575 of 4205 objs sit at 1, including coins itself. */
     readonly cost: number;
     /** max(trunc(cost * 6 / 10), 1) — alchemy.rs2:25. Meaningful only when `alchable`. */
     readonly highAlch: number;
@@ -94,7 +94,7 @@ export interface ItemValue {
 }
 
 /** A row as generated: only the fields that DIFFER from ITEM_DEFAULTS are written out. Spelled out
- *  rather than built from Pick/Partial so tsc has one flat shape to check 4089 literals against. */
+ *  rather than built from Pick/Partial so tsc has one flat shape to check 4205 literals against. */
 interface ItemRow {
     readonly id: number;
     readonly debugname: string;
@@ -117,8 +117,8 @@ export const ITEM_DEFAULTS = {
     dummy: false, destroyOnDeath: false, notedId: -1, unnotedId: -1,
 } as const;
 
-/** Number of obj records in the runtime table. Ids run 0..4088; ITEM_VALUES is dense and index === id. */
-export const OBJ_COUNT = 4089;
+/** Number of obj records in the runtime table. Ids run 0..4204; ITEM_VALUES is dense and index === id. */
+export const OBJ_COUNT = 4205;
 
 /** ⛔ THE WIRE SENDS obj.id + 1, WITH 0 MEANING "EMPTY SLOT".
  *  UPDATE_INV_FULL / UPDATE_INV_PARTIAL carry `g2() = id + 1`; a decoder that forgets the -1 reads
@@ -171,10 +171,10 @@ function materialize(r: ItemRow): ItemValue {
 
 // One row per obj, in id order. Fields equal to ITEM_DEFAULTS are omitted; `cost` and `name` are
 // always written so the table stays greppable by either. highAlch/lowAlch are NOT stored: they are
-// pure functions of cost, and storing 4089 pre-multiplied pairs would hide the formula above.
+// pure functions of cost, and storing 4205 pre-multiplied pairs would hide the formula above.
 //
 // ⛔ EVERY ROW IS WRAPPED IN materialize() RATHER THAN COLLECTED INTO A `const ROWS: ItemRow[]`.
-// A bare array literal of 4089 distinct object shapes makes tsc infer a 4089-member union for the
+// A bare array literal of 4205 distinct object shapes makes tsc infer a 4205-member union for the
 // element type and bail out with TS2590 ("union type that is too complex to represent") — an error in
 // a GENERATED file, which nobody can fix by editing it. Passing each literal through a function gives
 // it a contextual parameter type instead, so the array's element type is uniformly ItemValue.
@@ -184,8 +184,8 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 0, debugname: "mcannonremains", name: "Dwarf remains", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1, debugname: "mcannontoolkit", name: "Tool kit", cost: 1, tradeable: false, members: true }),
     materialize({ id: 2, debugname: "mcannonball", name: "Cannonball", cost: 5, stackable: true, members: true }),
-    materialize({ id: 3, debugname: "nulodions_notes", name: "Nulodion's notes.", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 4, debugname: "ammo_mould", name: "Ammo mould", cost: 5, tradeable: false, members: true }),
+    materialize({ id: 3, debugname: "nulodions_notes", name: "Nulodion's notes", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4, debugname: "ammo_mould", name: "Ammo mould", cost: 1, tradeable: false, members: true }),
     materialize({ id: 5, debugname: "mcannonbook", name: "Instruction manual", cost: 10, tradeable: false, members: true }),
     materialize({ id: 6, debugname: "twpart1", name: "Cannon base", cost: 187500, members: true, notedId: 7 }),
     materialize({ id: 7, debugname: "cert_twpart1", name: "Cannon base", cost: 187500, stackable: true, members: true, unnotedId: 6 }),
@@ -196,10 +196,10 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 12, debugname: "twpart4", name: "Cannon furnace", cost: 187500, members: true, notedId: 13 }),
     materialize({ id: 13, debugname: "cert_twpart4", name: "Cannon furnace", cost: 187500, stackable: true, members: true, unnotedId: 12 }),
     materialize({ id: 14, debugname: "mcannonrailing1_obj", name: "Railing", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 15, debugname: "holy_table_napkin", name: "Holy table napkin", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 15, debugname: "holy_table_napkin", name: "Holy table napkin", cost: 1, tradeable: false, members: true }),
     materialize({ id: 16, debugname: "magic_whistle", name: "Magic whistle", cost: 10, tradeable: false, members: true }),
-    materialize({ id: 17, debugname: "grail_bell", name: "Grail bell", cost: 10, tradeable: false, members: true }),
-    materialize({ id: 18, debugname: "magic_golden_feather", name: "Magic gold feather", cost: 2, tradeable: false, members: true }),
+    materialize({ id: 17, debugname: "grail_bell", name: "Grail bell", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 18, debugname: "magic_golden_feather", name: "Magic gold feather", cost: 1, tradeable: false, members: true }),
     materialize({ id: 19, debugname: "holy_grail", name: "Holy grail", cost: 3, tradeable: false, members: true }),
     materialize({ id: 20, debugname: "whitecog", name: "Cog", cost: 1, tradeable: false, members: true }),
     materialize({ id: 21, debugname: "blackcog", name: "Cog", cost: 1, tradeable: false, members: true }),
@@ -267,8 +267,8 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 83, debugname: "ikov_lever", name: "Lever", cost: 15, tradeable: false, members: true }),
     materialize({ id: 84, debugname: "ikov_staffofarmardyl", name: "Staff of armadyl", cost: 15, tradeable: false, members: true }),
     materialize({ id: 85, debugname: "ikov_shinykey", name: "Shiny key", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 86, debugname: "ikov_pendantoflucien", name: "Pendant of lucien", cost: 12, tradeable: false, members: true }),
-    materialize({ id: 87, debugname: "ikov_pendantofarmardyl", name: "Armadyl pendant", cost: 12, tradeable: false, members: true }),
+    materialize({ id: 86, debugname: "ikov_pendantoflucien", name: "Pendant of lucien", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 87, debugname: "ikov_pendantofarmardyl", name: "Armadyl pendant", cost: 1, tradeable: false, members: true }),
     materialize({ id: 88, debugname: "ikov_bootsoflightness", name: "Boots of lightness", cost: 6, tradeable: false, members: true }),
     materialize({ id: 89, debugname: "ikov_bootsoflightnessworn", name: "Boots of lightness", cost: 6, tradeable: false, members: true }),
     materialize({ id: 90, debugname: "childs_blanket", name: "Child's blanket", cost: 5, tradeable: false, members: true }),
@@ -460,7 +460,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 276, debugname: "rubber_tube", name: "Rubber tube", cost: 3, tradeable: false }),
     materialize({ id: 277, debugname: "oil_can", name: "Oil can", cost: 3, tradeable: false }),
     materialize({ id: 278, debugname: "cattleprod", name: "Prod", cost: 3, tradeable: false, members: true }),
-    materialize({ id: 279, debugname: "poisoned_feed", name: "Feed", cost: 3, tradeable: false, members: true }),
+    materialize({ id: 279, debugname: "poisoned_feed", name: "Feed", cost: 1, tradeable: false, members: true }),
     materialize({ id: 280, debugname: "sheepbonesa", name: "Bones", cost: 1, tradeable: false, members: true }),
     materialize({ id: 281, debugname: "sheepbonesb", name: "Bones", cost: 1, tradeable: false, members: true }),
     materialize({ id: 282, debugname: "sheepbonesc", name: "Bones", cost: 1, tradeable: false, members: true }),
@@ -596,7 +596,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 412, debugname: "cert_smalloysterpearls", name: "Oyster pearl", cost: 112, stackable: true, members: true, unnotedId: 411 }),
     materialize({ id: 413, debugname: "bigoysterpearls", name: "Oyster pearls", cost: 1400, members: true, notedId: 414 }),
     materialize({ id: 414, debugname: "cert_bigoysterpearls", name: "Oyster pearls", cost: 1400, stackable: true, members: true, unnotedId: 413 }),
-    materialize({ id: 415, debugname: "ethenea", name: "Ethanea", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 415, debugname: "ethenea", name: "Ethanea", cost: 1, tradeable: false, members: true }),
     materialize({ id: 416, debugname: "liquid_honey", name: "Liquid honey", cost: 0, tradeable: false, members: true }),
     materialize({ id: 417, debugname: "sulphuric_broline", name: "Sulphuric broline", cost: 1, tradeable: false, members: true }),
     materialize({ id: 418, debugname: "plaguesample", name: "Plague sample", cost: 1, tradeable: false, members: true }),
@@ -636,8 +636,8 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 452, debugname: "cert_runite_ore", name: "Runite ore", cost: 3200, stackable: true, unnotedId: 451 }),
     materialize({ id: 453, debugname: "coal", name: "Coal", cost: 45, notedId: 454 }),
     materialize({ id: 454, debugname: "cert_coal", name: "Coal", cost: 45, stackable: true, unnotedId: 453 }),
-    materialize({ id: 455, debugname: "barcrawl_card", name: "Barcrawl card", cost: 10, tradeable: false, members: true }),
-    materialize({ id: 456, debugname: "scorpioncageempty", name: "Scorpion cage", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 455, debugname: "barcrawl_card", name: "Barcrawl card", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 456, debugname: "scorpioncageempty", name: "Scorpion cage", cost: 1, tradeable: false, members: true }),
     materialize({ id: 457, debugname: "scorpioncagea", name: "Scorpion cage", cost: 10, tradeable: false, members: true }),
     materialize({ id: 458, debugname: "scorpioncageab", name: "Scorpion cage", cost: 10, tradeable: false, members: true }),
     materialize({ id: 459, debugname: "scorpioncageac", name: "Scorpion cage", cost: 10, tradeable: false, members: true }),
@@ -733,7 +733,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 549, debugname: "cert_blackrobebottom", name: "Shade robe", cost: 30, stackable: true, unnotedId: 548 }),
     materialize({ id: 550, debugname: "newcomer_map", name: "Newcomer map", cost: 1, notedId: 551 }),
     materialize({ id: 551, debugname: "cert_newcomer_map", name: "Newcomer map", cost: 1, stackable: true, unnotedId: 550 }),
-    materialize({ id: 552, debugname: "amulet_of_ghostspeak", name: "Ghostspeak amulet", cost: 35, tradeable: false }),
+    materialize({ id: 552, debugname: "amulet_of_ghostspeak", name: "Ghostspeak amulet", cost: 1, tradeable: false }),
     materialize({ id: 553, debugname: "ghostskull", name: "Skull", cost: 1, alchable: false, tradeable: false, destroyOnDeath: true }),
     materialize({ id: 554, debugname: "firerune", name: "Fire rune", cost: 4, stackable: true }),
     materialize({ id: 555, debugname: "waterrune", name: "Water rune", cost: 4, stackable: true }),
@@ -806,7 +806,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 622, debugname: "cert_shiloshipticket", name: "Ship ticket", cost: 5, stackable: true, members: true, unnotedId: 621 }),
     materialize({ id: 623, debugname: "zqbevsword", name: "Sword pommel", cost: 1, tradeable: false, members: true, destroyOnDeath: true }),
     materialize({ id: 624, debugname: "zqberviriusscroll2", name: "Bervirius notes", cost: 1, tradeable: false, members: true, destroyOnDeath: true }),
-    materialize({ id: 625, debugname: "mosol_wampum_belt", name: "Wampum belt", cost: 5, tradeable: false, members: true }),
+    materialize({ id: 625, debugname: "mosol_wampum_belt", name: "Wampum belt", cost: 1, tradeable: false, members: true }),
     materialize({ id: 626, debugname: "gnome_boots_pink", name: "Boots", cost: 200, members: true, notedId: 627 }),
     materialize({ id: 627, debugname: "cert_gnome_boots_pink", name: "Boots", cost: 200, stackable: true, members: true, unnotedId: 626 }),
     materialize({ id: 628, debugname: "gnome_boots_green", name: "Boots", cost: 200, members: true, notedId: 629 }),
@@ -901,7 +901,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 717, debugname: "scrawled_note1", name: "Scrawled note", cost: 1, tradeable: false, members: true }),
     materialize({ id: 718, debugname: "scrawled_note2", name: "A scribbled note", cost: 1, tradeable: false, members: true }),
     materialize({ id: 719, debugname: "scrawled_note3", name: "Scrumpled note", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 720, debugname: "goldbowlpic", name: "Sketch", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 720, debugname: "goldbowlpic", name: "Sketch", cost: 1, tradeable: false, members: true }),
     materialize({ id: 721, debugname: "goldbowl_empty", name: "Gold bowl", cost: 700, tradeable: false, members: true }),
     materialize({ id: 722, debugname: "goldbowlbless_empty", name: "Blessed gold bowl", cost: 700, tradeable: false, members: true }),
     materialize({ id: 723, debugname: "goldbowl_water", name: "Golden bowl", cost: 700, tradeable: false, members: true }),
@@ -936,7 +936,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 752, debugname: "cert_ball_gnomeball_game", name: "Gnomeball", cost: 1, stackable: true, members: true, unnotedId: 751 }),
     materialize({ id: 753, debugname: "cadavaberries", name: "Cadava berries", cost: 1, notedId: 754 }),
     materialize({ id: 754, debugname: "cert_cadavaberries", name: "Cadava berries", cost: 1, stackable: true, unnotedId: 753 }),
-    materialize({ id: 755, debugname: "julietmessage", name: "Message", cost: 5, tradeable: false }),
+    materialize({ id: 755, debugname: "julietmessage", name: "Message", cost: 1, tradeable: false }),
     materialize({ id: 756, debugname: "cadava", name: "Cadava potion", cost: 1, tradeable: false }),
     materialize({ id: 757, debugname: "the_shield_of_arrav", name: "Book", cost: 1, tradeable: false }),
     materialize({ id: 758, debugname: "phoenixkey1", name: "Key", cost: 1, tradeable: false }),
@@ -964,11 +964,11 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 780, debugname: "caleb_crest", name: "Crest part", cost: 1, tradeable: false, members: true }),
     materialize({ id: 781, debugname: "johnathon_crest", name: "Crest part", cost: 1, tradeable: false, members: true }),
     materialize({ id: 782, debugname: "family_crest", name: "Family crest", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 783, debugname: "grandtree_barksample", name: "Bark sample", cost: 2, tradeable: false, members: true }),
-    materialize({ id: 784, debugname: "grandtree_translationbook", name: "Translation book", cost: 2, tradeable: false, members: true }),
+    materialize({ id: 783, debugname: "grandtree_barksample", name: "Bark sample", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 784, debugname: "grandtree_translationbook", name: "Translation book", cost: 1, tradeable: false, members: true }),
     materialize({ id: 785, debugname: "grandtree_journal", name: "Glough's journal", cost: 2, tradeable: false, members: true }),
-    materialize({ id: 786, debugname: "grandtree_scroll", name: "Hazelmere's scroll", cost: 2, tradeable: false, members: true }),
-    materialize({ id: 787, debugname: "grandtree_order", name: "Lumber order", cost: 2, tradeable: false, members: true }),
+    materialize({ id: 786, debugname: "grandtree_scroll", name: "Hazelmere's scroll", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 787, debugname: "grandtree_order", name: "Lumber order", cost: 1, tradeable: false, members: true }),
     materialize({ id: 788, debugname: "grandtree_gloughskey", name: "Glough's key", cost: 1, tradeable: false, members: true }),
     materialize({ id: 789, debugname: "grandtree_twigt", name: "Twigs", cost: 1, tradeable: false, members: true }),
     materialize({ id: 790, debugname: "grandtree_twigu", name: "Twigs", cost: 1, tradeable: false, members: true }),
@@ -1666,17 +1666,17 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 1482, debugname: "caveorb2", name: "Orb of light", cost: 10, tradeable: false, members: true }),
     materialize({ id: 1483, debugname: "caveorb3", name: "Orb of light", cost: 10, tradeable: false, members: true }),
     materialize({ id: 1484, debugname: "caveorb4", name: "Orb of light", cost: 20, tradeable: false, members: true }),
-    materialize({ id: 1485, debugname: "damp_cloth", name: "Damp cloth", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 1485, debugname: "damp_cloth", name: "Damp cloth", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1486, debugname: "caverailing", name: "Piece of railing", cost: 10, tradeable: false, members: true }),
     materialize({ id: 1487, debugname: "cave_unicorn_horn", name: "Unicorn horn", cost: 20, tradeable: false, members: true }),
     materialize({ id: 1488, debugname: "paladinbadge1", name: "Paladin's badge", cost: 10, tradeable: false, members: true }),
     materialize({ id: 1489, debugname: "paladinbadge2", name: "Paladin's badge", cost: 10, tradeable: false, members: true }),
     materialize({ id: 1490, debugname: "paladinbadge3", name: "Paladin's badge", cost: 10, tradeable: false, members: true }),
     materialize({ id: 1491, debugname: "cavewitchcat", name: "Witches cat", cost: 1, tradeable: false, members: true, destroyOnDeath: true }),
-    materialize({ id: 1492, debugname: "ibandoll", name: "Doll of iban", cost: 2, tradeable: false, members: true }),
+    materialize({ id: 1492, debugname: "ibandoll", name: "Doll of iban", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1493, debugname: "upass_journal", name: "Old journal", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1494, debugname: "old_journal", name: "History of iban", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 1495, debugname: "klanks_gauntlets", name: "Klank's gauntlets", cost: 6, tradeable: false, members: true }),
+    materialize({ id: 1495, debugname: "klanks_gauntlets", name: "Klank's gauntlets", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1496, debugname: "ibansdove", name: "Iban's dove", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1497, debugname: "othainian_amulet", name: "Amulet of othanian", cost: 0, tradeable: false, members: true }),
     materialize({ id: 1498, debugname: "doomion_amulet", name: "Amulet of doomion", cost: 0, tradeable: false, members: true }),
@@ -1684,7 +1684,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 1500, debugname: "ibansshadow", name: "Iban's shadow", cost: 2, tradeable: false, members: true }),
     materialize({ id: 1501, debugname: "upassdwarfbrew", name: "Dwarf brew", cost: 2, tradeable: false, members: true }),
     materialize({ id: 1502, debugname: "ibans_ashes", name: "Iban's ashes", cost: 2, tradeable: false, members: true }),
-    materialize({ id: 1503, debugname: "warrant", name: "Warrant", cost: 5, tradeable: false, members: true }),
+    materialize({ id: 1503, debugname: "warrant", name: "Warrant", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1504, debugname: "hangover_cure", name: "Hangover cure", cost: 2, tradeable: false, members: true }),
     materialize({ id: 1505, debugname: "ardougnescroll", name: "A magic scroll", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1506, debugname: "gasmask", name: "Gas mask", cost: 2, tradeable: false, members: true }),
@@ -1756,11 +1756,11 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 1572, debugname: "overgrowncatobject_bluegrey", name: "Pet cat", cost: 1, alchable: false, tradeable: false, members: true }),
     materialize({ id: 1573, debugname: "doogleleaves", name: "Doogle leaves", cost: 2, members: true, notedId: 1574 }),
     materialize({ id: 1574, debugname: "cert_doogleleaves", name: "Doogle leaves", cost: 2, stackable: true, members: true, unnotedId: 1573 }),
-    materialize({ id: 1575, debugname: "felinemedal", name: "Cat training medal", cost: 350, members: true, notedId: 1576 }),
-    materialize({ id: 1576, debugname: "cert_felinemedal", name: "Cat training medal", cost: 350, stackable: true, members: true, unnotedId: 1575 }),
+    materialize({ id: 1575, debugname: "felinemedal", name: "Cat training medal", cost: 1, members: true, notedId: 1576 }),
+    materialize({ id: 1576, debugname: "cert_felinemedal", name: "Cat training medal", cost: 1, stackable: true, members: true, unnotedId: 1575 }),
     materialize({ id: 1577, debugname: "petecandlestick", name: "Pete's candlestick", cost: 5, members: true, notedId: 1578 }),
     materialize({ id: 1578, debugname: "cert_petecandlestick", name: "Pete's candlestick", cost: 5, stackable: true, members: true, unnotedId: 1577 }),
-    materialize({ id: 1579, debugname: "master_thief_armband", name: "Thieves' armband", cost: 2, tradeable: false, members: true }),
+    materialize({ id: 1579, debugname: "master_thief_armband", name: "Thieves' armband", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1580, debugname: "ice_gloves", name: "Ice gloves", cost: 6, tradeable: false, members: true }),
     materialize({ id: 1581, debugname: "blamish_snail_slime", name: "Blamish snail slime", cost: 5, tradeable: false, members: true }),
     materialize({ id: 1582, debugname: "blamish_oil", name: "Blamish oil", cost: 10, tradeable: false, members: true }),
@@ -2028,7 +2028,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 1844, debugname: "slave_shirt", name: "Slaves' shirt", cost: 40, tradeable: false, members: true }),
     materialize({ id: 1845, debugname: "slave_robe", name: "Slave robe", cost: 40, tradeable: false, members: true }),
     materialize({ id: 1846, debugname: "slave_boots", name: "Slave boots", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 1847, debugname: "thkebabinstructs", name: "Scrumpled paper", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 1847, debugname: "thkebabinstructs", name: "Scrumpled paper", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1848, debugname: "thshantaydisc", name: "Shantay disclaimer", cost: 1, tradeable: false, members: true }),
     materialize({ id: 1849, debugname: "thprotodart", name: "Prototype dart", cost: 2, stackable: true, tradeable: false, members: true }),
     materialize({ id: 1850, debugname: "thcaptplans", name: "Technical plans", cost: 1, tradeable: false, members: true }),
@@ -2577,13 +2577,13 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 2393, debugname: "stolen_gold", name: "Gold", cost: 300, tradeable: false, members: true }),
     materialize({ id: 2394, debugname: "ogre_potion", name: "Potion", cost: 120, tradeable: false, members: true }),
     materialize({ id: 2395, debugname: "magic_ogre_potion", name: "Magic ogre potion", cost: 120, tradeable: false, members: true }),
-    materialize({ id: 2396, debugname: "watchtowerspell", name: "Spell scroll", cost: 5, tradeable: false, members: true }),
+    materialize({ id: 2396, debugname: "watchtowerspell", name: "Spell scroll", cost: 1, tradeable: false, members: true }),
     materialize({ id: 2397, debugname: "shaman_robe", name: "Shaman robe", cost: 40, tradeable: false, members: true }),
     materialize({ id: 2398, debugname: "nightshade", name: "Nightshade", cost: 30, tradeable: false, members: true }),
     materialize({ id: 2399, debugname: "silverlight_key_1", name: "Key", cost: 1, tradeable: false }),
     materialize({ id: 2400, debugname: "silverlight_key_2", name: "Key", cost: 1, tradeable: false }),
     materialize({ id: 2401, debugname: "silverlight_key_3", name: "Key", cost: 1, tradeable: false }),
-    materialize({ id: 2402, debugname: "silverlight", name: "Silverlight", cost: 50, tradeable: false }),
+    materialize({ id: 2402, debugname: "silverlight", name: "Silverlight", cost: 1, tradeable: false }),
     materialize({ id: 2403, debugname: "hazeel_scroll", name: "Scroll of hazeel", cost: 1, alchable: false, tradeable: false, members: true }),
     materialize({ id: 2404, debugname: "carnilleanchestkey", name: "Key", cost: 1, alchable: false, tradeable: false, members: true }),
     materialize({ id: 2405, debugname: "carnillean_armour", name: "Carnillean armour", cost: 65, tradeable: false, members: true }),
@@ -3133,7 +3133,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 2949, debugname: "piphammer_gold", name: "Golden hammer", cost: 300, tradeable: false, members: true }),
     materialize({ id: 2950, debugname: "pipfeather_gold", name: "Golden feather", cost: 300, tradeable: false, members: true }),
     materialize({ id: 2951, debugname: "pipneedle_gold", name: "Golden needle", cost: 300, tradeable: false, members: true }),
-    materialize({ id: 2952, debugname: "dagger_wolfbane", name: "Wolfbane", cost: 300, tradeable: false, members: true }),
+    materialize({ id: 2952, debugname: "dagger_wolfbane", name: "Wolfbane", cost: 1, tradeable: false, members: true }),
     materialize({ id: 2953, debugname: "bucket_murkywater", name: "Bucket of water", cost: 6, tradeable: false, members: true }),
     materialize({ id: 2954, debugname: "bucket_blessedwater", name: "Bucket of water", cost: 6, tradeable: false, members: true }),
     materialize({ id: 2955, debugname: "moonlight_mead", name: "Moonlight mead", cost: 5, members: true, notedId: 2956 }),
@@ -3389,7 +3389,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 3205, debugname: "cert_dragon_halberd", name: "Dragon halberd", cost: 250000, stackable: true, members: true, unnotedId: 3204 }),
     materialize({ id: 3206, debugname: "regicide_quest_kings_summons", name: "King's message", cost: 1, tradeable: false }),
     materialize({ id: 3207, debugname: "regicide_iorwerth_message", name: "Iorwerths message", cost: 1, tradeable: false, members: true }),
-    materialize({ id: 3208, debugname: "regicide_crystal_pendant", name: "Crystal pendant", cost: 10, tradeable: false, members: true }),
+    materialize({ id: 3208, debugname: "regicide_crystal_pendant", name: "Crystal pendant", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3209, debugname: "regicide_sulphar", name: "Sulphur", cost: 1, tradeable: false, members: true, notedId: 3210 }),
     materialize({ id: 3210, debugname: "cert_regicide_sulphar", name: "Sulphur", cost: 1, stackable: true, tradeable: false, members: true, unnotedId: 3209 }),
     materialize({ id: 3211, debugname: "limestone", name: "Limestone", cost: 10, members: true, notedId: 3212 }),
@@ -3878,7 +3878,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 3694, debugname: "viking_golden_wool", name: "Golden wool", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3695, debugname: "vt_useless_rock", name: "Pet rock", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3696, debugname: "viking_draugen_talisman", name: "Hunters' talisman", cost: 4, tradeable: false, members: true }),
-    materialize({ id: 3697, debugname: "viking_draugen_talisman_uncharged", name: "Hunters' talisman", cost: 4, tradeable: false, members: true }),
+    materialize({ id: 3697, debugname: "viking_draugen_talisman_uncharged", name: "Hunters' talisman", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3698, debugname: "viking_rare_flower", name: "Exotic flower", cost: 1, tradeable: false, members: true, destroyOnDeath: true }),
     materialize({ id: 3699, debugname: "viking_song", name: "Fremennik ballad", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3700, debugname: "viking_new_boots", name: "Sturdy boots", cost: 1, tradeable: false, members: true }),
@@ -4020,12 +4020,12 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 3836, debugname: "holy_book_g_page2", name: "Torn page 2(g)", cost: 200, stackable: true, members: true }),
     materialize({ id: 3837, debugname: "holy_book_g_page3", name: "Torn page 3(g)", cost: 200, stackable: true, members: true }),
     materialize({ id: 3838, debugname: "holy_book_g_page4", name: "Torn page 4(g)", cost: 200, stackable: true, members: true }),
-    materialize({ id: 3839, debugname: "unfinished_saradominbook", name: "Damaged book", cost: 200, tradeable: false, members: true }),
-    materialize({ id: 3840, debugname: "saradominbook_complete", name: "Holy book", cost: 200, tradeable: false, members: true }),
-    materialize({ id: 3841, debugname: "unfinished_zamorakbook", name: "Damaged book", cost: 200, tradeable: false, members: true }),
-    materialize({ id: 3842, debugname: "zamorakbook_complete", name: "Unholy book", cost: 200, tradeable: false, members: true }),
-    materialize({ id: 3843, debugname: "unfinished_guthixbook", name: "Damaged book", cost: 200, tradeable: false, members: true }),
-    materialize({ id: 3844, debugname: "guthixbook_complete", name: "Book of balance", cost: 200, tradeable: false, members: true }),
+    materialize({ id: 3839, debugname: "unfinished_saradominbook", name: "Damaged book", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 3840, debugname: "saradominbook_complete", name: "Holy book", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 3841, debugname: "unfinished_zamorakbook", name: "Damaged book", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 3842, debugname: "zamorakbook_complete", name: "Unholy book", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 3843, debugname: "unfinished_guthixbook", name: "Damaged book", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 3844, debugname: "guthixbook_complete", name: "Book of balance", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3845, debugname: "horror_diary1", name: "Journal", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3846, debugname: "horror_diary2", name: "Diary", cost: 1, tradeable: false, members: true }),
     materialize({ id: 3847, debugname: "horror_diary3", name: "Manual", cost: 1, tradeable: false, members: true }),
@@ -4204,7 +4204,7 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 4020, debugname: "mm_monkey_amulet_mould", name: "M'amulet mould", cost: 10, tradeable: false, members: true }),
     materialize({ id: 4021, debugname: "mm_amulet_of_monkey_speak", name: "M'speak amulet", cost: 550, tradeable: false, members: true }),
     materialize({ id: 4022, debugname: "mm_amulet_of_monkey_speak_without_string", name: "M'speak amulet", cost: 500, tradeable: false, members: true }),
-    materialize({ id: 4023, debugname: "mm_monkey_talisman", name: "Monkey talisman", cost: 1000, tradeable: false, members: true }),
+    materialize({ id: 4023, debugname: "mm_monkey_talisman", name: "Monkey talisman", cost: 1, tradeable: false, members: true }),
     materialize({ id: 4024, debugname: "mm_monkey_greegree_for_small_ninja_monkey", name: "Monkey greegree", cost: 3000, alchable: false, tradeable: false, members: true }),
     materialize({ id: 4025, debugname: "mm_monkey_greegree_for_medium_ninja_monkey", name: "Monkey greegree", cost: 6000, alchable: false, tradeable: false, members: true }),
     materialize({ id: 4026, debugname: "mm_monkey_greegree_for_normal_gorilla", name: "Monkey greegree", cost: 1000, alchable: false, tradeable: false, members: true }),
@@ -4270,6 +4270,122 @@ export const ITEM_VALUES: readonly ItemValue[] = [
     materialize({ id: 4086, debugname: "trollromance_rare_flower", name: "Trollweiss", cost: 5, tradeable: false, members: true }),
     materialize({ id: 4087, debugname: "dragon_platelegs", name: "Dragon platelegs", cost: 270000, members: true, notedId: 4088 }),
     materialize({ id: 4088, debugname: "cert_dragon_platelegs", name: "Dragon platelegs", cost: 270000, stackable: true, members: true, unnotedId: 4087 }),
+    materialize({ id: 4089, debugname: "mystic_hat", name: "Mystic hat", cost: 15000, members: true, notedId: 4090 }),
+    materialize({ id: 4090, debugname: "cert_mystic_hat", name: "Mystic hat", cost: 15000, stackable: true, members: true, unnotedId: 4089 }),
+    materialize({ id: 4091, debugname: "mystic_robe_top", name: "Mystic robe top", cost: 120000, members: true, notedId: 4092 }),
+    materialize({ id: 4092, debugname: "cert_mystic_robe_top", name: "Mystic robe top", cost: 120000, stackable: true, members: true, unnotedId: 4091 }),
+    materialize({ id: 4093, debugname: "mystic_robe_bottom", name: "Mystic robe bottom", cost: 80000, members: true, notedId: 4094 }),
+    materialize({ id: 4094, debugname: "cert_mystic_robe_bottom", name: "Mystic robe bottom", cost: 80000, stackable: true, members: true, unnotedId: 4093 }),
+    materialize({ id: 4095, debugname: "mystic_gloves", name: "Mystic gloves", cost: 10000, members: true, notedId: 4096 }),
+    materialize({ id: 4096, debugname: "cert_mystic_gloves", name: "Mystic gloves", cost: 10000, stackable: true, members: true, unnotedId: 4095 }),
+    materialize({ id: 4097, debugname: "mystic_boots", name: "Mystic boots", cost: 10000, members: true, notedId: 4098 }),
+    materialize({ id: 4098, debugname: "cert_mystic_boots", name: "Mystic boots", cost: 10000, stackable: true, members: true, unnotedId: 4097 }),
+    materialize({ id: 4099, debugname: "mystic_hat_dark", name: "Mystic hat", cost: 15000, members: true, notedId: 4100 }),
+    materialize({ id: 4100, debugname: "cert_mystic_hat_dark", name: "Mystic hat", cost: 15000, stackable: true, members: true, unnotedId: 4099 }),
+    materialize({ id: 4101, debugname: "mystic_robe_top_dark", name: "Mystic robe top", cost: 120000, members: true, notedId: 4102 }),
+    materialize({ id: 4102, debugname: "cert_mystic_robe_top_dark", name: "Mystic robe top", cost: 120000, stackable: true, members: true, unnotedId: 4101 }),
+    materialize({ id: 4103, debugname: "mystic_robe_bottom_dark", name: "Mystic robe bottom", cost: 80000, members: true, notedId: 4104 }),
+    materialize({ id: 4104, debugname: "cert_mystic_robe_bottom_dark", name: "Mystic robe bottom", cost: 80000, stackable: true, members: true, unnotedId: 4103 }),
+    materialize({ id: 4105, debugname: "mystic_gloves_dark", name: "Mystic gloves", cost: 10000, members: true, notedId: 4106 }),
+    materialize({ id: 4106, debugname: "cert_mystic_gloves_dark", name: "Mystic gloves", cost: 10000, stackable: true, members: true, unnotedId: 4105 }),
+    materialize({ id: 4107, debugname: "mystic_boots_dark", name: "Mystic boots", cost: 10000, members: true, notedId: 4108 }),
+    materialize({ id: 4108, debugname: "cert_mystic_boots_dark", name: "Mystic boots", cost: 10000, stackable: true, members: true, unnotedId: 4107 }),
+    materialize({ id: 4109, debugname: "mystic_hat_light", name: "Mystic hat", cost: 15000, members: true, notedId: 4110 }),
+    materialize({ id: 4110, debugname: "cert_mystic_hat_light", name: "Mystic hat", cost: 15000, stackable: true, members: true, unnotedId: 4109 }),
+    materialize({ id: 4111, debugname: "mystic_robe_top_light", name: "Mystic robe top", cost: 120000, members: true, notedId: 4112 }),
+    materialize({ id: 4112, debugname: "cert_mystic_robe_top_light", name: "Mystic robe top", cost: 120000, stackable: true, members: true, unnotedId: 4111 }),
+    materialize({ id: 4113, debugname: "mystic_robe_bottom_light", name: "Mystic robe bottom", cost: 80000, members: true, notedId: 4114 }),
+    materialize({ id: 4114, debugname: "cert_mystic_robe_bottom_light", name: "Mystic robe bottom", cost: 80000, stackable: true, members: true, unnotedId: 4113 }),
+    materialize({ id: 4115, debugname: "mystic_gloves_light", name: "Mystic gloves", cost: 10000, members: true, notedId: 4116 }),
+    materialize({ id: 4116, debugname: "cert_mystic_gloves_light", name: "Mystic gloves", cost: 10000, stackable: true, members: true, unnotedId: 4115 }),
+    materialize({ id: 4117, debugname: "mystic_boots_light", name: "Mystic boots", cost: 10000, members: true, notedId: 4118 }),
+    materialize({ id: 4118, debugname: "cert_mystic_boots_light", name: "Mystic boots", cost: 10000, stackable: true, members: true, unnotedId: 4117 }),
+    materialize({ id: 4119, debugname: "bronze_armoured_boots", name: "Bronze boots", cost: 24, members: true, notedId: 4120 }),
+    materialize({ id: 4120, debugname: "cert_bronze_armoured_boots", name: "Bronze boots", cost: 24, stackable: true, members: true, unnotedId: 4119 }),
+    materialize({ id: 4121, debugname: "iron_armoured_boots", name: "Iron boots", cost: 84, members: true, notedId: 4122 }),
+    materialize({ id: 4122, debugname: "cert_iron_armoured_boots", name: "Iron boots", cost: 84, stackable: true, members: true, unnotedId: 4121 }),
+    materialize({ id: 4123, debugname: "steel_armoured_boots", name: "Steel boots", cost: 300, members: true, notedId: 4124 }),
+    materialize({ id: 4124, debugname: "cert_steel_armoured_boots", name: "Steel boots", cost: 300, stackable: true, members: true, unnotedId: 4123 }),
+    materialize({ id: 4125, debugname: "black_armoured_boots", name: "Black boots", cost: 576, members: true, notedId: 4126 }),
+    materialize({ id: 4126, debugname: "cert_black_armoured_boots", name: "Black boots", cost: 576, stackable: true, members: true, unnotedId: 4125 }),
+    materialize({ id: 4127, debugname: "mithril_armoured_boots", name: "Mithril boots", cost: 780, members: true, notedId: 4128 }),
+    materialize({ id: 4128, debugname: "cert_mithril_armoured_boots", name: "Mithril boots", cost: 780, stackable: true, members: true, unnotedId: 4127 }),
+    materialize({ id: 4129, debugname: "adamant_armoured_boots", name: "Adamant boots", cost: 1920, members: true, notedId: 4130 }),
+    materialize({ id: 4130, debugname: "cert_adamant_armoured_boots", name: "Adamant boots", cost: 1920, stackable: true, members: true, unnotedId: 4129 }),
+    materialize({ id: 4131, debugname: "rune_armoured_boots", name: "Rune boots", cost: 12500, members: true, notedId: 4132 }),
+    materialize({ id: 4132, debugname: "cert_rune_armoured_boots", name: "Rune boots", cost: 12500, stackable: true, members: true, unnotedId: 4131 }),
+    materialize({ id: 4133, debugname: "slayerguide_crawlinghand", name: "Crawling hand", cost: 1 }),
+    materialize({ id: 4134, debugname: "slayerguide_cavecrawler", name: "Cave crawler", cost: 1 }),
+    materialize({ id: 4135, debugname: "slayerguide_banshee", name: "Banshee", cost: 1 }),
+    materialize({ id: 4136, debugname: "slayerguide_rockslug", name: "Rockslug", cost: 1 }),
+    materialize({ id: 4137, debugname: "slayerguide_cockatrice", name: "Cockatrice", cost: 1 }),
+    materialize({ id: 4138, debugname: "slayerguide_pyrfiend", name: "Pyrefiend", cost: 1 }),
+    materialize({ id: 4139, debugname: "slayerguide_basilisk", name: "Basilisk", cost: 1 }),
+    materialize({ id: 4140, debugname: "slayerguide_infernalmage", name: "Infernal mage", cost: 1 }),
+    materialize({ id: 4141, debugname: "slayerguide_bloodveld", name: "Bloodveld", cost: 1 }),
+    materialize({ id: 4142, debugname: "slayerguide_jelly", name: "Jelly", cost: 1 }),
+    materialize({ id: 4143, debugname: "slayerguide_turoth", name: "Turoth", cost: 1 }),
+    materialize({ id: 4144, debugname: "slayerguide_aberrantspecter", name: "Aberrant specter", cost: 1 }),
+    materialize({ id: 4145, debugname: "slayerguide_dustdevil", name: "Dust devil", cost: 1 }),
+    materialize({ id: 4146, debugname: "slayerguide_kurask", name: "Kurask", cost: 1 }),
+    materialize({ id: 4147, debugname: "slayerguide_gargoyle", name: "Gargoyle", cost: 1 }),
+    materialize({ id: 4148, debugname: "slayerguide_nechryael", name: "Nechryael", cost: 1 }),
+    materialize({ id: 4149, debugname: "slayerguide_abyssaldemon", name: "Abyssal demon", cost: 1 }),
+    materialize({ id: 4150, debugname: "slayerguide_broad_arrows", name: "Broad arrows", cost: 1 }),
+    materialize({ id: 4151, debugname: "abyssal_whip", name: "Abyssal whip", cost: 100000, members: true, notedId: 4152 }),
+    materialize({ id: 4152, debugname: "cert_abyssal_whip", name: "Abyssal whip", cost: 100000, stackable: true, members: true, unnotedId: 4151 }),
+    materialize({ id: 4153, debugname: "granite_maul", name: "Granite maul", cost: 50000, members: true, notedId: 4154 }),
+    materialize({ id: 4154, debugname: "cert_granite_maul", name: "Granite maul", cost: 50000, stackable: true, members: true, unnotedId: 4153 }),
+    materialize({ id: 4155, debugname: "slayer_gem", name: "Enchanted gem", cost: 1, members: true }),
+    materialize({ id: 4156, debugname: "slayer_mirror_shield", name: "Mirror shield", cost: 5000, members: true, notedId: 4157 }),
+    materialize({ id: 4157, debugname: "cert_slayer_mirror_shield", name: "Mirror shield", cost: 5000, stackable: true, members: true, unnotedId: 4156 }),
+    materialize({ id: 4158, debugname: "slayer_leafbladed_spear", name: "Leaf-bladed spear", cost: 31000, members: true, notedId: 4159 }),
+    materialize({ id: 4159, debugname: "cert_slayer_leafbladed_spear", name: "Leaf-bladed spear", cost: 31000, stackable: true, members: true, unnotedId: 4158 }),
+    materialize({ id: 4160, debugname: "slayer_broad_arrows", name: "Broad arrows", cost: 1, stackable: true, members: true }),
+    materialize({ id: 4161, debugname: "slayer_bag_of_salt", name: "Bag of salt", cost: 10, stackable: true, members: true }),
+    materialize({ id: 4162, debugname: "slayer_rock_hammer", name: "Rock hammer", cost: 500, members: true, notedId: 4163 }),
+    materialize({ id: 4163, debugname: "cert_slayer_rock_hammer", name: "Rock hammer", cost: 500, stackable: true, members: true, unnotedId: 4162 }),
+    materialize({ id: 4164, debugname: "slayer_facemask", name: "Facemask", cost: 200, members: true, notedId: 4165 }),
+    materialize({ id: 4165, debugname: "cert_slayer_facemask", name: "Facemask", cost: 200, stackable: true, members: true, unnotedId: 4164 }),
+    materialize({ id: 4166, debugname: "slayer_earmuffs", name: "Earmuffs", cost: 200, members: true, notedId: 4167 }),
+    materialize({ id: 4167, debugname: "cert_slayer_earmuffs", name: "Earmuffs", cost: 200, stackable: true, members: true, unnotedId: 4166 }),
+    materialize({ id: 4168, debugname: "slayer_nosepeg", name: "Nose peg", cost: 200, members: true, notedId: 4169 }),
+    materialize({ id: 4169, debugname: "cert_slayer_nosepeg", name: "Nose peg", cost: 200, stackable: true, members: true, unnotedId: 4168 }),
+    materialize({ id: 4170, debugname: "slayer_staff", name: "Slayer's staff", cost: 21000, members: true, notedId: 4171 }),
+    materialize({ id: 4171, debugname: "cert_slayer_staff", name: "Slayer's staff", cost: 21000, stackable: true, members: true, unnotedId: 4170 }),
+    materialize({ id: 4172, debugname: "slayer_broad_arrows_5", name: "Broad arrows", cost: 1, stackable: true, members: true }),
+    materialize({ id: 4173, debugname: "slayer_broad_arrows_4", name: "Broad arrows", cost: 1, stackable: true, members: true }),
+    materialize({ id: 4174, debugname: "slayer_broad_arrows_3", name: "Broad arrows", cost: 1, stackable: true, members: true }),
+    materialize({ id: 4175, debugname: "slayer_broad_arrows_2", name: "Broad arrows", cost: 1, stackable: true, members: true }),
+    materialize({ id: 4176, debugname: "50_magic_dart", name: "Spell", cost: 1 }),
+    materialize({ id: 4177, debugname: "waa_helper", name: "Helper", cost: 1, notedId: 4178 }),
+    materialize({ id: 4178, debugname: "cert_waa_helper", name: "Helper", cost: 1, stackable: true, unnotedId: 4177 }),
+    materialize({ id: 4179, debugname: "waa_stick", name: "Stick", cost: 1, tradeable: false, notedId: 4180 }),
+    materialize({ id: 4180, debugname: "cert_waa_stick", name: "Stick", cost: 1, stackable: true, tradeable: false, unnotedId: 4179 }),
+    materialize({ id: 4181, debugname: "werewolf_slide_hold", name: "Mouth grip", cost: 1, notedId: 4182 }),
+    materialize({ id: 4182, debugname: "cert_werewolf_slide_hold", name: "Mouth grip", cost: 1, stackable: true, unnotedId: 4181 }),
+    materialize({ id: 4183, debugname: "fenk_star_amulet", name: "Star amulet", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4184, debugname: "fenk_mausoleum_key", name: "Cavern key", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4185, debugname: "fenk_tower_key", name: "Tower key", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4186, debugname: "fenk_shed_key", name: "Shed key", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4187, debugname: "fenk_marble_amulet", name: "Marble amulet", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4188, debugname: "fenk_obsidian_amulet", name: "Obsidian amulet", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4189, debugname: "fenk_cane", name: "Garden cane", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4190, debugname: "fenk_brush0", name: "Garden brush", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4191, debugname: "fenk_brush1", name: "Extended brush", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4192, debugname: "fenk_brush2", name: "Extended brush", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4193, debugname: "fenk_brush3", name: "Extended brush", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4194, debugname: "fenk_torso", name: "Torso", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4195, debugname: "fenk_arms", name: "Arms", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4196, debugname: "fenk_legs", name: "Legs", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4197, debugname: "fenk_head_empty", name: "Decapitated head", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4198, debugname: "fenk_head_full", name: "Decapitated head", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4199, debugname: "fenk_brain", name: "Pickled brain", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4200, debugname: "fenk_lightning_mould", name: "Conductor mould", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4201, debugname: "fenk_conductor", name: "Conductor", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4202, debugname: "ring_of_charos", name: "Ring of charos", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4203, debugname: "fenk_journal", name: "Journal", cost: 1, tradeable: false, members: true }),
+    materialize({ id: 4204, debugname: "fenk_letter", name: "Letter", cost: 1, tradeable: false, members: true }),
 ];
 
 /** debugname -> entry. The stable key: display names are NOT unique (every note shares its base's). */
@@ -4313,7 +4429,7 @@ export interface AlchRefusal {
     readonly reason: string;
 }
 
-/** Every obj [proc,is_alchable] refuses UNCONDITIONALLY (alchemy.rs2:71-113). 38 of 4089. */
+/** Every obj [proc,is_alchable] refuses UNCONDITIONALLY (alchemy.rs2:71-113). 38 of 4205. */
 export const ALCH_BLOCKED: readonly AlchRefusal[] = [
     { id: 76, debugname: "khazard_cellkeys", kind: "param", reason: "You cannot use alchemy on that item." },
     { id: 290, debugname: "research_package", kind: "param", reason: "You cannot use alchemy on that item." },
@@ -4363,26 +4479,26 @@ export const ALCH_CONDITIONAL: readonly AlchRefusal[] = [
 ];
 
 /** The node's members flag as this table was generated. On a members=false node ObjType.parse()
- *  (ObjType.ts:59-73) additionally forces tradeable=false on every members obj (1545 of them here),
+ *  (ObjType.ts:59-73) additionally forces tradeable=false on every members obj (1614 of them here),
  *  clears their category, and deletes their autodisable params — so `tradeable` and `alchable` below
  *  would BOTH shift. Regenerate against that node before trusting this table there. */
 export const MEMBERS_WORLD = {
     members: true,
     source: "WorldConfig.ts:100 default (no world.json, no .env)",
     /** items that would become untradeable on an F2P node */
-    f2pWouldClamp: 1545,
+    f2pWouldClamp: 1614,
 } as const;
 
-/** Counts, so a regression in the extractor is visible without re-reading 4089 rows. */
+/** Counts, so a regression in the extractor is visible without re-reading 4205 rows. */
 export const ITEM_TABLE_STATS = {
-    objs: 4089,
-    named: 4075,
-    notes: 1333,
-    stackable: 1578,
-    tradeable: 2739,
-    members: 2599,
+    objs: 4205,
+    named: 4191,
+    notes: 1367,
+    stackable: 1618,
+    tradeable: 2831,
+    members: 2690,
     dummy: 301,
     alchBlocked: 38,
     destroyOnDeath: 49,
-    costAboveDefault: 2605,
+    costAboveDefault: 2630,
 } as const;

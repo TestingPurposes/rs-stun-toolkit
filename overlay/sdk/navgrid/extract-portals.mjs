@@ -29,13 +29,25 @@ for (const f of readdirSync(dir)) {
     const txt = readFileSync(`${dir}/${f}`, 'utf8');
     // track the current [oplocN,locname] block so each case knows its loc id + op
     let curLoc = null, curOp = 1;
-    for (const line of txt.split('\n')) {
+    const lines = txt.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+        const line = lines[li];
         const hdr = /^\[oploc(\d),(\w+)\]/.exec(line);
         if (hdr) { curOp = +hdr[1]; curLoc = locId.get(hdr[2]) ?? null; continue; }
         // a "case SRC :" or "if ($coord = SRC)" within the current block
         const sm = /(?:case|\$coord =)\s*(\d+_\d+_\d+_\d+_\d+)/.exec(line);
         if (!sm) continue;
-        const src = C(sm[1]); const rest = txt.slice(txt.indexOf(line), txt.indexOf(line) + 240);
+        // THIS case's statement only: the line plus its continuation lines, up to the next case/block/default.
+        // The old window was "240 chars from here", so an absolute case followed within 240 chars by a
+        // movecoord case got the NEIGHBOUR's relative offset: Elena's house 0_40_52_31_6 -> 1_40_52_34_6 became
+        // (1,2591,3330) via the Carnillean line below it, the Blue Moon inn 0_50_53_27_1 -> (1,3230,3393) became
+        // (1,3227,3389), Yanille tower x2 and Keep Le Faye likewise: all landings on upper-plane AIR.
+        let rest = line;
+        for (let k = li + 1; k < lines.length && !/^\s*(case\b|\[|default\b|(\}\s*)?(else\s+)?if\s*\(\$coord)/.test(lines[k]) && rest.length < 240; k++) rest += '\n' + lines[k];
+        const src = C(sm[1]);
+        // PLAYER-RELATIVE landings (movecoord(coord, ...)): the dest depends on the face the player climbs from, so they
+        // are NOT emitted here; extract-relative-stairs.ts writes one stand-face portal per engine-valid face.
+        if (/movecoord\(coord\b/.test(rest)) continue;
         // stair_options(up, down) is the "Climb up or down" MENU op (op1). The bot should use the
         // DIRECT climb ops instead: op2 = Climb-up, op3 = Climb-down (verified in stairs.rs2 —
         // [oploc2,loc_1739] telejumps up, [oploc3,loc_1739] telejumps down). Emitting the down as op2
@@ -53,7 +65,9 @@ const seen = new Set(); const uniq = portals.filter(p => { const k = `${p.level}
 // INTERACTION-VALID tile. Proximity is not interaction validity (the Lumbridge staircase's west tile
 // is walkable but walled off from the loc — OPLOC never fires there; live-caught).
 const LINK_BELOW = 0x2;
-const placement = new Map();   // "level,x,z" -> {shape, angle} (first matching loc placement wins)
+const placement = new Map();
+const tileLocs = new Map();
+const locName = new Map([...locId].map(([n, i]) => [i, n]));   // "level,x,z" -> loc ids placed there (stale-id repair below)   // "level,x,z" -> {shape, angle} (first matching loc placement wins)
 for (const f of readdirSync('server/content/maps')) {
     const m = /^m(\d+)_(\d+)\.jm2$/.exec(f);
     if (!m) continue;
@@ -75,13 +89,22 @@ for (const f of readdirSync('server/content/maps')) {
         const level = bridged ? lvl - 1 : lvl;
         if (level < 0) continue;
         placement.set(`${level},${baseX + lx},${baseZ + lz},${locid}`, { shape, angle });
+        const tk = `${level},${baseX + lx},${baseZ + lz}`; (tileLocs.get(tk) ?? tileLocs.set(tk, []).get(tk)).push(locid);
     }
 }
-let placed = 0;
+let placed = 0, repaired = 0;
 for (const p of uniq) {
     const g = p.locId != null ? placement.get(`${p.level},${p.x},${p.z},${p.locId}`) : null;
-    if (g) { p.shape = g.shape; p.angle = g.angle; placed++; }
+    if (g) { p.shape = g.shape; p.angle = g.angle; placed++; continue; }
+    // STALE SCRIPT ID: the handler names a loc that the map no longer places on
+    // this tile (e.g. rev 254->274 ladder/stairs swaps 1746->1749, 1722->4626, 1723->4625). If exactly ONE loc sits on the
+    // tile, OPLOC that one (its generic handler gives the same dest).
+    const here = p.locId != null ? tileLocs.get(`${p.level},${p.x},${p.z}`) : null;
+    const kw = (id) => (/stair|ladder|trapdoor|manhole|rope/.exec(locName.get(id) ?? '') ?? [''])[0];
+    const pick = here && here.length > 1 && kw(p.locId) ? here.filter(id => kw(id) === kw(p.locId)) : here;
+    if (pick && pick.length === 1) { const here = pick; const g2 = placement.get(`${p.level},${p.x},${p.z},${here[0]}`); p.scriptLocId = p.locId; p.locId = here[0]; p.shape = g2.shape; p.angle = g2.angle; placed++; repaired++; }
 }
+console.log(`stale script loc ids repaired from the map: ${repaired}`);
 console.log(`placement geometry attached to ${placed}/${uniq.length} portals`);
 
 // TRAPDOOR/MANHOLE portals — a TWO-STAGE class the script scan can't see: the handler is GENERIC

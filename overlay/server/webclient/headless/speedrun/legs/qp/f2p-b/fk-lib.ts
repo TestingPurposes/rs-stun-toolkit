@@ -15,11 +15,11 @@ export function mkLogE(bot: SpeedBot, tag: string, on = true): ReturnType<typeof
 /** Climb a stair/ladder `loc` (op `op`) from the tile `stand` next to it: walkOp with the OPLOC on the last chunk, then OPLOC
  *  retries until the level changes. MIGRATED q-lib climb (this was its origin); fails the quest like before. */
 export async function climb(bot: SpeedBot, loc: { id: number; x: number; z: number; level: number }, stand: Tile, label: string, op = 1, maxTicks = 300): Promise<void> {
-    // session 11 fix 316 TEST (FK_CLIMB_TEST=<label>): skip the q-lib climb once = it came back false far from the stairs
+    // TEST (FK_CLIMB_TEST=<label>): skip the q-lib climb once = it came back false far from the stairs
     const test = process.env.FK_CLIMB_TEST === label && !TESTED.has(label);
-    if (test) { TESTED.add(label); console.log(`[fk] 316 TEST: ${label}: q-lib climb skipped at ${JSON.stringify(bot.pos())}`); }
+    if (test) { TESTED.add(label); console.log(`[fk] TEST: ${label}: q-lib climb skipped at ${JSON.stringify(bot.pos())}`); }
     if (!test && await qClimb(bot, loc, stand, op, { maxTicks })) return;
-    // session 11 fix 316 (FK_CLIMB_WALK; INFERRED qx75m 'castle L1->L2: climb 1722 failed at 2983,3337 L1' after 62 t from
+    // (FK_CLIMB_WALK; INFERRED a sim run 'castle L1->L2: climb 1722 failed at 2983,3337 L1' after 62 t from
     // squire2, not the 300 t walk budget: the walkOp gave up early (log off; a no-route bail on the 55-tile L1 detour through
     // doors 2966,3338 + 2990,3337, random sim door states), so q-lib's 30 t OPLOC-retry window was spent WALKING the detour and
     // ran out 2 tiles short of the south approach (2984,3336; stairs forceapproach=south). Retry: route to the exact stand
@@ -28,7 +28,7 @@ export async function climb(bot: SpeedBot, loc: { id: number; x: number; z: numb
     if (process.env.FK_CLIMB_WALK !== '0' && bot.minusedlevel === loc.level) {
         const l = locAt(loc.id, loc.x, loc.z, loc.level), t0 = bot.tickCount;
         let still = 0, last = '', k = 0;
-        console.log(`[fk] ${label}: climb retry from ${JSON.stringify(bot.pos())} (316)`);
+        console.log(`[fk] ${label}: climb retry from ${JSON.stringify(bot.pos())}`);
         while (bot.minusedlevel === loc.level && !bot.disposed && still < 30 && bot.tickCount - t0 < maxTicks) {
             if (bot.chatModalId !== -1) { bot.resumeDialogPage(); bot.queueFlush(); }
             else if (k++ % 4 === 0) opLocGo(bot, l, op, stand);

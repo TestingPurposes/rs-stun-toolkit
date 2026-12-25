@@ -1,0 +1,39 @@
+diff --git a/server/engine/src/engine/routefinder/CollisionEngine.ts b/server/engine/src/engine/routefinder/CollisionEngine.ts
+index 6ded247d5dce5649a72fb45e17c06bb3b5f577e7..ca0e80552ed921ff3b56b4a2d5fae9ce48a73c92 100644
+--- a/server/engine/src/engine/routefinder/CollisionEngine.ts
++++ b/server/engine/src/engine/routefinder/CollisionEngine.ts
+@@ -19,10 +19,34 @@ export default class CollisionEngine {
+         if (!zone) {
+             zone = new Uint32Array(CollisionEngine.ZONE_TILE_COUNT);
+             this.zones.set(zoneIndex, zone);
++        } else if (this.shared.has(zone)) {   // first write since shareEqualZones(): this zone gets its own copy
++            zone = zone.slice();
++            this.zones.set(zoneIndex, zone);
+         }
+         return zone;
+     }
+ 
++    // rs-sdk OFFLINE SIM (sim-current): most zones of the map are equal (open floor, blocked void). Once the map is loaded they
++    // share one array per distinct content; every write goes through allocateIfAbsentByIndex, which copies first.
++    private readonly shared = new Set<Uint32Array>();
++
++    shareEqualZones(): void {
++        const seen = new Map<number, Uint32Array[]>();   // content hash -> the distinct arrays with it
++        let distinct = 0;
++        for (const [index, zone] of this.zones) {
++            let h = 0;
++            for (let i = 0; i < zone.length; i++) h = (Math.imul(h ^ zone[i], 0x9e3779b1) + i) | 0;
++            let list = seen.get(h);
++            if (!list) seen.set(h, list = []);
++            let same = list.find(o => { for (let i = 0; i < o.length; i++) if (o[i] !== zone[i]) return false; return true; });
++            // a fresh copy even for the first one: then ALL arrays of the load are garbage and their pages really come free
++            if (!same) { same = zone.slice(); list.push(same); distinct++; }
++            else this.shared.add(same);
++            this.zones.set(index, same);
++        }
++        console.log(`[sim] collision: ${this.zones.size} zones share ${distinct} arrays`);
++    }
++
+     allocateIfAbsent(x: number, z: number, y: number): void {
+         this.allocateIfAbsentByIndex(CollisionEngine.zoneIndex(x, z, y));
+     }

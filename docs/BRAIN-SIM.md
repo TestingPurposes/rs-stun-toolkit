@@ -22,8 +22,8 @@ bun headless/sim/run-tests.ts                    # every suite; prints "[gate] P
 bun headless/sim/run-tests.ts --filter=door      # only files whose name matches
 ```
 
-A few navgrid tests read the game cache, so start the lockstep engine once before the first full run (see the
-README quick start). The brain-sim tests themselves do not need the engine.
+No engine has to run for this. One test file and one more test read the game files the engine builds on its first start;
+until then the runner leaves them out and says so.
 
 ## The parts
 

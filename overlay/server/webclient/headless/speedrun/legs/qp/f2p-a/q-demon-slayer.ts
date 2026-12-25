@@ -27,12 +27,24 @@
 //     he weakens (delrith.rs2:4-14) and the incantation choice opens on the player: option 4 "Carlem Aber Camerinthum
 //     Purchai Gabindo" -> queue(demon_slayer_complete): +3 qp.
 import type { SpeedBot } from '../../../core.js';
-import { objId } from '../../../core.js';
+import { objId, objDebugName } from '../../../core.js';
+import { wearableName } from '../../legends/no-drop.js';
 import { R, M2, M3, M4, npc, tele, locAt, useOnLocGo, msgsSince, type FTok } from '../../q-lib.js';
 import { converse, pickup, opLocUntil, useOnLocUntil, mkLog, qp, qStatus, closeChat, pagesUntil, wear, walk, eatWatch, dead, fail, cheb, msgSince,
     type Item, type QuestDef, type Requirements, type RunResult } from './fa-lib.js';
 
 declare const process: { env: Record<string, string | undefined> };
+
+/** DS_KEEP_GEAR ('prep dragon: bank varrock-w lacks rune_scimitar x1 (bank had
+ *  0)' right after Demon Slayer): the route's demon prep wears the staff of air (route-legs demon wear), the worn rune scimitar
+ *  lands in the pack, and the step-0 junk drop below threw it away (not on KEEP). Dragon Slayer, the next leg, wields that
+ *  scimitar (q-dragon-slayer WEAR/SUPPLY) and the bank had none. Pure: the pack stacks (names) the junk drop may drop: never
+ *  wearable gear (legends/no-drop.ts wearableName: gear table + name fallback). Carried gear is banked by the Draynor bones
+ *  stage (it deposits all but its own keep list) or simply carried. DS_KEEP_GEAR=0 = the old drop (everything off KEEP). */
+export function demonJunk(names: string[], keep: Set<string>, wearable: (n: string) => boolean, env: Record<string, string | undefined> = process.env): string[] {
+    const gearOk = env.DS_KEEP_GEAR !== '0';
+    return names.filter(n => !keep.has(n) && !(gearOk && wearable(n)));
+}
 
 export const QUEST: QuestDef = { name: 'Demon Slayer', dir: 'quest_demon', qp: 3 };
 export const REQUIREMENTS: Requirements = {
@@ -88,7 +100,10 @@ async function body(bot: SpeedBot, L: (s: string) => void, t0: number, qp0: numb
     // drop what this quest never uses (the pack must hold 25 bones at Traiborn)
     // route runner: + the travel kit (water runes, glory) so a chained route can teleport on
     const KEEP = ['coins', 'bucket_water', 'lawrune', 'earthrune', 'firerune', 'airrune', 'waterrune', 'amulet_of_glory_1', 'amulet_of_glory_2', 'amulet_of_glory_3', 'amulet_of_glory_4', 'staff_of_air', 'bones', K1, K2, K3, SL, 'lobster', 'shark'];
-    const junk = bot.inv().filter(x => !KEEP.map(k => objId(k)).includes(x.obj));
+    const dropN = new Set(demonJunk(bot.inv().map(x => objDebugName(x.obj)), new Set(KEEP.map(k => objDebugName(objId(k)))), wearableName));
+    const junk = bot.inv().filter(x => dropN.has(objDebugName(x.obj)));
+    const carried = bot.inv().filter(x => !KEEP.map(k => objId(k)).includes(x.obj) && !dropN.has(objDebugName(x.obj)));
+    if (carried.length) L(`DS_KEEP_GEAR: not dropping gear ${carried.map(x => objDebugName(x.obj)).join(',')} (carried; the Draynor stage banks it)`);
     if (junk.length) { for (const j of junk) bot.dropItem(j.obj, j.slot); bot.queueFlush(); await bot.tick(1); }
 
     // stairs: L0 spiral (op1 Climb-up) -> L1 middle (op2 Climb-up; op1 is the up/down menu) -> L2; down: L2 top op1, L1 middle op3
@@ -175,10 +190,10 @@ async function body(bot: SpeedBot, L: (s: string) => void, t0: number, qp0: numb
             if (bot.minusedlevel === 0) { await walk(bot, { x: 3105, z: 3160 }, 1, 'tower stairs', 800); if (!(await opLocUntil(bot, TOWER_STAIRS0, 1, () => bot.minusedlevel === 1, 60))) fail(bot, 'tower stairs up'); }
         };
         if (bot.count('bones') < 25 && helper) {
-            // the helper hand-off on Traiborn's floor (a trade: both sides request, the trainee accepts both screens)
+            // the helper hand-off on Traiborn's floor (a trade: both sides request, the account accepts both screens)
             await towerUp();
             await walk(bot, TRAIBORN_AT, 1, 'Traiborn (helper)', 800);
-            // route runner (fix 57, qrh7m 'helper: bones 0/25' x2, the trade window stuck on modal 3323): the route's travel kit
+            // route runner ('helper: bones 0/25' x2, the trade window stuck on modal 3323): the route's travel kit
             // left 20 free slots and the 25-bone trade could not land. Free the slots with what the rest of the quest never uses
             // (only the Varrock Teleport follows: law + fire + the worn staff of air)
             // glory guard: glories are never dropped. They go last: worn (frees the slot

@@ -38,6 +38,7 @@
 //     content script defines (Pickpocket on most humans, Trade on shopkeepers).
 
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'fs';
+import { allowSync, appendLine, asyncFsOn, cancelLatest, writeLatest, syncWatch, syncOpDuring, fmtSyncOp } from './async-fs.js';
 import Packet from '#/io/Packet.js';
 import JString from '#/datastruct/JString.js';
 import { ServerProt, ServerProtSizes } from '#/io/ServerProt.js';
@@ -54,7 +55,9 @@ import {
     SHOP, SHOP_BUY_BUTTON, SHOP_SELL_BUTTON, SHOP_STEPS, WORN_INV, UNEQUIP_BUTTON, NO_RUNES_MESSAGE,
     type PrayerEntry, type StyleInterfaceEntry,
 } from './capability-tables.js';
-import { LeanClient, LeanPlayer, simLoginGate } from './leanclient.js';
+import { LeanClient, LeanPlayer, simLoginGate, connectHost, connectHostIsLocal } from './leanclient.js';
+/** LIVE-HOST GUARD: sendCheat logs its refusal once per process */
+let cheatRefusalLogged = false;
 // ENTITY-BY-NAME DISCOVERY. Imported at MODULE scope on purpose: ESM module state IS the
 // process-global singleton, so every bot in the process shares the one ~18.5MB index. NEVER store the
 // index (or anything derived from it that retains it) on `this` — that would multiply it by the bot
@@ -73,7 +76,7 @@ import { questState, isComplete, questProfile, QUESTS, type QuestObservation, ty
 // CARRIED RISK + the generic PROGRESS WATCHDOG. Both are small, pure and packet-loop safe by
 // construction (measured: 38ns/observe, ~2us/valuation); neither reaches back into leanbot.
 import { carriedRisk, pveExposure, type CarriedRisk } from './carried-risk.js';
-import { ProgressWatchdog } from './progress-watchdog.js';
+import { ProgressWatchdog, type WatchdogProbe } from './progress-watchdog.js';
 // ROUTE FEASIBILITY at the travel commit point. route-gate owns the memo, the profile snapshot and the
 // never-throws contract; this file owns only the call site (doTravel's lazy path compute).
 import { gateRoute, profileFromBot, type GateResult } from './route-gate.js';
@@ -106,8 +109,16 @@ import { guardRaw, pathHitsDanger } from './route-danger.js';   // ⛔ raw legs 
 import { findLongPath as rawFindLongPath, knownDoorCoords, reachedLoc, withMaskedTiles, findPathToLoc, getDoorAt, isTileWalkable, type DoorInfo } from '../../../sdk/pathfinding';
 import { locForceApproach } from '../../../sdk/navgrid/locmeta';
 import { DoorTracker, isDoorLoc, doorDef } from '../../../sdk/navgrid/door-tracker.js';
-import { addLiveLeaf, delLiveLeaf, clearLiveLeavesInZone, firstRefusedStep } from '../../../sdk/navgrid/live-leaves.js';
+import { addLiveLeaf, delLiveLeaf, clearLiveLeavesInZone, firstRefusedStep, isLiveLeaf, liveLeavesNear, liveLeaves } from '../../../sdk/navgrid/live-leaves.js';
 import { scaledMs } from '../../../bots/tick.js';
+import { ReplanBackoff, combatPlanBlockOn, combatPlanHoldT, combatLocalR, backlogReflexOn, towardPoint, COMBAT_BLOCK_T, lowHpPlanUngate } from './plan-guard.js';
+import { wildLevelAt } from './wild-level.js';
+import { travelDropIds, teleSincePage } from './travel-drop.js';   // TRAVEL DROP REACHED: drop only travel rows whose leg was reached
+import { NoRouteMemo } from './noroute-memo.js';   // NO-ROUTE MEMO: a proven no-route long haul is not re-searched
+import { SideModalGuard } from './side-modal-guard.js';   // upstream: tab ops are dropped while a SIDE window is open
+import { stallSplice, SpliceBudget } from './stall-splice.js';   // STALL SPLICE: a leg stall re-routes the stalled stretch, not the whole haul
+import { scriptedMenuAnswer, scriptedMenuPending, ScriptedMenuGuard, SCRIPTED_MENU_WINDOW as SCRIPTED_MENU_WINDOW_T, type ScriptedMenu,
+    ScriptedSettle, scriptedGateByLoc, scriptedGateById, SCRIPTED_LAND_GUARD } from './scripted-menus.js';   // the shipyard gate password, wherever the menu opens
 
 // Multi-level travel plan shapes (mirror sdk/navgrid/levels.ts; kept local so base LeanBot never
 // imports the portal graph — the planner is injected as multiLevelPlanFn).
@@ -118,6 +129,8 @@ export interface MlPortal {
     shape?: number; angle?: number; dims?: { w: number; l: number };   // placement geometry (reachedLoc gating)
     stand?: { x: number; z: number };   // NAV PHASE 1: operate ONLY from this tile (generic ladders, transports)
     action?: MlPortalAction; id?: string;   // NAV PHASE 1: not a plain OPLOC (use-item, pay/talk to an npc)
+    travel?: boolean;   // TRAVEL NETWORK: an optional long-haul row (glider, spirit tree, cart): a walk exists without it
+    req?: { coins?: number };   // the row's fee (levels.ts TransportReq; FEE SHORT reads it)
 }
 // TELEPORT step (sdk/navgrid/teleports.ts + levels.ts TeleportLeg): cast spellCom (IF_BUTTON) or rub one of
 // `items` (OPHELD4) + click `choice`, then land within `scatter` of dest.
@@ -126,7 +139,9 @@ export interface MlTeleport {
     spellCom?: number; items?: number[]; choice?: string;
     itemOp?: number;   // TRAVEL NETWORK: OPHELD op (default 4 "Rub"; the enchanted lyre plays with op 1)
 }
-export interface MlLeg { waypoints: Array<{ x: number; z: number }>; portal?: MlPortal; teleport?: MlTeleport }
+export interface MlLeg { waypoints: Array<{ x: number; z: number }>; portal?: MlPortal; teleport?: MlTeleport; leafCut?: MlLeafCut[] }
+/** NAV_REPLAN_CAP leaf-sealed start (sdk/navgrid/levels.ts): an open door leaf the plan walks through; closed before leg 0 is walked */
+export interface MlLeafCut { level: number; x: number; z: number; angle: number; loc?: number }
 // NAV PHASE 1. Only opt-in graph edges carry these.
 // NAV PHASE 2 adds: npc `choose` (dialog option texts to click while this transport runs, before the option-1 default:
 // the Entrana monk's option 1 is "No"), npc `doneItem` (the npc phase is over once this obj is in the pack: the Shantay
@@ -144,13 +159,14 @@ export type MlPortalAction = { kind: 'useitem'; obj: number }
  *  mlTransportOpts); worn = equipped obj ids (gas mask, the Entrana search); canSlash = override of the slash test. */
 /*  STARTED-GATED EDGES: questsStarted = keys whose journal is yellow OR green (questState IN_PROGRESS|COMPLETE), for
  *  the started-gated v3 edges (Mort Myre gate, Waterfall raft, troll rocks); filled from questState unless set in mlTransportOpts. */
-export interface MlTransportCaps { items?: number[]; coins?: number; stats?: Record<string, number>; hasAxe?: boolean; deny?: string[]; quests?: string[]; worn?: number[]; canSlash?: boolean; questsStarted?: string[]; wilderness?: boolean; members?: boolean }
+export interface MlTransportCaps { items?: number[]; coins?: number; stats?: Record<string, number>; hasAxe?: boolean; deny?: string[]; quests?: string[]; worn?: number[]; canSlash?: boolean; questsStarted?: string[]; wilderness?: boolean; members?: boolean; chainResume?: boolean }
 const ML_AXES = [1351, 1349, 1353, 1361, 1355, 1357, 1359];   // bronze..rune (obj.pack)
 // What the planner needs to know to offer teleports (teleports.ts TeleportCaps, structurally).
 export interface MlTeleportCaps {
     magicLevel: number; inv: Record<number, number>; worn: number[];
     quests?: Partial<Record<'plague_city' | 'watchtower' | 'eadgars_ruse', boolean>>;
     members?: boolean; deny?: string[]; only?: string[]; fromUnderground?: boolean; costTiles?: number; minSaveTiles?: number;
+    reserve?: Record<number, number>;   // TRAVEL TELE RESERVE (teleports.ts): obj -> count a cast may not spend
 }
 // Refusal lines of the teleport scripts (mirror of teleports.ts TELEPORT_REFUSALS; LeanBot never imports the graph).
 export const SIM_LOCKSTEP = process.env.SIM_LOCKSTEP === '1';
@@ -196,6 +212,12 @@ if (SIM_PROF) process.on('exit', () => {
     console.log(`[simprof-bot] ${n} acks: recv->ack avg ${(sum / Math.max(1, n)).toFixed(2)} ms (p50 ${q(0.5)} p90 ${q(0.9)} p99 ${q(0.99)} max ${q(1)}), total ${(sum / 1000).toFixed(2)} s; cap hits ${simProfCap} (${(simProfCapMs / 1000).toFixed(2)} s); retries ${simProfRetry}; >10ms ${(a.filter(x => x > 10).reduce((s, x) => s + x, 0) / 1000).toFixed(2)} s in ${a.filter(x => x > 10).length}`);
 });
 
+/** ATOMIC RUB: the destination's button in the glory menu (interface.pack multi5:com_1..4 = 2494..2497, amulet_of_glory.rs2 order). -1 = not a glory (the ring of
+ *  dueling and the necklace wait a tick inside their script before the menu: no pair) */
+export function atomicRubCom(t: { kind: string; id: string }): number {
+    const i = t.kind === 'item' ? ['glory-edgeville', 'glory-karamja', 'glory-draynor', 'glory-alkharid'].indexOf(t.id) : -1;
+    return i < 0 ? -1 : 2494 + i;
+}
 const ML_TELE_REFUSALS = [
     'Your Magic level is not high enough', 'Runes to cast this spell', "You need to be on a members' server",
     'A mysterious force blocks your teleport', 'You must have completed Plague City', 'You need to have completed the',
@@ -245,8 +267,91 @@ export const TRAVEL_WEDGE_TICKS = Number(process.env.FB_TRAVEL_WEDGE_TICKS ?? 24
 /** Minimum ticks between two escalation rungs — an escalation ladder must not be a spin either. */
 export const TRAVEL_UNWEDGE_COOLDOWN = Number(process.env.FB_TRAVEL_UNWEDGE_COOLDOWN ?? 12);
 /**
+ * SAME RE-PLAN ESCALATION ((2861,3626)->(2833,3627) on Troll country rocks: "rung 1:
+ * re-planning from this tile" + "computed 1-corner / 2-tile route" forever). Rung 1's own re-plan moves the walker cursor (and
+ * the ML leg-stall branch swaps the leg waypoints back in), so the (tile, idx) progress key changes every cycle and #twSteps is
+ * zeroed: the ladder never reached rung 2. After this many rung-1 firings for the SAME leg (travelDest + ML leg) with no
+ * Chebyshev progress toward travelDest, rung 1 escalates instead: inside a multi-level plan it drops the plan so mlDrive
+ * re-plans WITH transports from this tile (a walk cannot express the rock climb), else it hands the tick to rungs 2 then 4.
+ * 0 = off (kill switch: FB_TRAVEL_SAME_REPLAN_K=0, the old ladder byte-for-byte).
+ */
+export const TRAVEL_SAME_REPLAN_K = Number(process.env.FB_TRAVEL_SAME_REPLAN_K ?? 3);
+/**
+ * STAND LANDING SETTLE (same live wedge, the root cause): troll_climbingrocks_bottom 3791 (quest_troll.rs2:45-72) forcemoves
+ * the climber ONE TILE PER TICK (agility_walk: p_teleport + p_delay(0)) 2861 -> 2860 -> 2859 and only THEN rolls
+ * stat_random(agility, 170, 253); a fail exactmoves it back 2 tiles onto the stand (2861). On the 2859 tick the bot is within 1
+ * of dest (2858) and off the stand, so the same-plane stand landing fired, the plan advanced to the walk leg from the far side,
+ * and the fail put the bot back east of the rock with no walk west. A stand-portal landing now needs the SAME tile on two
+ * consecutive mlDrive ticks (a forced move in flight changes it every tick; a real landing costs +1 tick).
+ * 0 = off (FB_STAND_LAND_SETTLE=0: lands on the first tick, as before).
+ */
+export const STAND_LAND_SETTLE = process.env.FB_STAND_LAND_SETTLE !== '0';
+/**
+ *
+ * WHY. MoveClickDecoder puts the packet's header start tile in the path as waypoint 0 and MoveClickHandler queues it
+ * (`queueWaypoints(userPath)`). The old sendMultiMove wrote the bot's OWN tile there, so on every MOVE the engine first
+ * "walks" to the tile it already stands on: PathingEntity.validateAndAdvanceStep takes a [0,0] step, pops the waypoint
+ * and returns -1, and processMovement only takes the run step when the walk step moved (`walkDir !== -1`) -> NO movement
+ * that tick. A MOVE that lands one tick late is worse: its start is 2 tiles BEHIND the bot -> walk back, walk forward
+ * (2 ticks). doTravel re-sent a 16-tile chunk every 6 ticks, so it paid that tick ~every 6 ticks.
+ * V2: the header start is the first tile AHEAD (the caller's first non-own tile), so waypoint 0 is a real step; doTravel
+ * sends 25-tile chunks (start + 24, MoveClickDecoder's `index < 25` cap) and re-sends when <= WALK_V2_RESEND_LEFT tiles
+ * of the sent chunk remain, on a stall, or after a safety gap - not on a fixed 6-tick timer.
+ */
+export const WALK_V2 = process.env.MC_WALK_V2 === '1';
+/** PER-BOT override (for one account in a shared process): MC_WALK_V2_<acct>=1|0 wins over the process MC_WALK_V2 (<acct> = the login name);
+ *  Unset/other = the process value (byte-identical). */
+export function walkV2For(acct: string | undefined, env: Record<string, string | undefined> = process.env, dflt: boolean = WALK_V2): boolean {
+    const v = acct ? env[`MC_WALK_V2_${acct}`] : undefined;
+    return v === '1' ? true : v === '0' ? false : dflt;
+}
+/** V2 re-send when the sent chunk's end is this close (Chebyshev tiles): 4 = 2 run ticks of slack for a late packet. */
+export const WALK_V2_RESEND_LEFT = Number(process.env.MC_WALK_V2_LEFT ?? 4);
+/** V2 safety re-send gap (ticks): a 25-tile chunk takes ~12 run ticks, so this only fires when something else went wrong. */
+export const WALK_V2_SAFETY_TICKS = Number(process.env.MC_WALK_V2_SAFETY ?? 16);
+/** MoveClickDecoder reads at most 24 deltas after the start (`index <= waypoints && index < 25`). */
+export const MOVE_MAX_DELTAS = 24;
+/**
+ * Pure MOVE_GAMECLICK body builder (unit-tested in sim/walk-v2.test.ts). Returns the header start, the signed deltas
+ * relative to it, and the tiles actually covered (start included in v2). `v2=false` reproduces the old packet exactly:
+ * start = own tile, up to 24 deltas from it, each within +-120. `v2=true`: leading own tiles dropped, start = first tile
+ * ahead, up to 24 deltas from THAT start, each within +-120 of it. null = nothing to send.
+ */
+export function buildMultiMove(me: { x: number; z: number }, pts: ReadonlyArray<{ x: number; z: number }>, v2: boolean):
+    { startX: number; startZ: number; deltas: Array<[number, number]>; tiles: Array<{ x: number; z: number }> } | null {
+    const reach = (o: { x: number; z: number }, p: { x: number; z: number }) => Math.abs(p.x - o.x) <= 120 && Math.abs(p.z - o.z) <= 120;
+    if (!v2) {
+        const tiles: Array<{ x: number; z: number }> = [];
+        for (const p of pts) { if (tiles.length >= MOVE_MAX_DELTAS || !reach(me, p)) break; tiles.push(p); }
+        if (!tiles.length) return null;
+        return { startX: me.x, startZ: me.z, deltas: tiles.map(p => [p.x - me.x, p.z - me.z] as [number, number]), tiles };
+    }
+    let i = 0;
+    while (i < pts.length && pts[i]!.x === me.x && pts[i]!.z === me.z) i++;
+    const s = pts[i];
+    if (!s || Math.max(Math.abs(s.x - me.x), Math.abs(s.z - me.z)) > 104) return null;   // MoveClickHandler drops a start > 104 away
+    const tiles: Array<{ x: number; z: number }> = [{ x: s.x, z: s.z }];
+    for (let j = i + 1; j < pts.length && tiles.length <= MOVE_MAX_DELTAS; j++) { const p = pts[j]!; if (!reach(s, p)) break; tiles.push(p); }
+    return { startX: s.x, startZ: s.z, deltas: tiles.slice(1).map(p => [p.x - s.x, p.z - s.z] as [number, number]), tiles };
+}
+/**
+ * LIVE LEAF: the static planners cannot know a LIVE wall: the double gate (3008,3849)/(3008,3850)
+ * (membergatel 1596/1597, closed on the map) when OPEN puts its left leaf loc_1560 on (3007,3849) with its wall on that
+ * tile's SOUTH edge (doubledoors.rs2 open_double_doors_left: door_open(west) = (-1,0), angle (0+3)%4 = south), which is the
+ * route's first step; it reverts after 500 ticks (~150 s). So, wedged NEXT TO A DOOR (door table / door edge / door-tracker
+ * entry within 1 tile) on a step that is NOT itself through a door-table door edge (that one the door rung opens), the rung
+ * masks the route's NEXT tile (the step the server refused) for TRAVEL_EDGE_MASK_TICKS and re-plans on the exact rsmod
+ * planner around it; while a mask is near the start,
+ * planTravel keeps honouring it. A detour longer than TRAVEL_EDGE_DETOUR_MAX x the remaining route + 40 tiles, or none at
+ * all, drops the mask and the ladder goes on to the door rung (op1 of a CLOSED door only). FB_TRAVEL_EDGE_MASK_TICKS=0 = off.
+ */
+export const TRAVEL_EDGE_MASK_TICKS = Number(process.env.FB_TRAVEL_EDGE_MASK_TICKS ?? 300);
+const TRAVEL_EDGE_DETOUR_MAX = 1.5;
+/** a masked tile is honoured by a plan that starts within this many tiles of it */
+const TRAVEL_EDGE_MASK_NEAR = 40;
+/**
  * ⭐ THE CPU / MOVE BRAKE. Hard floor, in ticks, between two FULL re-plans in doTravel.
- * `planRoute` is SYNCHRONOUS (~570ms for a long route) inside the packet loop, and each re-plan also
+ * `planRoute` is SYNCHRONOUS (~570ms fora long run ) inside the packet loop, and each re-plan also
  * re-arms an immediate MOVE. Six ticks is what the stall repair already intends (it zeroes its own
  * counter every time it fires); making it an EXPLICIT floor is what survives a corrupted counter.
  */
@@ -258,6 +363,17 @@ export const TRAVEL_REPLAN_MIN_TICKS = Number(process.env.FB_TRAVEL_REPLAN_MIN_T
  */
 export const TRAVEL_WEDGE_DOOR_TRIES = Number(process.env.FB_TRAVEL_WEDGE_DOOR_TRIES ?? 2);
 export const TRAVEL_DOOR_MASK_TICKS = Number(process.env.FB_TRAVEL_DOOR_MASK_TICKS ?? 600);
+/**
+ * LOCKED DOOR: the server ANSWERED an op on a door with "The door is locked."
+ * (x3, the shiny-key door 99 every planner routed through). That is not a door held shut by someone: it will not open for
+ * opener) for this long instead of being re-tried. FB_LOCKED_DOOR_MASK_TICKS=0 = off.
+ */
+export const TRAVEL_LOCKED_DOOR_MASK_TICKS = Number(process.env.FB_LOCKED_DOOR_MASK_TICKS ?? 3000);
+/** a server line that says a door/gate refused to open ("The door is locked.", "This gate is locked.", "The cell gate is
+ *  securely locked.", "The door seems to be pretty locked." ...); never "You unlock the door." */
+export function isLockedDoorMsg(text: string): boolean {
+    return /\b(door|gate)\b[^.!]*\blocked\b/i.test(text) && !/\bunlock/i.test(text);
+}
 /** How far along the route (tiles from the walker cursor) the wedge rung looks for the blocking door. */
 export const TRAVEL_WEDGE_DOOR_LOOKAHEAD = 12;
 /** TRAVEL_DOORS keyed "level,x,z" — the closed-variant loc id/op a blind wedge OPLOC sends. */
@@ -395,6 +511,8 @@ const enum Out {
     OPNPC1 = ClientProt.OPNPC1,
     OPNPC2 = ClientProt.OPNPC2,  // "Attack" (op2 on man/goblin/chicken/rat)
     OPNPC3 = ClientProt.OPNPC3,
+    OPNPC4 = ClientProt.OPNPC4,  // e.g. slayer master "Trade", Aubury "Teleport", Fadli "Buy"
+    OPNPC5 = ClientProt.OPNPC5,
     // ⛔ THE OP LABELS ARE CONTENT, AND THIS CONTENT IS NOT THE OBVIOUS ORDER. `login.rs2:18-32` is
     // the authority: op2 = "Attack" (and ONLY inside the wilderness — `set_player_op(null, 2, …)`
     // everywhere else, wilderness.rs2 re-enables it), op3 = "Follow", op4 = "Trade with", op5 = null.
@@ -457,6 +575,8 @@ const HP_STAT = 3;                      // hitpoints stat index
 const PRAYER_STAT = 5;                  // prayer stat index (bury_bone.rs2 stat_advance target)
 const COINS_OBJ = 995;                  // coins
 const INV_INTERFACE = 3214;             // inventory:inv (main backpack)
+/** OPHELD1..5 by op number (index 0 unused). */
+const HELD_OPCODES = [0, ClientProt.OPHELD1, ClientProt.OPHELD2, ClientProt.OPHELD3, ClientProt.OPHELD4, ClientProt.OPHELD5] as const;
 /** RS stat index -> name (PlayerStat.ts order; same table as route-gate.ts STAT_NAMES, kept local: no import cycle). */
 const ACCT_STAT_NAMES: readonly string[] = ['attack', 'defence', 'strength', 'hitpoints', 'ranged', 'prayer', 'magic', 'cooking', 'woodcutting', 'fletching', 'fishing', 'firemaking', 'crafting', 'smithing', 'mining', 'herblore', 'agility', 'thieving', 'stat18', 'stat19', 'runecraft'];
 const WORN_INTERFACE = 1688;            // wornitems:wear — the EQUIPPED inv (isWorn reads this)
@@ -504,7 +624,7 @@ export const BURYABLE_BONES = new Map<number, number>([
 // Counted (never buried) so the leak is visible instead of invisible.
 export const BONE_LOOKALIKES = new Set([
     527, 529, 531, 533, 535, 537, 2531, 2860, 3124, 3126, 3184,   // cert_* notes
-    3179, 3180, 3181, 3182, 3185, 3186, 3187,                     // mm_* category=6 decoys
+    3179, 3180, 3181, 3182, 3185, 3186, 3187,
 ]);
 const PLAYER_KIT_MODAL = 3559;          // player_kit char-design modal
 const PLAYER_KIT_ACCEPT = 3651;         // player_kit:accept button
@@ -1072,6 +1192,22 @@ class LeanBot extends LeanClient implements AckHost {
      *  from a DELTA across brain(), so nothing else this tick (and above all the anti-kick warm below)
      *  can forge a liveness signal. */
     brainSentThisTick = false;
+    // ---- USER-EVENT BACKLOG (a fresh pile and the bot did not move 2 tiles
+    // in 10 t, no eat / modal / gate). Engine NetworkPlayer.decodeIn reads at most USER_EVENT.limit = 5 user packets per tick (moves,
+    // OP*, OPHELD, IF_BUTTON, CLOSE_MODAL, ...); the rest wait in the socket FIFO, so a client that sends > 5 a tick queues its own
+    // later moves behind old ops. Every packet but NO_TIMEOUT counts (an over-count: safe for a diagnostic). userSendStats() = the
+    // estimated server-side backlog (sum of max(0, sent - 5) carried) and the last 10 ticks' counts.
+    private ueSent = 0; private ueBacklog = 0; private readonly ueHist: number[] = []; private ueWrapped: unknown = null;
+    private userEventTick(): void {
+        if (this.ueWrapped !== this.out) {
+            const o = this.out as unknown as { p1Enc: (v: number) => unknown }; const f = o.p1Enc.bind(o);
+            o.p1Enc = (v: number) => { if (v !== Out.NO_TIMEOUT) this.ueSent++; return f(v); }; this.ueWrapped = this.out;
+        }
+        this.ueBacklog = Math.max(0, this.ueBacklog + this.ueSent - 5);
+        this.ueHist.push(this.ueSent); if (this.ueHist.length > 10) this.ueHist.shift(); this.ueSent = 0;
+    }
+    /** USER-EVENT BACKLOG: estimated server-side user-packet queue + the last 10 ticks' user packets sent */
+    userSendStats(): { backlog: number; last10: number[]; max10: number } { return { backlog: this.ueBacklog, last10: [...this.ueHist], max10: Math.max(0, ...this.ueHist) }; }
 
     /**
      * Consecutive silent brain ticks after which the tick loop sends a NO_TIMEOUT ITSELF.
@@ -1270,7 +1406,9 @@ class LeanBot extends LeanClient implements AckHost {
     npcCount = 0;
     npcIndices = new Int32Array(NPC_ARRAY);
     // ground items in view (from OBJ_ADD/REVEAL zone packets), keyed "wx,wz,obj" — the loot registry.
-    groundItems = new Map<string, { x: number; z: number; obj: number; count: number; tick: number }>();
+    groundItems = new Map<string, { x: number; z: number; obj: number; count: number; tick: number; full?: boolean }>();
+    /** PILE DIAG: the zone (world SW 'x,z') whose UPDATE_ZONE_FULL_FOLLOWS arrived this tick: its OBJ_ADDs are re-sends, not drops */
+    private zoneFullAt = ''; private zoneFullTick = -1;
 
     // --- inventory tracking: comId -> { ids, counts } -----------------------
     invs = new Map<number, { ids: Int32Array; counts: Int32Array }>();
@@ -1278,6 +1416,18 @@ class LeanBot extends LeanClient implements AckHost {
     // --- dialog / modal state ----------------------------------------------
     mainModalId = -1;
     chatModalId = -1;
+    /**
+     * SIDE-WINDOW GUARD (upstream, live). While a bank/shop/trade/duel/GE window is open the server
+     * SILENTLY drops every op on a TAB component (inventory 3214 eat/wield/rub/use/drop/alch, spells, prayer, combat
+     * style, run toggle, logout 2458). Every tab-op sender below goes through `sideGuard.gate(...)`: no side window = sent
+     * at once; side window open = CLOSE_MODAL now, the op held and released on the server's IF_CLOSE (+1 tick). Window
+     * components (bank/shop/trade inventories, bank_main, shop stock) pass straight through. See side-modal-guard.ts.
+     */
+    readonly sideGuard = new SideModalGuard({
+        sendClose: () => this.sendCloseModal(),
+        tick: () => this.tickCount,
+        log: line => console.log(`[fb] ${this.loginUser}: ${line}`),   // rare: every firing is visible (grep 'side-modal guard')
+    });
     resumedDialog = false; // acted on the current dialog page already
     ifText = new Map<number, string>();
     /**
@@ -1319,10 +1469,14 @@ class LeanBot extends LeanClient implements AckHost {
      * `DoorTracker` has been consuming exactly these two packets to authoritative effect since the
      * door-state work — it just filtered everything that was not a door. This hook is the same
      * channel, unfiltered:
-     *   * `locId >= 0` — LOC_ADD_CHANGE: this tile now holds THAT loc (tree -> stump, rock -> depleted).
-     *   * `locId === -1` — LOC_DEL: the runtime change was REMOVED, so the static map loc is back
-     *     (stump -> tree, i.e. respawn). This is the restore signal; treating it as "the loc vanished"
-     *     is the one misreading to avoid.
+     *   * `locId >= 0` — LOC_ADD_CHANGE: the tile's LAYER (shape = info >> 2) now holds THAT loc: tree -> stump,
+     *     rock -> depleted, an open door leaf; and every RESPAWN (stump -> tree, a loc_del'd plant / door back =
+     *     its own static id: engine World.addLoc / revertLoc both send LOC_ADD_CHANGE).
+     *   * `locId === -1` — LOC_DEL: the loc in that layer is GONE (engine Zone.removeLoc). Either a loc_del'd
+     *     STATIC loc (a picked onion / flax / cabbage / potato / wheat, an opened door's closed leaf) or a
+     *     DYNAMIC loc_add'd one despawning (the open leaf, a fire, a cannon). It never means "the static is
+     *     back" (rev 289, re-read the old wording here made core.ts re-op emptied plants).
+     *   * `info` = the packet's (shape << 2) | angle, on both kinds, so a consumer can tell the layer.
      *
      * COST WHEN UNSET: one null check per zone sub-message. It cannot throw into the decode loop — a
      * consumer's exception would desync the packet stream, which is the one failure a hook must not be
@@ -1359,9 +1513,36 @@ class LeanBot extends LeanClient implements AckHost {
         }
     }
 
+    /** UPDATE_ZONE_FULL_FOLLOWS: the 8x8 zone at world (zoneX, zoneZ) on `level` is re-sent from the static map and
+     *  every runtime loc in it follows as LOC_ADD_CHANGE / LOC_DEL (engine Zone.writeFullFollows: a zone entering
+     *  view). A consumer drops its per-zone live state here, or a change that reverted out of view stays believed
+     *  forever (the DoorTracker.resetZone lesson). Same contract as onLocZoneChange: null = free, a throw is counted. */
+    onLocZoneReset: ((level: number, zoneX: number, zoneZ: number) => void) | null = null;
+    private fireLocZoneReset(level: number, zoneX: number, zoneZ: number): void {
+        if (!this.onLocZoneReset) return;
+        try {
+            this.onLocZoneReset(level, zoneX, zoneZ);
+        } catch (e) {
+            this.locHookErrors++;
+            const err = e as Error;
+            const sig = `reset:${err?.name}:${err?.message}`;
+            if (sig !== this.lastLocHookErrorSig) {
+                this.lastLocHookErrorSig = sig;
+                console.error(`[fb] ${this.loginUser}: ⛔ onLocZoneReset THREW (swallowed; error #${this.locHookErrors}):\n${err?.stack ?? String(e)}`);
+            }
+        }
+    }
+
     // --- run energy (P1-H) --------------------------------------------------
     /** 0..100 percent, or -1 before the first UPDATE_RUNENERGY of the session. */
     runEnergy = -1;
+    /** WALK MODE: MOVE packets sent on a tick <= moveWalkUntil carry ctrl/run 0 = walk (the engine RECOVERS energy on a < 2-step tick:
+     *  Player.ts updateEnergy; the run varp itself still runs). It expires by itself: every other move runs as before. A subclass renews it
+      */
+    moveWalkUntil = -1;
+    protected walkNow(): boolean { return this.moveWalkUntil >= 0 && this.tickCount <= this.moveWalkUntil; }
+    /** kg from UPDATE_RUNWEIGHT (null = none seen yet) */
+    runWeightKg: number | null = null;
     /** our own player slot from UPDATE_PID (-1 until it arrives): an npc whose FACE_ENTITY is selfPid + 32768 is targeting us. */
     selfPid = -1;
 
@@ -1473,6 +1654,7 @@ class LeanBot extends LeanClient implements AckHost {
     underAttackMsgs = 0;        // "I'm already under attack!"       -> same single-way lock block
     notAfterYouMsgs = 0;        // "It's not after you."             -> macro-event npc, NOT the lock
     cantReachMsgs = 0;          // "I can't reach that!"             -> naive self-route failed
+    swingN = 0; swingTick = -1;
     /** last HINT_ARROW tile (type 2..6; null after hint_stop / never) — e.g. the Agility Arena's flashing pillar */
     hintTile: { x: number; z: number; tick: number } | null = null;
     hintArrowPackets = 0;
@@ -1712,6 +1894,13 @@ class LeanBot extends LeanClient implements AckHost {
     dialogRedriveTicks = Number(process.env.FB_DIALOG_REDRIVE ?? 10);
     /** Re-drives before we give up, name DIALOG-STUCK and force the page closed. */
     dialogMaxRedrives = Number(process.env.FB_DIALOG_REDRIVES ?? 5);
+    dialogPageTick = -1e9;
+    /** where we stood (and on which plane) on the current chat page's first brain tick; null = no page / not yet */
+    private dialogPageAt: { x: number; z: number; level: number } | null = null;
+    /** pages dropped because a teleport landed while they were held (tests / diagnostics) */
+    dialogTeleSettled = 0;
+    static readonly DIALOG_TELE_SETTLE = process.env.FB_DIALOG_TELE_SETTLE !== '0';
+    protected dialogTeleSettleOn(): boolean { return LeanBot.DIALOG_TELE_SETTLE; }
     /** The reason string of the brain branch currently producing nothing, and how long it has. See
      *  spendIdleTick(): a per-BRANCH count, separate from `silentTicks`, because the anti-kick warm this
      *  path issues would ack the whole-brain counter and blind it. */
@@ -1774,6 +1963,9 @@ class LeanBot extends LeanClient implements AckHost {
     travelStartTick = -1;
     travelStartMs = -1;
     lastTravelMoveTick = -100;
+    /** WALK_V2: last tile of the last sent MOVE chunk (doTravel re-sends when it is <= WALK_V2_RESEND_LEFT away) */
+    walkSentEnd: { x: number; z: number } | null = null;
+    walkV2: boolean = WALK_V2;
     travelPrevTile = '';
     travelStallTicks = 0;
     travelSuppressMoveUntil = 0;               // hold MOVEs while an OPLOC door-open resolves
@@ -1781,7 +1973,12 @@ class LeanBot extends LeanClient implements AckHost {
     // WEDGE-DOOR state (travelUnwedge rung 2). Tries per door edge ("level,x,z" -> count + last tick), and
     // the door edges masked out of re-planning after they would not open ("level,x,z" -> door + expiry).
     #twDoorTries = new Map<string, { n: number; tick: number }>();
+    #walkSentPath: Array<{ x: number; z: number }> | null = null;   // WALK_V2: the travelPath the last chunk came from
     #twMaskedDoors = new Map<string, { door: DoorInfo; until: number }>();
+    // LOCKED DOOR state: the last OPLOC sent (which door a "...is locked." answers) and the doors the server called locked
+    // for this bot ("level,x,z" -> door + expiry; also put in #twMaskedDoors for planTravel).
+    private lastOpLoc: { x: number; z: number; loc: number; tick: number } | null = null;
+    #lockedDoors = new Map<string, { door: DoorInfo; until: number }>();
 
     // --- TRAVEL WEDGE WATCHDOG + STRATUM ESCAPE ---------------------------------------------------
     // ⛔ THESE ARE `#`-PRIVATE, AND THAT IS THE POINT, NOT A STYLE CHOICE. The wedge this machinery
@@ -1792,6 +1989,7 @@ class LeanBot extends LeanClient implements AckHost {
     // say so (TS4114 x2), buried in the tree's 690 standing errors. A `#`-private field cannot be
     // shadowed by any subclass in any language-level way, so this class of fault cannot recur here.
     // Read them through `travelWedgeInfo()`.
+    #emptyHoldUntil = -1; #emptyN = 0;
     #twKey = '';                 // "x,z#idx": tile AND waypoint cursor — progress is either one moving
     #twSince = -1;               // tick #twKey last changed
     #twSteps = 0;                // escalation rung reached in the current wedge
@@ -1799,6 +1997,105 @@ class LeanBot extends LeanClient implements AckHost {
     #twReplanTick = -1e9;        // tick of the last FULL re-plan (the CPU / MOVE brake)
     #twLogTick = -1e9;           // last "ladder exhausted" line
     #twSideIdx = 0;              // sidestep direction cursor
+    #twSame = { key: '', n: 0, best: Infinity, at: -1e9 };   // SAME RE-PLAN ESCALATION (TRAVEL_SAME_REPLAN_K)
+    #mlLandKey = ''; #mlLandTick = -1e9;                      // STAND LANDING SETTLE: last landing-candidate tile + tick
+    /** tickCount at which our tile last FAILED the rebuild audit (-1 = never; LeanClient.afterPlayerInfo logs it) */
+    selfPosSuspectTick = -1;
+    /** EDGE-OUT masks: "level,x,z" -> the tile a wedge refused to let us step onto, until tick (see TRAVEL_EDGE_MASK_TICKS) */
+    #twMaskedTiles = new Map<string, { level: number; x: number; z: number; until: number }>();
+    // CATCH-UP TICKS (live: "TRAVEL WEDGED idx=1/464" right after a FRESH plan): when the process stalls
+    // (a slow plan, GC), the server's ticks queue in the socket and are then decoded back-to-back in one burst: every one of them
+    // carries a tile from BEFORE our latest MOVE reached the server, so the tick-counted watchdogs (wedge 24 t, stall 6 t, the
+    // -> a longer backlog), and a MOVE built from the stale tile walks the bot BACK. Self-sustaining. A PLAYER_INFO decoded
+    // < catchUpGapMs after the previous one is a catch-up tick: the travel watchdogs do not count it and doTravel sends no
+    static catchUpGapMs = Number(process.env.FB_CATCHUP_GAP_MS ?? 0);
+    // BRAIN TICK METER (a stall can be OUTSIDE every
+    // timed planner). Every brain() call is timed (2 x performance.now);
+    // logs `SLOW BRAIN TICK` with the bot, its tile and the brain's own words (slowTickWhat), once per bot per minute.
+    // FB_SLOW_TICK_MS (default 250; 0 = no log lines, the totals still count).
+    static slowTickMs = Number(process.env.FB_SLOW_TICK_MS ?? 250);
+    static brainStats = { n: 0, totalMs: 0, worstMs: 0, worstWho: '', slow: 0 };
+    #slowTickSaid = 0;
+    /** what the brain was doing (a subclass names its phase / hold reason); used by the SLOW BRAIN TICK line */
+    slowTickWhat(): string { return this.mode ?? ''; }
+    static noteBrainTick(b: LeanBot, ms: number, t0 = performance.now() - ms): void {
+        const s = LeanBot.brainStats;
+        s.n++; s.totalMs += ms;
+        if (ms > s.worstMs) { s.worstMs = ms; s.worstWho = b.loginUser; }
+        if (LeanBot.slowTickMs <= 0 || ms < LeanBot.slowTickMs) return;
+        s.slow++;
+        if (Date.now() - b.#slowTickSaid < 60_000) return;
+        b.#slowTickSaid = Date.now();
+        let what = ''; try { what = b.slowTickWhat(); } catch { /* status only */ }
+        let at = ''; try { const t = b.playerTile(); at = `(${t.x},${t.z},L${b.minusedlevel ?? 0})`; } catch { /* no tile yet */ }
+        const fsIn = syncWatch.mode ? fmtSyncOp(syncOpDuring(t0, t0 + ms)) : 'unwatched';   // the tick's START (ISO) + the sync fs op that spanned it
+        console.error(`[fb] ${b.loginUser}: ⛔ SLOW BRAIN TICK ${Math.round(ms)} ms at ${at}${b.catchUpTick ? ' (catch-up tick)' : ''}: ${what.slice(0, 200)} | t0=${new Date(Date.now() - ms).toISOString()} fsInFlight=${fsIn}`);
+    }
+    /** the 60 s loop-line segment, and reset */
+    static brainStatsTake(): string {
+        const s = LeanBot.brainStats;
+        const out = `brain n=${s.n} ms=${Math.round(s.totalMs)} slow>=${LeanBot.slowTickMs}ms=${s.slow} worst=${Math.round(s.worstMs)}ms${s.worstWho ? ` ${s.worstWho}` : ''}`;
+        s.n = 0; s.totalMs = 0; s.worstMs = 0; s.worstWho = ''; s.slow = 0;
+        return out;
+    }
+    catchUpTick = false;
+    #lastPiMs = 0;
+    /** the sim's virtual PLAYER_INFO decode clock in ms (sim/coop.ts sets it per tick; null = performance.now, live) */
+    piClockMs: number | null = null;
+    catchUpTicks = 0;
+    // ---- CATCH-UP REFLEX FIRST (plan-guard.ts backlogReflexOn, LB_BACKLOG_REFLEX) ---------------------
+    // After a loop stall the server's ticks are decoded back to back; each catch-up tick runs the brain on a STALE hp (the
+    // tick's stats arrive after its PLAYER_INFO), and travel / watchdogs ignore them. When the backlog has DRAINED (the
+    // stream holds no more bytes) the reflex runs ONCE on the freshest hp - eat / pray - before the next live brain tick.
+    #backlogArmed = false;
+    backlogReflexes = 0; backlogReflexActs = 0;
+    /** eat (and, in subclasses, pray) on the freshest state; true = it sent something. Base: eatAtHp() with foodObj. */
+    protected backlogReflex(): boolean {
+        const fo = this.reflexFood();
+        if (fo < 0 || this.hp < 0 || this.maxHp <= 0 || this.hp > this.eatAtHp() || this.tickCount - this.lastEatTick < 3) return false;
+        const sl = this.slotOf(fo);
+        if (sl < 0) return false;
+        this.opHeld1(fo, sl); this.lastEatTick = this.tickCount;
+        return true;
+    }
+    protected reflexFood(): number { return this.foodObj; }
+    private backlogDrained(): void {
+        this.#backlogArmed = false;
+        if (!backlogReflexOn() || (this as any).disposed) return;
+        this.backlogReflexes++;
+        let acted = false;
+        try { acted = this.backlogReflex(); } catch (e) { console.error(`[fb] ${this.loginUser}: backlog reflex threw: ${(e as Error).message}`); }
+        if (!acted) return;
+        this.backlogReflexActs++;
+        if (!this.quiet) console.log(`[fb] ${this.loginUser}: catch-up backlog drained - reflex on fresh hp ${this.hp}/${this.maxHp} (tick ${this.tickCount})`);
+        try { this.flush(); } catch { /* socket gone */ }
+    }
+    // REPLAN BACKOFF per destination (plan-guard.ts ReplanBackoff): 3 EXPENSIVE (>= 250 ms) wedge/stall re-plans inside 2 min
+    // block re-planning toward that destination for 30 s, doubling per block (cap 10 min). FB_REPLAN_BACKOFF_N=0 = off.
+    readonly replanBackoff = new ReplanBackoff(Number(process.env.FB_REPLAN_BACKOFF_N ?? 3), Number(process.env.FB_REPLAN_BACKOFF_WINDOW_MS ?? 120_000),
+        Number(process.env.FB_REPLAN_BACKOFF_BASE_MS ?? 30_000), Number(process.env.FB_REPLAN_BACKOFF_MAX_MS ?? 600_000),
+        Number(process.env.FB_REPLAN_BACKOFF_MIN_MS ?? 250));
+    #planDestKey = '';           // destination of the last lazy plan (same key again = a RE-plan)
+    #blockLogUntil = 0;
+    private travelDestKey(): string { return `${this.travelLevel},${this.travelDest.x},${this.travelDest.z}`; }
+    // MULTI-LEVEL PLAN BACKOFF : a multi-level plan
+    // (planMultiLevel: closed doors / toll cut / v3 cuts + faces / travel network, each leg a full search) is SYNCHRONOUS and
+    // was neither timed nor backed off. Same rule as replanBackoff, on its own instance (that one tracks ONE destination and
+    // the two would reset each other): 3 multi-level plans >= 250 ms toward one goal in 2 min without arriving -> no
+    // multi-level plans toward it for 30 s, doubling (cap 10 min). While blocked mlDrive takes its no-plan fallback and
+    readonly mlBackoff = new ReplanBackoff(Number(process.env.FB_ML_BACKOFF_N ?? 3), Number(process.env.FB_ML_BACKOFF_WINDOW_MS ?? 120_000),
+        Number(process.env.FB_ML_BACKOFF_BASE_MS ?? 30_000), Number(process.env.FB_ML_BACKOFF_MAX_MS ?? 600_000),
+        Number(process.env.FB_ML_BACKOFF_MIN_MS ?? 250));
+    lastMlPlanMs = 0;
+    /** true = re-planning toward the current travel destination is backed off (the brain should take its fallback) */
+    travelBlocked(): boolean { const k = this.travelDestKey(); return this.replanBackoff.blocked(k) || this.mlBackoff.blocked(k); }
+    /** a wedge/stall re-plan toward the current destination just cost `ms`: feed the backoff, log a block once */
+    private noteReplan(ms: number, why: string): void {
+        const len = this.replanBackoff.note(this.travelDestKey(), ms);
+        if (len > 0) console.error(`[fb] ${this.loginUser}: ⛔ TRAVEL BLOCKED (${this.travelDest.x},${this.travelDest.z},L${this.travelLevel}) - ` +
+            `re-plans keep wedging (last: ${why}, ${Math.round(ms)} ms); no re-plans toward it for ${Math.round(len / 1000)} s ` +
+            `(block #${this.replanBackoff.blockCount})`);
+    }
     #seTarget: ClimbExit | null = null;   // the exit currently being climbed
     #seTries = 0;                // exits given up on (bounds the whole escape)
     #seStartTick = -1e9;         // tick this exit was acquired
@@ -1815,13 +2112,22 @@ class LeanBot extends LeanClient implements AckHost {
     // never imports the portal graph.
     // 3rd arg (TELEPORTS): `{ teleports: caps }` ONLY when teleports are enabled for this bot — otherwise the
     // call is the old 2-arg one, so every existing planner binding (and its plans) is unchanged.
-    multiLevelPlanFn: ((from: MlCoord, to: MlCoord, opts?: { teleports?: MlTeleportCaps; transports?: MlTransportCaps }) => MlLeg[] | null) | null = null;
+    multiLevelPlanFn: ((from: MlCoord, to: MlCoord, opts?: { teleports?: MlTeleportCaps; transports?: MlTransportCaps; closedDoors?: Array<{ level: number; x: number; z: number }>; travel?: boolean }) => MlLeg[] | null) | null = null;
     // TRANSPORT SWITCH (NAV PHASE 1, opt-in; read at every plan): true = pass this bot's caps (items, coins, agility,
     // woodcutting, axe) so the planner may use transports.json edges (ships, the Brimhaven dungeon fee + obstacles, the
     // Taverley dusty-key gate). null/false = the old call, unchanged plans. mlTransportOpts.deny drops edges by id.
     mlTransports: boolean | null = null;
     mlTransportOpts: Partial<MlTransportCaps> = {};
-    private mlNpcDone = false; private mlNpcOps = 0; private mlStandTile = ''; private mlStandMoveTick = 0;
+    /**  foods an npc transport may eat to free the slot its paid item needs (shark, swordfish, lobster, monkfish, karambwan, tuna, salmon, trout) */
+    static readonly SLOT_FOODS = [385, 373, 379, 7946, 3144, 361, 329, 333];
+    static readonly DONEITEM_SLOT = process.env.FB_DONEITEM_SLOT !== '0';
+    private mlFeeShortTick = -1;   // FEE SHORT: tick the npc-fee handover fired with pack coins < the row's req.coins (-1 = none)
+    static readonly FEE_SHORT_TICKS = 30;
+    /** FEE SHORT: park once the loc has had FEE_SHORT_TICKS after an unpaid handover in THIS climb */
+    static feeShortPark(shortTick: number, climbStart: number, now: number): boolean {
+        return shortTick >= 0 && shortTick >= climbStart && now - shortTick > LeanBot.FEE_SHORT_TICKS;
+    }
+    private mlNpcDone = false; private mlNpcOps = 0;private mlStandTile = ''; private mlStandMoveTick = 0;
     // TELEPORT SWITCH (hot-swappable: read at every plan). true/false = explicit; null = follow env FB_TELEPORTS=1.
     mlTeleports: boolean | null = null;
     // Caller-declared quest completions (the gating varps are NOT transmitted to the client).
@@ -1829,6 +2135,11 @@ class LeanBot extends LeanClient implements AckHost {
     // Extra planner knobs merged into the caps (members/fromUnderground/costTiles/minSaveTiles/only).
     mlTeleportOpts: Partial<MlTeleportCaps> = {};
     readonly mlTeleDropped = new Set<string>();   // teleports refused/failed THIS SESSION — never planned again
+    // PER-PLAN OVERRIDE (mlTeleportOverride): read on every plan; non-null = teleports ON for this plan with these
+    // opts merged over mlTeleportOpts (only / reserve / minSaveTiles / quests). null (the default) = the old switch, untouched.
+    mlTeleportOverride: (() => Partial<MlTeleportCaps> | null) | null = null;
+    // LANDED HOOK: called once when a TELEPORT leg lands (after the TELEPORTED line). Logging only.
+    mlTeleportLanded: ((id: string) => void) | null = null;
     // DOOR-STATE TRACKER (null = off). When set, the base packet loop
     // decodes zone LOC_ADD_CHANGE/LOC_DEL and feeds it live door open/closed state read from the SERVER,
     // and the follower SKIPS open doors (never closes one) + PROACTIVELY opens closed ones on the path.
@@ -1852,10 +2163,10 @@ class LeanBot extends LeanClient implements AckHost {
     /** per-climb reposition stand for a multi-tile loc (sideApproachTile; undefined = not chosen yet, null = none) */
     private mlRepoTarget: { x: number; z: number } | null | undefined = undefined;
     private mlForceCommit = false;     // stall-repair -> mlDrive handoff: walking wedged at the leg end, commit the op
-    // Teleport-leg state: null = not casting. `casts` bounds the retries; `rubTick` = OPHELD4 sent, awaiting the choice.
-    private mlTele: { startTick: number; castTick: number; casts: number; rubTick: number; chose: boolean; from: { x: number; z: number; level: number } } | null = null;
-    // Start a cross-stratum journey to (level,x,z). No-op degrade to single-level if no planner/route.
-    startMultiTravel(level: number, x: number, z: number): void {
+    protected mlAtomicRubOn(): boolean { return false; }
+    private mlTele: { startTick: number; castTick: number; casts: number; rubTick: number; chose: boolean; atomic?: boolean; from: { x: number; z: number; level: number } } | null = null;
+    startMultiTravel(level: number, x: number, z: number, cut = false): void {
+        this.mlTravelFailCheck(`${level},${x},${z}`, cut);
         this.mlGoal = { level, x, z }; this.mlPlan = null; this.mlLegIdx = 0; this.mlClimbing = false; this.mlForceCommit = false; this.mlTele = null;
         this.mlRepoStall = 0; this.mlRepoPrevTile = ''; this.mlRepoExtended = false; this.mlRepoTarget = undefined;   // per-climb reposition state
         this.arrived = false; this.travelPath = null;
@@ -1892,6 +2203,12 @@ class LeanBot extends LeanClient implements AckHost {
         return total;
     }
 
+    /** One slot of a partial update. The server's FULL update stops at the last used slot (UpdateInvFullEncoder), so a NEW kind of item banked into a
+     *  bank of more than 44 types lands one past our list: it was dropped until the next bank open (live: a banked cape in neither pack nor bank). */
+    private setInvSlot(comId: number, slot: number, id: number, count: number): void {
+        if (slot < 0 || slot > 4095) return;
+        const inv = this.ensureInv(comId, slot + 1); inv.ids[slot] = id; inv.counts[slot] = count;
+    }
     private ensureInv(comId: number, minSize: number): { ids: Int32Array; counts: Int32Array } {
         let inv = this.invs.get(comId);
         if (!inv || inv.ids.length < minSize) {
@@ -1915,7 +2232,14 @@ class LeanBot extends LeanClient implements AckHost {
         this.out.random = this.outIsaac; // p1Enc encrypts opcodes with outgoing ISAAC
 
         for (;;) {
+            // a catch-up burst has drained (nothing more buffered): the reflex, on the freshest hp
+            if (this.#backlogArmed && !(((this.stream as unknown as { available?: number })?.available ?? 0) > 0)) this.backlogDrained();
             const rawOpcode = await this.readByte();
+            // EOF: ClientStream.read() RETURNS -1 once the server closed the socket and the buffer is empty (it does not throw).
+            // Decoded as data, -1 became a random opcode + a size of -1 and the handler ran on the previous packet's bytes: in the sim
+            // that threw 'eek! Too many npcs' / 'Out of bounds access' (NPC_INFO, psize=-1) - and a garbage opcode could also
+            // land on a state-changing case (e.g. LOGOUT resolves run() as a kick). A closed socket is a reject, like the WebSocket one.
+            if (rawOpcode < 0) throw new Error('socket closed (EOF)');
             const opcode = (rawOpcode - this.inIsaac.nextInt) & 0xff;
 
             let psize = ServerProtSizes[opcode];
@@ -1925,7 +2249,9 @@ class LeanBot extends LeanClient implements AckHost {
                 const hi = await this.readByte();
                 const lo = await this.readByte();
                 psize = (hi << 8) | lo;
+                if (hi < 0 || lo < 0) psize = -1;
             }
+            if (psize < 0) throw new Error(`socket closed (EOF) in the size of opcode ${opcode}`);
 
             if (psize > 0) {
                 await this.readBody(psize);
@@ -1942,6 +2268,7 @@ class LeanBot extends LeanClient implements AckHost {
                     // The publish ack. See LeanClient.serverLogoutAt for why this is a different fact
                     // from `lastDropReason` and why a lane's wind-down waits for THIS one.
                     this.serverLogoutAt = Date.now();
+                    this.flushAccountLedgerAtLogout();   // the ledger tile = the logout tile, not the login tile
                     this.lastDropReason = 'server LOGOUT (kick or idle-logout)';
                     if (!this.quiet) console.log('[fb] server sent LOGOUT');
                     // ⛔ STRANDED AWAITERS. A 30s waitForChat / a sendWait parked on a tick that will
@@ -1991,6 +2318,7 @@ class LeanBot extends LeanClient implements AckHost {
                             }
                         }
                     }
+                    this.noteRebuild();   // the self-position audit on the next PLAYER_INFO (LeanClient.afterPlayerInfo)
                     break;
                 }
 
@@ -2004,6 +2332,17 @@ class LeanBot extends LeanClient implements AckHost {
                         throw e;
                     }
                     this.tickCount++;
+                    if (!this.afterPlayerInfo()) this.selfPosSuspectTick = this.tickCount;   // our tile failed the rebuild audit
+                    this.scriptedSettleTick();   // SCRIPTED GATE crossing: landed / gave up (scripted-menus.ts ScriptedSettle)
+                    if (this.vaultPending && this.tickCount - this.lastVaultWriteTick >= 25) this.snapshotVault();   // trailing vault write
+                    {   // CATCH-UP TICK: decoded right behind the previous PLAYER_INFO = a socket backlog after a loop stall
+                        const piNow = this.piClockMs ?? performance.now();   // piClockMs: the sim's virtual decode clock (sim/coop.ts freeze)
+                        this.catchUpTick = LeanBot.catchUpGapMs > 0 && !SIM_LOCKSTEP && this.#lastPiMs > 0 && piNow - this.#lastPiMs < LeanBot.catchUpGapMs;
+                        this.#lastPiMs = piNow;
+                        if (this.catchUpTick) { this.#backlogArmed = true; this.catchUpTicks++; }
+                    }
+                    // the hit clock the combat plan gate reads (an hp drop = a hit; hp is the last decoded stat)
+                    if (this.hp >= 0) { if (this.#hitHpSeen >= 0 && this.hp < this.#hitHpSeen) this.#hitTick = this.tickCount; this.#hitHpSeen = this.hp; }
                     // offline sim (engine SIM_LOCKSTEP=1): tell the engine we are done with this tick — after the
                     // settle window and after the brain's own sends (setImmediate x2), so actions land on the next cycle
                     // and only once every controller this tick woke (a sendWait that resolved) has parked again on a
@@ -2028,6 +2367,7 @@ class LeanBot extends LeanClient implements AckHost {
                         else setTimeout(() => setImmediate(() => setImmediate(ack)), SIM_SETTLE_MS + 1);
                     }
                     this.doorTracker?.setTick(this.tickCount);
+                    this.sideGuard.onTick();   // release tab ops held behind a CLOSE_MODAL (no-op when nothing is held)
                     if (this.acctDirty) this.snapshotAccount();   // flush a throttled stat change (account ledger)
                     // ---- GROUND-ITEM SWEEP -------------------------------------------------------------
                     // ⛔ groundItems ONLY EVER SHRANK INSIDE A READER. Eviction lived in findGroundItem()
@@ -2058,8 +2398,11 @@ class LeanBot extends LeanClient implements AckHost {
                     // read, the anti-kick warm would ACK ITSELF and the detector would go blind on the
                     // very fault it exists to catch. See checkBrainLiveness().
                     const outPosBeforeBrain = this.out.pos;
+                    this.userEventTick();   // USER-EVENT BACKLOG: roll last tick's count into the server-queue estimate
+                    const brainT0 = performance.now();
                     try {
-                        this.brain();
+                        this.everyTick();
+                        try { this.brain(); } finally { this.afterBrain(); }
                     } catch (e) {
                         // ⛔ THE STACK, NOT THE MESSAGE. This catch is what keeps one bad tick from killing a
                         // whole process — which is also what makes it a perfect hiding place: the bot keeps
@@ -2084,6 +2427,7 @@ class LeanBot extends LeanClient implements AckHost {
                     // ⛔ A THROWN BRAIN IS A SILENT BRAIN. The catch above keeps the bot decoding, which
                     // is exactly why the throw hides — so the throw must feed the SAME liveness signal a
                     // silent branch does, or a per-tick TDZ crash reads as "healthy, just idle".
+                    LeanBot.noteBrainTick(this, performance.now() - brainT0, brainT0);
                     this.brainSentThisTick = this.out.pos > outPosBeforeBrain;
                     // ---- INTERACTION ACKNOWLEDGMENT (parity package 3) --------------------------------
                     // ONE pass over the preallocated per-kind records, AFTER brain() so an expectation
@@ -2127,10 +2471,7 @@ class LeanBot extends LeanClient implements AckHost {
                     // 38ns/call measured (`bun headless/progress-watchdog.ts --bench`); `xp`/`gp` are
                     // already-computed fields and the tile read is two array indexes. Nothing here allocates unless a stall is RAISED.
                     if (this.watchdog) {
-                        const wt = this.playerTile();
-                        const st = this.watchdog.observe(this.tickCount, {
-                            xp: this.totalXp(), gp: this.coins(), x: wt.x, z: wt.z, phase: this.tickBucket,
-                        });
+                        const st = this.watchdog.observe(this.tickCount, this.watchdogProbe());
                         if (st && st.ticks === st.patience) {
                             console.error(`[fb] ${this.loginUser}: ${st.note}`);
                         }
@@ -2172,6 +2513,16 @@ class LeanBot extends LeanClient implements AckHost {
                     this.doorTracker?.resetZone(this.minusedlevel, this.mapBuildBaseX + this.zoneBaseX, this.mapBuildBaseZ + this.zoneBaseZ);
                     if (this.doorTracker) clearLiveLeavesInZone(this.minusedlevel, this.mapBuildBaseX + this.zoneBaseX, this.mapBuildBaseZ + this.zoneBaseZ);
                     this.fireZoneReset(this.minusedlevel, this.mapBuildBaseX + this.zoneBaseX, this.mapBuildBaseZ + this.zoneBaseZ);
+                    this.fireLocZoneReset(this.minusedlevel, this.mapBuildBaseX + this.zoneBaseX, this.mapBuildBaseZ + this.zoneBaseZ);
+                    // ZONE RESET = GROUND RESET (live: a pile 'seen' ~200 t, every take silent =
+                    // OpObjHandler found no obj). Engine Zone.writeFullFollows 'completely resets the client zones to default' and re-sends
+                    // every obj we may see there as OBJ_ADD right after; a pile taken / despawned while the zone was out of view (a bank
+                    // trip: active zones are ours +-3) never got its OBJ_DEL and stayed a ghost for up to 300 t. GROUND_ZONE_RESET=0 = off.
+                    this.zoneFullAt = `${this.mapBuildBaseX + this.zoneBaseX},${this.mapBuildBaseZ + this.zoneBaseZ}`; this.zoneFullTick = this.tickCount;   // PILE DIAG
+                    if (process.env.GROUND_ZONE_RESET !== '0' && this.groundItems.size > 0) {
+                        const zx = this.mapBuildBaseX + this.zoneBaseX, zz = this.mapBuildBaseZ + this.zoneBaseZ;
+                        for (const [key, g] of this.groundItems) if (g.x >= zx && g.x < zx + 8 && g.z >= zz && g.z < zz + 8) this.groundItems.delete(key);
+                    }
                     break;
                 }
                 case ServerProt.UPDATE_ZONE_PARTIAL_ENCLOSED: {
@@ -2208,7 +2559,8 @@ class LeanBot extends LeanClient implements AckHost {
                     if (comId === INV_INTERFACE) this.ackRevs[Rev.Inv]!++;
                     else if (comId === WORN_INTERFACE) this.ackRevs[Rev.Worn]!++;
                     if (this.debug) console.log(`[fb] INV_FULL com=${comId} size=${size} coins=${this.coinsIn(inv)}`);
-                    if (comId === 5382) this.snapshotVault();   // client-side resource ledger (see snapshotVault)
+                    if (comId === 5382) this.vaultBankAt = Date.now();   // BANK READ TIME (see vaultBankAt)
+                    if (comId === 5382) { this.vaultBankSeen = true; this.snapshotVault(); }   // client-side resource ledger (see snapshotVault)
                     // A wear only COUNTS when the server moves the obj into the worn inv. Counting the
                     // OPHELD2 we sent instead would count every silent refusal as a success.
                     if (comId === WORN_INTERFACE && this.gearMode) this.noteGearWorn();
@@ -2217,26 +2569,20 @@ class LeanBot extends LeanClient implements AckHost {
 
                 case ServerProt.UPDATE_INV_PARTIAL: {
                     const comId = this.in.g2();
-                    let inv = this.ensureInv(comId, 44);
+                    const inv = this.ensureInv(comId, 44);   // (may be replaced by a longer one below)
                     while (this.in.pos < psize) {
                         const slot = this.in.gsmart();   // rev 289: psmart (was p1 @274)
                         const id = this.in.g2() - 1; // server sends obj.id+1 (0 = empty)
                         let count = this.in.g1();
                         if (count === 255) count = this.in.g4();
-                        // max-QP session 8 (glory audit 'LOST 1' in qt26/qt35 = a glory_3 deposited into a NEW bank slot was
-                        // never seen): INV_FULL sizes the inv to the slots it sent (the bank: used slots only), so a partial
-                        // update for the next free slot fell outside and was DROPPED. Grow to fit (bank <= 288 slots).
-                        if (slot >= inv.ids.length && slot < 1024) inv = this.ensureInv(comId, slot + 1);
-                        if (slot >= 0 && slot < inv.ids.length) {
-                            inv.ids[slot] = id;
-                            inv.counts[slot] = count;
-                        }
+                        this.setInvSlot(comId, slot, id, count);
                     }
                     this.ackRevs[Rev.AnyInv]!++;
                     if (comId === INV_INTERFACE) this.ackRevs[Rev.Inv]!++;
                     else if (comId === WORN_INTERFACE) this.ackRevs[Rev.Worn]!++;
-                    if (this.debug) console.log(`[fb] INV_PARTIAL com=${comId} coins=${this.coinsIn(inv)}`);
-                    if (comId === 5382) this.snapshotVault();   // deposits stream in as PARTIAL updates
+                    if (this.debug) console.log(`[fb] INV_PARTIAL com=${comId} coins=${this.coinsIn(this.invs.get(comId) ?? inv)}`);
+                    if (comId === 5382) this.vaultBankAt = Date.now();   // BANK READ TIME (see vaultBankAt)
+                    if (comId === 5382) { this.vaultBankSeen = true; this.snapshotVault(); }   // deposits stream in as PARTIAL updates
                     if (comId === WORN_INTERFACE && this.gearMode) this.noteGearWorn();
                     break;
                 }
@@ -2335,6 +2681,11 @@ class LeanBot extends LeanClient implements AckHost {
                     this.runEnergy = this.in.g1();
                     break;
                 }
+                case ServerProt.UPDATE_RUNWEIGHT: {
+                    const v = this.in.g2();
+                    this.runWeightKg = v > 32767 ? v - 65536 : v;
+                    break;
+                }
 
                 // ---- OUR OWN PLAYER SLOT (Client.ts UPDATE_PID: g2 slot, g1 members) -------------------
                 case ServerProt.UPDATE_PID: {
@@ -2343,8 +2694,16 @@ class LeanBot extends LeanClient implements AckHost {
                     break;
                 }
 
+                case ServerProt.IF_OPENSIDE: {
+                    // openSideModal (if_openside): a side-only window also sets ModalState.SIDE. Nothing else reads it.
+                    this.sideGuard.onOpenSide(-1);
+                    if (this.debug) console.log(`[fb] MODAL open_sideonly=${this.in.g2()} t${this.tickCount}`);
+                    break;
+                }
+
                 case ServerProt.IF_OPENMAIN: {
                     this.mainModalId = this.in.g2();
+                    if (this.sideGuard.open) this.sideGuard.onClose();   // openMainModal clears SIDE (engine sends IF_CLOSE first)
                     this.ackRevs[Rev.Modal]!++;
                     if (this.debug) console.log(`[fb] MODAL open=${this.mainModalId} t${this.tickCount}`);
                     this.chatModalId = -1;
@@ -2356,6 +2715,7 @@ class LeanBot extends LeanClient implements AckHost {
                     this.mainModalId = this.in.g2();
                     this.ackRevs[Rev.Modal]!++;
                     this.in.g2(); // sideComId (ignored)
+                    this.sideGuard.onOpenSide(this.mainModalId);   // the server's ModalState.SIDE: tab components now invisible
                     if (this.debug) console.log(`[fb] MODAL open_side=${this.mainModalId} t${this.tickCount}`);
                     this.chatModalId = -1;
                     this.onDialogPageChanged();   // resumedDialog + the fixpoint guard (re-drive budget)
@@ -2375,6 +2735,7 @@ class LeanBot extends LeanClient implements AckHost {
                     }
                     this.mainModalId = -1;
                     this.chatModalId = -1;
+                    this.sideGuard.onClose();   // closeModal() ran server-side: held tab ops release at the next PLAYER_INFO
                     this.ackRevs[Rev.Modal]!++;
                     this.onDialogPageChanged();   // resumedDialog + the fixpoint guard (re-drive budget)
                     break;
@@ -2442,6 +2803,8 @@ class LeanBot extends LeanClient implements AckHost {
                         // Stun (a failed pickpocket stuns for 8 ticks, pickpocket.dbrow): the server
                         // ignores ops until it wears off, so record when that is.
                         if (text.includes('stunned')) this.stunnedUntil = this.tickCount + 9;
+                        if (text.startsWith('You swing your axe')) { this.swingTick = this.tickCount; this.swingN++; }
+                        if (isLockedDoorMsg(text)) this.noteLockedDoor(text);
                         // Mining: the server ANSWERS a poke at an empty rock — rotation can be
                         // message-driven instead of waiting out a dwell timer (miners were standing
                         // idle at spent rocks for 50 ticks each).
@@ -2567,8 +2930,12 @@ class LeanBot extends LeanClient implements AckHost {
     }
 
     private sendIfButton(comId: number): void {
-        this.out.p1Enc(Out.IF_BUTTON);
-        this.out.p2(comId);
+        // side-window guard: a TAB button (prayer, spell, combat style, run, logout) is held behind a CLOSE_MODAL while a
+        // bank/shop/trade window is open; window buttons (bank_main, trade accept, dialog options) go straight out.
+        // NO de-dup key: a toggle pressed twice on purpose (a prayer reset: off+on in one tick) must stay two presses.
+        // LOGOUT 2458 from any caller (hs-* scripts press it through here) = pressLogout: closes even a trade/duel window.
+        if (comId === LeanBot.LOGOUT_BUTTON) { this.pressLogout(); return; }
+        this.sideGuard.gate(comId, () => { this.out.p1Enc(Out.IF_BUTTON); this.out.p2(comId); }, `IF_BUTTON ${comId}`);
     }
 
     private sendResume(comId: number): void {
@@ -2591,15 +2958,21 @@ class LeanBot extends LeanClient implements AckHost {
     // naive walk; matches MoveClickDecoder's start-then-signed-delta layout).
     // `protected`, not private: subclasses need a RAW single-tile step in places where the navgrid
     // cannot help them — above all on LEVEL 1, where findLongPath/findNearPath plan against level-0
+    protected rawPath(level: number, sx: number, sz: number, dx: number, dz: number, maxWaypoints?: number, blockedDoors?: Iterable<DoorInfo>): Array<{ x: number; z: number; level: number }> {
+        return rawFindLongPath(level, sx, sz, dx, dz, maxWaypoints, blockedDoors);
+    }
+    protected moveAllowed(_pts: ReadonlyArray<{ x: number; z: number }>): boolean { return true; }
     // collision and would route a bot through walls that only exist downstairs.
     protected sendMove(destX: number, destZ: number, opclick: boolean): void {
+        if (this.scriptedSettle.holdAll()) { this.scriptedHoldNote(`MOVE (${destX},${destZ})`); return; }   // a MOVE would drop the gate's teleport
         const curX = this.mapBuildBaseX + this.localPlayer.routeX[0];
         const curZ = this.mapBuildBaseZ + this.localPlayer.routeZ[0];
         const dx = destX - curX;
         const dz = destZ - curZ;
+        if (!this.moveAllowed([{ x: destX, z: destZ }])) return;
         this.out.p1Enc(opclick ? Out.MOVE_OPCLICK : Out.MOVE_GAMECLICK);
         this.out.p1(2 * 2 + 3); // bufferSize=2 (start + 1 waypoint) -> length 7
-        this.out.p1(1); // ctrl/run
+        this.out.p1(this.walkNow() ? 0 : 1); // ctrl/run (walk only while moveWalkUntil covers this tick)
         this.out.p2(curX);
         this.out.p2(curZ);
         this.out.p1(dx & 0xff); // signed byte, server reads g1b
@@ -2607,15 +2980,17 @@ class LeanBot extends LeanClient implements AckHost {
     }
 
     // ⭐ `protected`, NOT `private`, AND THAT IS THE WHOLE MAGIC LANE'S HOOK. Every brain reaches the
-    // attack wire through this one method, and the ONLY difference between a melee trainee and a caster
+    // attack wire through this one method, and the ONLY difference between a melee bot and a caster
     // is which packet the "Attack" decision emits — OPNPC2 vs OPNPCT with a spell component. Overriding
     // here means MagicBot inherits LeanBot's target selection, claim registry, adjacency accounting,
     // approach timers and abandon logic UNCHANGED, instead of forking the 300 lines that produce
     // `target`. (The same reasoning that made `wantStyleButton()` a hook for RangedBot.)
     protected sendOpNpc(index: number, op: number): void {
-        // ops 4/5: they used to fall through to OPNPC3, so Pluck (op 4) / the chompy's Attack
-        // (op 5) silently became op 3 (south lane #5). Ops 1-3 are unchanged.
-        this.out.p1Enc(op === 1 ? Out.OPNPC1 : op === 2 ? Out.OPNPC2 : op === 4 ? ClientProt.OPNPC4 : op === 5 ? ClientProt.OPNPC5 : Out.OPNPC3);
+        // ops 4/5: they used to fall through to OPNPC3, so a
+        // master's Trade (op4), Aubury's Teleport (op4), Fadli's Buy (op4) silently became op3. Ops 1-3 are unchanged, and
+        // anything outside 1..5 (0 from a findIndex miss, undefined) still goes out as OPNPC3 exactly as before.
+        // Test: sim/npc-op-wire.test.ts.
+        this.out.p1Enc(op === 1 ? Out.OPNPC1 : op === 2 ? Out.OPNPC2 : op === 4 ? Out.OPNPC4 : op === 5 ? Out.OPNPC5 : Out.OPNPC3);
         this.out.p2(index);
         // ⛔ ARMED AT THE PRIMITIVE, NOT AT THE BRAIN — deliberately. Every brain in the repo reaches the
         // wire through this one method, so coverage here is coverage everywhere WITHOUT editing a single
@@ -2631,10 +3006,12 @@ class LeanBot extends LeanClient implements AckHost {
     // The server validates inv.hasAt(slot, obj), so obj is the RAW obj id (995),
     // NOT the +1 the inventory packets use on the wire.
     private sendInvButton4(obj: number, slot: number, com: number): void {
-        this.out.p1Enc(Out.INV_BUTTON4);
-        this.out.p2(obj);
-        this.out.p2(slot);
-        this.out.p2(com);
+        this.sideGuard.gate(com, () => {   // trade/bank/shop inventories are window coms: never held
+            this.out.p1Enc(Out.INV_BUTTON4);
+            this.out.p2(obj);
+            this.out.p2(slot);
+            this.out.p2(com);
+        }, `INV_BUTTON4 ${obj} com ${com}`);
     }
 
     private keepWarm(): void {
@@ -2645,7 +3022,16 @@ class LeanBot extends LeanClient implements AckHost {
     // Server-side gated on staffModLevel (>=2 for ::tele, >=4 for ::~debugprocs) —
     // on the demo this is a silent no-op; a LOCAL_STAFF_LEVEL server honors it.
     // NOT public chat: sdk.say('::x')/MESSAGE_PUBLIC broadcasts the text instead.
+    // LIVE-HOST GUARD: never write a cheat packet to a non-local host. Live never needs one (the demo
+    // ignores them). No bytes, one log line per process.
     sendCheat(cmd: string): void {
+        if (!connectHostIsLocal()) {
+            if (!cheatRefusalLogged) {
+                cheatRefusalLogged = true;
+                console.error(`[lc] LIVE-HOST GUARD: cheat packets refused for non-local host ${connectHost()} (first: ::${cmd} by ${this.loginUser}); further refusals are silent`);
+            }
+            return;
+        }
         const text = (cmd.startsWith('::') ? cmd.slice(2) : cmd).toLowerCase();
         this.out.p1Enc(ClientProt.CLIENT_CHEAT);
         this.out.p1(text.length + 1); // +1 = pjstr's \0 terminator
@@ -2655,6 +3041,12 @@ class LeanBot extends LeanClient implements AckHost {
     /** Override to drive a main modal this bot opened itself. Return true if handled. */
     protected handleMainModal(): boolean {
         return false;
+    }
+
+    /** Watchdog phase for a tick a subclass's main modal claimed (default 'banking'). A subclass may name its
+     *  GE wait-for-fills 'geWait' (own patience) so idle open offers are not reported as STALL:banking. */
+    protected modalBucket(): string {
+        return 'banking';
     }
 
     /** CLOSE_MODAL, for subclasses that drive their own modal (e.g. the bank). */
@@ -2676,6 +3068,19 @@ class LeanBot extends LeanClient implements AckHost {
      */
     sendPath(pts: { x: number; z: number }[]): void {
         if (pts.length) this.sendMultiMove(pts);
+    }
+    protected sendOpclickPath(pts: { x: number; z: number }[]): void {
+        if (!pts.length) return;
+        if (this.scriptedSettle.holdAll()) { const l = pts[pts.length - 1]; this.scriptedHoldNote(`MOVE (${l?.x},${l?.z})`); return; }
+        const m = buildMultiMove(this.playerTile(), pts, this.walkV2);
+        if (!m || !this.moveAllowed(m.tiles)) return;
+        this.walkSentEnd = m.tiles[m.tiles.length - 1]!;
+        this.out.p1Enc(Out.MOVE_OPCLICK);
+        this.out.p1(2 * m.deltas.length + 5);
+        this.out.p1(this.walkNow() ? 0 : 1);
+        this.out.p2(m.startX);
+        this.out.p2(m.startZ);
+        for (const [dx, dz] of m.deltas) { this.out.p1(dx & 0xff); this.out.p1(dz & 0xff); }
     }
 
     /** INV_BUTTON4 on an arbitrary component (bank deposit-all reuses the trade offer-all packet). */
@@ -2762,7 +3167,7 @@ class LeanBot extends LeanClient implements AckHost {
         }
         return out;
     }
-    protected walkToExact(tx: number, tz: number): boolean {
+    walkToExact(tx: number, tz: number): boolean {
         const me = this.playerTile();
         // ON the tile: clear only OUR OWN cached route. Nulling unconditionally clobbered a DIFFERENT
         // target's in-flight route when a brain exact-walks two targets in one tick (e.g. an on-tile
@@ -2786,7 +3191,7 @@ class LeanBot extends LeanClient implements AckHost {
             return true;
         }
         if (this._weKey !== key || !this._wePath || this._weStall >= 8) {
-            let corners = this.findLongPathFn(this.travelLevel, me.x, me.z, tx, tz);
+            let corners = this.planLong(this.travelLevel, me.x, me.z, tx, tz);
             // EXACT means EXACT: shared planners run an arrive-LADDER ([0,2,4]) and may return a route
             // that stops 2-4 tiles SHORT — from ≤2 tiles out that is a ZERO-PROGRESS route and this
             // walker livelocks on it forever (a bot pinned ONE tile from its target). So when
@@ -2795,7 +3200,7 @@ class LeanBot extends LeanClient implements AckHost {
             const end = corners[corners.length - 1];
             if (!end || end.x !== tx || end.z !== tz) {
                 try {
-                    const raw = guardRaw(rawFindLongPath(this.travelLevel, me.x, me.z, tx, tz), this.travelLevel, me.x, me.z, tx, tz, `[fb] ${this.loginUser} walkExact`);
+                    const raw = guardRaw(this.rawPath(this.travelLevel, me.x, me.z, tx, tz), this.travelLevel, me.x, me.z, tx, tz, `[fb] ${this.loginUser} walkExact`);
                     const rl = raw[raw.length - 1];
                     if (rl && rl.x === tx && rl.z === tz) corners = raw.map(w => ({ x: w.x, z: w.z }));
                 } catch { /* keep the short route; the stall fallback still applies */ }
@@ -3112,6 +3517,22 @@ class LeanBot extends LeanClient implements AckHost {
      * is not a fix. If IF_CLOSE does arrive it re-clears the same fields — idempotent either way.
      */
     protected holdDialogPage(): boolean {
+        // DIALOG TELE SETTLE (live, Varrock spirit tree): a teleport while the page is held means the
+        // server is past it (the tree's bark page is the last page before p_telejump). Drop our view of the page; never
+        // re-drive / DIALOG-STUCK a page the server has left. The next IF_* re-syncs it either way.
+        if (this.chatModalId !== -1 && this.dialogTeleSettleOn()) {
+            const me = this.playerTile(), lv = this.minusedlevel ?? 0;
+            if (teleSincePage(this.dialogPageAt, { x: me.x, z: me.z, level: lv })) {
+                const at = this.dialogPageAt!;
+                console.log(`[fb] ${this.loginUser}: dialog page on modal ${this.chatModalId} RESOLVED BY A TELEPORT ` +
+                    `(${at.x},${at.z},L${at.level}) -> (${me.x},${me.z},L${lv}): the server is past it; dropping the page (dialogTeleSettle)`);
+                this.dialogTeleSettled++;
+                this.chatModalId = -1; this.resumedDialog = false; this.dialogRedrives = 0; this.dialogActedTick = -1;
+                this.dialogPageAt = null; this.dialogPageTick = this.tickCount;
+                this.warm(); this.tickBucket = 'dialog';
+                return true;
+            }
+        }
         const waited = this.tickCount - this.dialogActedTick;
         if (this.dialogActedTick < 0) { this.dialogActedTick = this.tickCount; this.warm(); return true; }
         if (waited < this.dialogRedriveTicks) { this.tickBucket = 'dialog'; this.warm(); return true; }
@@ -3123,8 +3544,10 @@ class LeanBot extends LeanClient implements AckHost {
                 `${this.chatModalId} has not advanced after ${this.dialogRedrives} re-drives over ~${held} ticks. ` +
                 `An open chat modal pins brain() to branch (b), so this bot can do NOTHING ELSE while it ` +
                 `stands: force-closing the page and returning it to its real brain rather than holding a ` +
-                `silent tick forever (the driveDialog fixpoint).`);
+                `silent tick forever (the driveDialog fixpoint). ${this.selfPosDiag()}`);
             this.sendCloseModalPublic();
+            this.dialogPageTick = this.tickCount;   // DIALOG TELE SETTLE: the close tick restarts the travel-wedge clock too
+            this.dialogPageAt = null;
             this.chatModalId = -1;
             this.resumedDialog = false;
             this.dialogRedrives = 0;
@@ -3228,6 +3651,8 @@ class LeanBot extends LeanClient implements AckHost {
     /** Called by every decode arm that observes a NEW dialog/modal page. Resets the fixpoint guard so a
      *  page that genuinely advanced does not inherit the previous one's re-drive budget. */
     protected onDialogPageChanged(): void {
+        // DIALOG TELE SETTLE: a new page (or none) = no page tile yet; branch (b) records it on the page's first brain tick
+        this.dialogPageAt = null;
         this.resumedDialog = false;
         this.dialogRedrives = 0;
         this.dialogActedTick = -1;
@@ -3256,6 +3681,12 @@ class LeanBot extends LeanClient implements AckHost {
             // ---- multiN choice ------------------------------------------------------------------
             // Order of precedence, most specific first:
             //   1. the per-brain dialogPolicy (regex -> option), consulted in the order given;
+            // ---- SCRIPTED MENUS (scripted-menus.ts) ---------------------------------------------------------
+            // A gate conversation whose answer is not option 1 (the Karamja shipyard password), answered by its FULL
+            // option set wherever we stand and whoever opened it (live: a blind opener op'd the gate's other
+            // leaf outside the transport, option 1 refused, re-open, loop). Bounded per conversation; past the bound the
+            // menu is closed and onScriptedMenuExhausted names why.
+            if (this.scriptedMenuTick()) return;
             //   2. the toll-gate payment below;
             //   3. option 1 — the default. (That default is load-bearing: it is "Yes please." on the
             //      guide's skip-tutorial prompt, which every account passes through.)
@@ -3331,6 +3762,10 @@ class LeanBot extends LeanClient implements AckHost {
 
         // (b) any dialog open -> drive it (skip choice / click-to-continue)
         if (this.chatModalId !== -1) {
+            this.dialogPageTick = this.tickCount;
+            // ...and the tile this page opened on, read after this tick's PLAYER_INFO (per page: a script that teleports and
+            // opens its next page in one tick never counts; only a jump while ONE page stays held does)
+            if (!this.dialogPageAt) { const me = this.playerTile(); this.dialogPageAt = { x: me.x, z: me.z, level: this.minusedlevel ?? 0 }; }
             // A tick-bounded LEASE lets a wrapper (bot-facade.ts's talkTo / navigateDialog) read and
             // answer the page itself instead of racing the option-1 auto-driver. Default -1 = never
             // leased, so every existing brain is byte-identical. The tick spent is still SENT: a lease
@@ -3371,7 +3806,7 @@ class LeanBot extends LeanClient implements AckHost {
         if (this.mainModalId !== -1) {
             const before = this.out.pos;
             if (this.handleMainModal()) {
-                this.tickBucket = 'banking';
+                this.tickBucket = this.modalBucket();
                 this.noteModalClaim(this.out.pos === before);
                 return;
             }
@@ -3894,6 +4329,21 @@ class LeanBot extends LeanClient implements AckHost {
     }
     /** Hook: handle a scripted obstacle on the travel route. Return true = this tick is spent. */
     protected travelAssist(): boolean { return this.tollAssist(); }
+    protected everyTick(): void { /* no-op */ }
+    protected watchdogWait(): boolean { return false; }
+    protected watchdogItems(): number | undefined { return undefined; }
+    /** The probe the tick choke point hands the progress watchdog (one method, so a test drives exactly the production wiring). */
+    watchdogProbe(): WatchdogProbe {
+        const wt = this.playerTile();
+        const items = this.watchdogItems();
+        const p: WatchdogProbe = { xp: this.totalXp(), gp: this.coins(), x: wt.x, z: wt.z, phase: this.tickBucket, wait: this.watchdogWait() };
+        if (items !== undefined) p.items = items;
+        return p;
+    }
+    protected afterBrain(): void { /* no-op */ }
+    /** a planned TELEPORT leg is being cast (mlTeleportStep): a position jump now is ours (e.g. the Lumbridge teleport lands
+     *  on the death respawn), not a death */
+    protected teleportInFlight(): boolean { return this.mlTele !== null; }
 
     // =============================================================================================
     // THE AL KHARID TOLL GATE — shared crossing, inherited by EVERY brain
@@ -4552,62 +5002,91 @@ class LeanBot extends LeanClient implements AckHost {
     }
 
     // OPHELD1 = "eat"/op1-on-inv-item. payload = obj(g2) slot(g2) com(g2).
-    private sendEat(obj: number, slot: number): void {
-        this.out.p1Enc(Out.OPHELD1);
-        this.out.p2(obj);
-        this.out.p2(slot);
-        this.out.p2(INV_INTERFACE);
+    private sendEat(obj: number, slot: number, after?: (slot: number) => void): void {
+        this.sendHeldOp(1, obj, slot, after);
+    }
+
+    /** Slot for a held-item op: the caller's slot when sent at once; on a LATE release (held behind a CLOSE_MODAL) the
+     *  caller's slot if it still holds obj, else the first slot that does, else -1 (the op is skipped). */
+    private heldSlot(obj: number, slot: number, late: boolean): number {
+        if (!late) return slot;
+        const inv = this.invForInventory();
+        if (inv && slot >= 0 && slot < inv.ids.length && inv.ids[slot] === obj) return slot;
+        return this.invSlotOf(obj);
+    }
+
+    /**
+     * OPHELD<op> on inventory:inv 3214 — op1 eat/bury/light, op2 wield/wear, op3, op4 rub/operate/empty, op5 drop.
+     * THE one writer for held-item ops: it goes through the side-window guard (upstream drops a 3214 op while a
+     * bank/shop/trade/GE window is open, so the window is closed first and the op sent a tick later). `after(slot)` runs
+     * right after the packet is written (arm an ack there, so a held op is not judged before it was sent).
+     * payload = p2(obj) p2(slot) p2(com).
+     */
+    sendHeldOp(op: 1 | 2 | 3 | 4 | 5, obj: number, slot: number, after?: (slot: number) => void, com = INV_INTERFACE): void {
+        this.sideGuard.gate(com, late => {
+            const s = this.heldSlot(obj, slot, late);
+            if (s < 0) { console.log(`[fb] ${this.loginUser}: side-modal guard: OPHELD${op} ${obj} skipped on release (no longer in the pack)`); return; }
+            this.out.p1Enc(HELD_OPCODES[op]);
+            this.out.p2(obj);
+            this.out.p2(s);
+            this.out.p2(com);
+            after?.(s);
+        }, `OPHELD${op} ${obj}`);
     }
 
     // --- public action wrappers (for probes + skilling/combat brains) ----------
     // op1 on an inv item: bury bones, eat food, light logs, etc. (OPHELD1).
     opHeld1(obj: number, slot: number): void {
-        this.sendEat(obj, slot);
-        this.expectAck(BURYABLE_BONES.has(obj) ? AckKind.BuryBone : AckKind.EatFood, obj, slot, obj);
+        this.sendEat(obj, slot, s => this.expectAck(BURYABLE_BONES.has(obj) ? AckKind.BuryBone : AckKind.EatFood, obj, s, obj));
     }
     // op2 on an inv item = Wield/Wear a weapon/armour (OPHELD2, opcode 2). Same 6-byte payload.
     opHeld2(obj: number, slot: number): void {
-        this.out.p1Enc(ClientProt.OPHELD2);
-        this.out.p2(obj);
-        this.out.p2(slot);
-        this.out.p2(INV_INTERFACE);
         // WORN_UP, not INV — "the server moved it into the worn container" is the only proof of a wear,
         // exactly as the gear ledger already argues at the UPDATE_INV_FULL arm.
-        this.expectAck(AckKind.Equip, obj, slot, obj);
+        this.sendHeldOp(2, obj, slot, s => this.expectAck(AckKind.Equip, obj, s, obj));
     }
     // Interact with an npc: OPNPC<op>. op2 = Attack, op1 = Talk-to, op3 = Pickpocket.
     opNpc(index: number, op: number): void { this.sendOpNpc(index, op); }
     // Use an inventory item ON an npc: OPNPCU (150, size 8) -> p2(npcIndex) p2(obj) p2(slot) p2(com).
     // Quest steps use this (e.g. use air_talisman on Sedridor). ADDITIVE — only the quest runner calls it.
     useItemOnNpc(index: number, obj: number, slot: number): void {
-        this.out.p1Enc(ClientProt.OPNPCU); this.out.p2(index); this.out.p2(obj); this.out.p2(slot); this.out.p2(INV_INTERFACE);
+        this.sideGuard.gate(INV_INTERFACE, late => {
+            const s = this.heldSlot(obj, slot, late); if (s < 0) return;
+            this.out.p1Enc(ClientProt.OPNPCU); this.out.p2(index); this.out.p2(obj); this.out.p2(s); this.out.p2(INV_INTERFACE);
+            this.expectAck(AckKind.UseItemOnNpc, index, obj, obj);
+        }, `OPNPCU ${obj} on npc ${index}`);
         // ⭐ ARMED AT THE PRIMITIVE, exactly as opNpc/opLoc/opObj already are. `expectAck` stays
         // protected on purpose: a public arm invites a brain to arm a kind it does not observe, which is the cry-wolf failure
         // ACK-UNREACHED was added to prevent. Arming here gives coverage everywhere with no new public
         // surface at all, and it is what lets a caller report `no_ack` ("the op was DISCARDED, retrying
         // will not help") instead of the far weaker `timeout` it could only manage from observables.
-        this.expectAck(AckKind.UseItemOnNpc, index, obj, obj);
+        // (armed inside the guarded write above, so a held op is armed when it is actually sent)
     }
     // Advance the current "click to continue" chat page (RESUME_PAUSEBUTTON). Public wrapper so a
     // quest-runner subclass can drive dialog page-by-page; choice pages use ifButton(root+1+opt).
     resumeDialogPage(): void { if (this.chatModalId !== -1) this.sendResume(this.chatModalId); }
     // Cast a spell (magic-tab component) on an npc: OPNPCT (181, size 4) -> p2(npcIndex) p2(spellCom).
     opNpcT(index: number, spellCom: number): void {
-        this.out.p1Enc(ClientProt.OPNPCT); this.out.p2(index); this.out.p2(spellCom);
+        this.sideGuard.gate(spellCom, () => {   // a magic-tab spell com: held while a side window is open
+            this.out.p1Enc(ClientProt.OPNPCT); this.out.p2(index); this.out.p2(spellCom);
+            this.expectAck(AckKind.CastSpell, index, spellCom);
+        }, `OPNPCT ${spellCom} on npc ${index}`);
         // AckKind.CastSpell already existed with the right observables (HIT|STAT|MSG|INV) — only the
         // arm was missing, so `castSpellOnNpc` verified from observables alone and reported `timeout`
         // where the ledger would have said `no_ack`. `detail` is the npc index so ackNpcDetail()-style
         // "target is N tiles away" reasoning stays available to a reader of the failure line.
-        this.expectAck(AckKind.CastSpell, index, spellCom);
     }
     // Cast a spell on an inventory item: OPHELDT (135, size 8) -> p2(obj) p2(slot) p2(com) p2(spellCom).
     // Used for high-alch (spellCom = magic:highlvl_alchemy = 1178) on a junk item.
     opHeldT(obj: number, slot: number, spellCom: number): void {
-        this.out.p1Enc(ClientProt.OPHELDT); this.out.p2(obj); this.out.p2(slot); this.out.p2(INV_INTERFACE); this.out.p2(spellCom);
         // High-alch is the only caller today: the answer is the junk item leaving the pack, the coins
         // arriving, magic xp, or "you cannot alch that". CastSpell's mask (HIT|STAT|MSG|INV) covers all
         // four; `wantObj = obj` makes the INV arm specific to the item we actually targeted.
-        this.expectAck(AckKind.CastSpell, obj, spellCom, obj);
+        this.sideGuard.gate([INV_INTERFACE, spellCom], late => {
+            const s = this.heldSlot(obj, slot, late); if (s < 0) return;
+            this.out.p1Enc(ClientProt.OPHELDT); this.out.p2(obj); this.out.p2(s); this.out.p2(INV_INTERFACE); this.out.p2(spellCom);
+            this.expectAck(AckKind.CastSpell, obj, spellCom, obj);
+        }, `OPHELDT ${spellCom} on ${obj}`);
     }
     // Take/interact with a GROUND obj: OPOBJ<op> (op3=108="Take", ObjType.op[2]). payload p2(worldX)
     // p2(worldZ) p2(objRAW). Ground objs carry the RAW obj id (NOT the inv +1). OPOBJ self-routes
@@ -4640,7 +5119,7 @@ class LeanBot extends LeanClient implements AckHost {
     tile(): { x: number; z: number } { return this.playerTile(); }
     npcTileOf(npc: LeanNpc): { x: number; z: number } { return this.npcWorld(npc); }
     // Click an interface button (IF_BUTTON) — e.g. an attack-style button. A real demo packet, not a cheat.
-    ifButton(comId: number): void { this.out.p1Enc(Out.IF_BUTTON); this.out.p2(comId); }
+    ifButton(comId: number): void { this.sendIfButton(comId); }   // side-window guarded (tab buttons held behind CLOSE_MODAL)
 
     // =================================================================================================
     // ⭐⭐ CLEAN LOGOUT — THE ONLY THING THAT PUBLISHES A HISCORE ROW ON DEMAND
@@ -4652,8 +5131,10 @@ class LeanBot extends LeanClient implements AckHost {
     //     -> IfButtonHandler.handle()   requires Component.buttonType != NO_BUTTON and
     //                                   `player.isComponentVisible(com)` (Player.ts:2134). 2458's root
     //                                   layer is the LOGOUT TAB (interface.sym:54 `2449 logout`), which
-    //                                   sits in `player.tabs` — so it is visible with a modal open or
-    //                                   shut, and no interface has to be opened first.
+    //                                   sits in `player.tabs`. ⛔ SINCE UPSTREAM abaea2dd a tab
+    //                                   is INVISIBLE while a SIDE window (bank/shop/trade/duel/GE) is open:
+    //                                   the press is dropped silently. pressLogout() closes the window first
+    //                                   (CLOSE_MODAL, press released on IF_CLOSE = one tick later).
     //     -> [if_button,logout:try_logout]  content/scripts/login_logout/logout.rs2:10
     //                                   `if_close; if (p_finduid(uid)) { ...duel/gnomeball guards...
     //                                    p_logout; }`
@@ -4680,6 +5161,16 @@ class LeanBot extends LeanClient implements AckHost {
     static readonly LOGOUT_BUTTON = 2458;
 
     /**
+     * One logout press (IF_BUTTON 2458) through the side-window guard. No side window: sent now. Side window open (even a
+     * trade or duel: logging out ends them anyway): CLOSE_MODAL now, the press held and released on the server's IF_CLOSE,
+     * so it lands a tick after the close. Re-presses while one is held replace it (key 'logout'), never stack.
+     */
+    pressLogout(): void {
+        this.sideGuard.gate(LeanBot.LOGOUT_BUTTON, () => { this.out.p1Enc(Out.IF_BUTTON); this.out.p2(LeanBot.LOGOUT_BUTTON); },
+            'LOGOUT 2458', { key: 'logout', force: true });
+    }
+
+    /**
      * Ask the SERVER to end this session, and wait for its ServerProt.LOGOUT ack.
      *
      * Returns `published` only when the engine acknowledged — i.e. `removePlayer` ran, which is exactly
@@ -4698,11 +5189,12 @@ class LeanBot extends LeanClient implements AckHost {
         let presses = 0;
         if (this.serverLogoutAt) return { state: 'published', ms: 0, presses: 0 };
         if (this.disposed || !this.alive) return { state: 'dead', ms: 0, presses: 0 };
+        this.flushAccountLedgerAtLogout();   // covers a logout that times out (no LOGOUT ack)
         while (Date.now() - t0 < timeoutMs) {
             if (this.serverLogoutAt) return { state: 'published', ms: Date.now() - t0, presses };
             if (this.disposed) return { state: 'dead', ms: Date.now() - t0, presses };
             try {
-                this.ifButton(LeanBot.LOGOUT_BUTTON);
+                this.pressLogout();   // side window open => CLOSE_MODAL now, the press itself on IF_CLOSE (+1 tick)
                 // Flush NOW rather than waiting for the next PLAYER_INFO tick: on the wind-down path the
                 // brain may already be parked, and a press sitting in `out` is a press that never
                 // happened. Writing two synchronous bytes+short cannot interleave with the decode loop
@@ -4886,8 +5378,10 @@ class LeanBot extends LeanClient implements AckHost {
      * `obj` is the RAW ground obj id (ground objs never carry the inventory +1).
      */
     opObjT(x: number, z: number, obj: number, spellCom: number): void {
-        this.out.p1Enc(Out.OPOBJT);
-        this.out.p2(x); this.out.p2(z); this.out.p2(obj); this.out.p2(spellCom);
+        this.sideGuard.gate(spellCom, () => {
+            this.out.p1Enc(Out.OPOBJT);
+            this.out.p2(x); this.out.p2(z); this.out.p2(obj); this.out.p2(spellCom);
+        }, `OPOBJT ${spellCom} on ground ${obj}`);
     }
 
     /**
@@ -5057,9 +5551,14 @@ class LeanBot extends LeanClient implements AckHost {
     // shared collision as a wall (sdk/navgrid/live-leaves.ts) and drop the route being walked if the leaf cut it, so the
     // walker re-plans around the leaf at once instead of after a 24-tick wedge. Door-tracking bots only.
     private liveLeafFeed(level: number, x: number, z: number, loc: number, info: number): void {
-        if (!this.doorTracker || process.env.NAV_LIVE_LEAVES !== '1') return;
+        // DEFAULT-ON for every door-tracking bot  (live, walks
+        // Lumbridge -> Seers bank all "TRAVEL WEDGED at (3099,3271) idx=1/737": Draynor door loc_1530
+        // @(3098,3270) angle 1 (m48_51 "0 26 6: 1530 0 1") was OPEN, its leaf loc_1531 on (3098,3271) angle 2 walls the
+        // street step (3099,3271)->(3098,3271) the static plan takes; with the feed off every re-plan went straight back
+        // into it. NAV_LIVE_LEAVES=0 = off.
+        if (!this.doorTracker || process.env.NAV_LIVE_LEAVES === '0') return;
         if (doorDef(loc)?.state !== 'open' || (info >> 2) !== 0) { delLiveLeaf(level, x, z); return; }
-        if (!addLiveLeaf(level, x, z, 0, info & 3)) return;
+        if (!addLiveLeaf(level, x, z, 0, info & 3, loc)) return;
         const p = this.travelPath;
         if (!p || this.travelLevel !== level) return;
         const i = firstRefusedStep(level, this.tile(), p, this.travelIdx);
@@ -5083,7 +5582,7 @@ class LeanBot extends LeanClient implements AckHost {
             case ServerProt.LOC_ANIM: { this.in.g1(); this.in.g2(); break; }
             // GROUND ITEMS (loot): OBJ_ADD/REVEAL = coord + obj + count; OBJ_DEL = coord + obj. Track them
             // in groundItems so a looter (talisman hunter) can find + OPOBJ-Take its kill drops.
-            case ServerProt.OBJ_ADD: { const obj = this.in.g2(); const count = this.in.g2(); this.ackRevs[Rev.Ground]!++; this.groundItems.set(`${wx},${wz},${obj}`, { x: wx, z: wz, obj, count, tick: this.tickCount }); break; }
+            case ServerProt.OBJ_ADD: { const obj = this.in.g2(); const count = this.in.g2(); this.ackRevs[Rev.Ground]!++; this.groundItems.set(`${wx},${wz},${obj}`, { x: wx, z: wz, obj, count, tick: this.tickCount, ...(this.zoneFullTick === this.tickCount && this.zoneFullAt === `${this.mapBuildBaseX + this.zoneBaseX},${this.mapBuildBaseZ + this.zoneBaseZ}` ? { full: true } : {}) }); break; }
             case ServerProt.OBJ_REVEAL: { const obj = this.in.g2(); const count = this.in.g2(); this.in.g2(); this.ackRevs[Rev.Ground]!++; this.groundItems.set(`${wx},${wz},${obj}`, { x: wx, z: wz, obj, count, tick: this.tickCount }); break; }
             case ServerProt.OBJ_DEL: { const obj = this.in.g2(); this.ackRevs[Rev.Ground]!++; this.groundItems.delete(`${wx},${wz},${obj}`); break; }
             case ServerProt.OBJ_COUNT: { const obj = this.in.g2(); this.in.g2(); const nc = this.in.g2(); this.ackRevs[Rev.Ground]!++; const g = this.groundItems.get(`${wx},${wz},${obj}`); if (g) g.count = nc; break; }
@@ -5099,37 +5598,56 @@ class LeanBot extends LeanClient implements AckHost {
     // MINE a rock = OPLOC1 (op1=Mine); the engine self-continues each swing via p_oploc internally, so one
     // send starts a sustained mine. OPLOC self-routes NAIVELY, so be ON or adjacent to the operable tile.
     opLoc(x: number, z: number, loc: number, op = 1): void {
+        // SCRIPTED GATE settle: held while a crossing is in flight / a just-crossed gate's leaf (scripted-menus.ts)
+        if (this.scriptedOpHeld(x, z, loc)) { this.scriptedHoldNote(`OPLOC${op} ${loc} @(${x},${z})`); return; }
+        const sg = scriptedGateByLoc(this.scriptedLevel(), x, z, loc);
+        if (sg) this.scriptedSettle.begin(sg, this.playerTile(), this.tickCount, `OPLOC${op} ${loc} @(${x},${z})`);
         this.out.p1Enc(OPLOC_OPCODES[op]);
         this.out.p2(x); this.out.p2(z); this.out.p2(loc);
+        this.lastOpLoc = { x, z, loc, tick: this.tickCount };   // LOCKED DOOR: which door a "...is locked." answers
         // OPLOC DOES NOT SELF-ROUTE. From out of reach the engine answers "I can't reach that!" every
         // tick and the player never steps — which lands as verdict 'refused' (the server DID answer), a
         // materially different diagnosis from the silent-discard case above. Both are named.
         this.expectAck(AckKind.OpLoc, loc, x * 16384 + z);
+    }
+    /** Cast a spell (magic-tab com) on a loc: OPLOCT p2(x) p2(z) p2(loc) p2(spellCom). Side-window guarded (the spell com is a tab com). */
+    opLocT(x: number, z: number, loc: number, spellCom: number): void {
+        this.sideGuard.gate(spellCom, () => {
+            this.out.p1Enc(ClientProt.OPLOCT); this.out.p2(x); this.out.p2(z); this.out.p2(loc); this.out.p2(spellCom);
+        }, `OPLOCT ${spellCom} on loc ${loc}`);
     }
     // Use an inventory item on a loc: OPLOCU (opcode 60, size 12). Wire order (OpLocUDecoder.ts):
     //   p2(x) p2(z) p2(loc) p2(useObj) p2(useSlot) p2(useCom).
     // SMELT: use an ore on a furnace  -> smelts ONE bar per call (1 runite ore + 8 coal -> 1 runite bar).
     // SMITH: use a bar on an anvil    -> opens the smithing main modal (then click a column via invButton).
     useItemOnLoc(x: number, z: number, loc: number, obj: number, slot: number): void {
-        this.out.p1Enc(ClientProt.OPLOCU);
-        this.out.p2(x); this.out.p2(z); this.out.p2(loc);
-        this.out.p2(obj); this.out.p2(slot); this.out.p2(INV_INTERFACE);
-        this.expectAck(AckKind.UseItemOnLoc, loc, obj);
+        this.sideGuard.gate(INV_INTERFACE, late => {
+            const s = this.heldSlot(obj, slot, late); if (s < 0) return;
+            this.out.p1Enc(ClientProt.OPLOCU);
+            this.out.p2(x); this.out.p2(z); this.out.p2(loc);
+            this.out.p2(obj); this.out.p2(s); this.out.p2(INV_INTERFACE);
+            this.expectAck(AckKind.UseItemOnLoc, loc, obj);
+        }, `OPLOCU ${obj} on loc ${loc}`);
     }
     // Use one inventory item on another: OPHELDU (opcode 136, size 12). Wire order (OpHeldUDecoder.ts):
     //   p2(obj) p2(slot) p2(com) p2(useObj) p2(useSlot) p2(useCom). Both coms are the main backpack.
     useItemOnItem(obj: number, slot: number, useObj: number, useSlot: number): void {
-        this.out.p1Enc(ClientProt.OPHELDU);
-        this.out.p2(obj); this.out.p2(slot); this.out.p2(INV_INTERFACE);
-        this.out.p2(useObj); this.out.p2(useSlot); this.out.p2(INV_INTERFACE);
-        this.expectAck(AckKind.UseItemOnItem, obj, useObj);
+        this.sideGuard.gate(INV_INTERFACE, late => {
+            const s = this.heldSlot(obj, slot, late), us = this.heldSlot(useObj, useSlot, late);
+            if (s < 0 || us < 0) return;
+            this.out.p1Enc(ClientProt.OPHELDU);
+            this.out.p2(obj); this.out.p2(s); this.out.p2(INV_INTERFACE);
+            this.out.p2(useObj); this.out.p2(us); this.out.p2(INV_INTERFACE);
+            this.expectAck(AckKind.UseItemOnItem, obj, useObj);
+        }, `OPHELDU ${obj} on ${useObj}`);
     }
     // Click a transmitted inventory-list button: INV_BUTTON<op> (op1=make-1, op2=make-5, op3=make-10).
     // payload p2(obj) p2(slot) p2(com). The smithing anvil interface routes its make-N clicks through
     // inv_button1/2/3 on smithing:columnN (column1=1119; rune_scimitar sits at slot 2 of that column).
     invButton(op: number, obj: number, slot: number, com: number): void {
-        this.out.p1Enc(INV_BUTTON_OPCODES[op]);
-        this.out.p2(obj); this.out.p2(slot); this.out.p2(com);
+        // side-window guard: bank/shop/trade inventories pass at once; a TAB com (worn-items unequip 1688) is held
+        this.sideGuard.gate(com, () => { this.out.p1Enc(INV_BUTTON_OPCODES[op]!); this.out.p2(obj); this.out.p2(slot); this.out.p2(com); },
+            `INV_BUTTON${op} ${obj} com ${com}`);
         // ⭐ THE FLOOR, not a diagnosis. Callers that know WHAT they clicked (shopBuy/shopSell/
         // depositItem/withdrawItem/setCombatStyleByButton) arm their own specific kind immediately
         // after this line, and that record is the one a supervisor should read. This one exists for the
@@ -5670,8 +6188,11 @@ class LeanBot extends LeanClient implements AckHost {
             if (inv) for (let i = 0; i < inv.ids.length; i++) if (inv.ids[i] > 0) pack.set(inv.ids[i], (pack.get(inv.ids[i]) ?? 0) + inv.counts[i]);
             this.recBuf.push(JSON.stringify({ t: this.tickCount, x: me.x, z: me.z, modal: this.mainModalId, pack: [...pack], msgs: this.recentMsgs.splice(0) }));
             if (this.recBuf.length >= 50) {
-                const { appendFileSync } = require('fs') as typeof import('fs');
-                appendFileSync(process.env.FB_RECORD!, this.recBuf.splice(0).join('\n') + '\n');
+                if (asyncFsOn()) appendLine(process.env.FB_RECORD!, this.recBuf.splice(0).join('\n') + '\n', { mkdir: false });   // async-fs
+                else {
+                    const { appendFileSync } = require('fs') as typeof import('fs');
+                    appendFileSync(process.env.FB_RECORD!, this.recBuf.splice(0).join('\n') + '\n');
+                }
             }
         } catch { /* recorder must never break the bot */ }
     }
@@ -5682,34 +6203,53 @@ class LeanBot extends LeanClient implements AckHost {
     // open (and deposits stream in as partials). Snapshot bank+backpack to logs/vault/<account>.json
     // whenever 5382 updates. A missing or old snapshot means UNKNOWN — the ledger reader must never render absence as zero.
     private lastVaultWriteTick = -100;
+    // throttle DROPPED every bank update inside the window, so the last update never reached the file. A
+    // throttled update now marks the view pending; the tick loop writes it once the window has passed (one boolean per tick).
+    private vaultPending = false;
+    private vaultBankSeen = false;
+    // BANK READ TIME: `ts` is the WRITE time, and a trailing write re-stamps the bank as last received. bankAsOf (ms) = when
+    // the bank inv (5382) last arrived from the server: judge the bank's age by it. 0 = not seen this process.
+    private vaultBankAt = 0;
     private snapshotVault(): void {
-        if (!this.loginUser || this.tickCount - this.lastVaultWriteTick < 25) return;
-        this.lastVaultWriteTick = this.tickCount;
+        if (!this.loginUser) return;
+        if (this.tickCount - this.lastVaultWriteTick < 25) { this.vaultPending = true; return; }
+        this.lastVaultWriteTick = this.tickCount; this.vaultPending = false;
         try {
             const dir = process.env.VAULT_DIR ?? `${import.meta.dir}/../../../logs/vault`;
-            if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+            const af = asyncFsOn();   // ASYNC FS: this runs on inventory changes (eating mid-fight changes the pack): never sync then
+            if (!af && !existsSync(dir)) mkdirSync(dir, { recursive: true });
             const dump = (inv: { ids: Int32Array; counts: Int32Array } | undefined) => {
                 const agg = new Map<number, number>();
                 if (inv) for (let i = 0; i < inv.ids.length; i++) if (inv.ids[i] > 0 && inv.counts[i] > 0) agg.set(inv.ids[i], (agg.get(inv.ids[i]) ?? 0) + inv.counts[i]);
                 return [...agg].map(([id, n]) => ({ id, n }));
             };
-            writeFileSync(`${dir}/${this.loginUser}.json`, JSON.stringify({
+            const body = JSON.stringify({
                 account: this.loginUser, ts: Date.now(), tick: this.tickCount,
                 bank: dump(this.invs.get(5382)), backpack: dump(this.invForInventory()),
-            }));
+                ...(this.vaultBankAt ? { bankAsOf: this.vaultBankAt } : {}),
+            });
+            if (af) writeLatest(`${dir}/${this.loginUser}.json`, body, { atomic: false }); else writeFileSync(`${dir}/${this.loginUser}.json`, body);
         } catch { /* the ledger is best-effort observation — it must never break the bot */ }
     }
 
-    // ---- ACCOUNT LEDGER: STATS. Bank contents are snapshotVault's job (logs/vault/<account>.json, on every bank update); this writes
+    // Bank contents are snapshotVault's job (logs/vault/<account>.json, on every bank update); this writes
     // logs/accounts/<account>.json — base level + xp per skill, total, tile, worn, backpack. Driven by UPDATE_STAT: the
     // server sends every stat at login, so even an idle bot writes once, then at most every ~2 min while xp moves (the
-    // trailing stats of a login burst land in the next write). A ledger reader can merge both files.
+    // trailing stats of a login burst land in the next write).
     private lastAcctWriteTick = -1000; private acctDirty = false; private acctFirstSeen = -1;
-    private snapshotAccount(): void {
+    /** LOGOUT REFRESH: the tile written at login goes stale (a walk with no xp never rewrites it), so it is written once more at logout.
+    *  Only after this session's first full write (lastAcctWriteTick >= 0: stats + quest colours have
+     *  landed), so a short / kicked session never overwrites a full file with a partial one. ACCT_LEDGER_LOGOUT=0 = off. */
+    flushAccountLedgerAtLogout(): void {
+        if (this.lastAcctWriteTick < 0 || process.env.ACCT_LEDGER_LOGOUT === '0') return;
+        try { this.snapshotAccount(true); } catch { /* best-effort */ }
+    }
+    private snapshotAccount(atLogout = false): void {
         this.acctDirty = true;
         // first write ~10 ticks after the burst starts (the whole login burst has landed), then at most every 200 ticks
         if (!this.loginUser) return;
-        if (this.lastAcctWriteTick < 0) { if (this.acctFirstSeen < 0) this.acctFirstSeen = this.tickCount; if (this.tickCount - this.acctFirstSeen < 10) return; }
+        if (atLogout) { /* flushAccountLedgerAtLogout: past the throttle */ }
+        else if (this.lastAcctWriteTick < 0) { if (this.acctFirstSeen < 0) this.acctFirstSeen = this.tickCount; if (this.tickCount - this.acctFirstSeen < 10) return; }
         else if (this.tickCount - this.lastAcctWriteTick < 200) return;
         // wait until the login burst has delivered hitpoints (a fresh account's hp is 10, never 0): a write taken
         // after the first stat alone would record 20 skills as 0
@@ -5717,7 +6257,8 @@ class LeanBot extends LeanClient implements AckHost {
         this.lastAcctWriteTick = this.tickCount; this.acctDirty = false;
         try {
             const dir = process.env.ACCOUNTS_DIR ?? `${import.meta.dir}/../../../logs/accounts`;
-            if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+            const af = asyncFsOn();
+            if (!af && !existsSync(dir)) mkdirSync(dir, { recursive: true });
             const skills: Record<string, { level: number; xp: number }> = {};
             let total = 0;
             ACCT_STAT_NAMES.forEach((name, i) => {
@@ -5730,19 +6271,28 @@ class LeanBot extends LeanClient implements AckHost {
             const worn: number[] = []; const w = this.invs.get(WORN_INTERFACE);
             if (w) for (let i = 0; i < w.ids.length; i++) if (w.ids[i] > 0) worn.push(w.ids[i]);
             const t = this.playerTile();
-            writeFileSync(`${dir}/${this.loginUser}.json`, JSON.stringify({
+            // QUEST LIST: the journal colour of every OBSERVED quest (login sends all of them), so an
+            // offline tool can read "has this account started/finished quest X" without a login. NOT_OBSERVABLE rows are omitted
+            // (absent = unknown, never NOT_STARTED); no colour seen yet = no field at all.
+            let quests: Record<string, string> | undefined;
+            if (this.ifColourUpdates > 0) {
+                quests = {};
+                for (const q of QUESTS) { const st = this.questState(q.key).status; if (st !== 'NOT_OBSERVABLE') quests[q.key] = st; }
+            }
+            const body = JSON.stringify({
                 account: this.loginUser, ts: Date.now(), tile: { x: t.x, z: t.z, level: this.minusedlevel }, total, skills,
-                worn, backpack: [...pack].map(([id, n]) => ({ id, n })),
-            }));
+                worn, backpack: [...pack].map(([id, n]) => ({ id, n })), ...(quests ? { quests } : {}),
+            });
+            const f = `${dir}/${this.loginUser}.json`;
+            if (atLogout) { if (af) cancelLatest(f); allowSync(() => { if (!existsSync(dir)) mkdirSync(dir, { recursive: true }); writeFileSync(f, body); }); }
+            else if (af) writeLatest(f, body, { atomic: false }); else writeFileSync(f, body);
         } catch { /* the ledger is best-effort observation — it must never break the bot */ }
     }
 
     // op5 on an inv item = Drop ([opheld5,_] -> ~dropslot). OPHELD5 opcode 42, payload obj/slot/com.
     // Skilling bots use it to clear a junk starter kit so a full ore+flux load (e.g. 1 ore + 8 coal) fits.
     dropItem(obj: number, slot: number): void {
-        this.out.p1Enc(ClientProt.OPHELD5);
-        this.out.p2(obj); this.out.p2(slot); this.out.p2(INV_INTERFACE);
-        this.expectAck(AckKind.DropItem, obj, slot);
+        this.sendHeldOp(5, obj, slot, s => this.expectAck(AckKind.DropItem, obj, s));
     }
     // Count of an obj across the backpack (skilling brains gate phases on ore/bar/product totals).
     countOf(obj: number): number { return this.countInInv(obj); }
@@ -5763,7 +6313,7 @@ class LeanBot extends LeanClient implements AckHost {
         for (const s of this.backpackSlots()) if (BURYABLE_BONES.has(s.obj)) n += s.count;
         return n;
     }
-    /** Bone-shaped items that CANNOT be buried (notes + the mm_* decoys) — a pure slot leak. */
+    /** Bone-shaped items that CANNOT be buried (notes + the mm_* look-alikes) — a pure slot leak. */
     boneNotesHeld(): number {
         let n = 0;
         for (const s of this.backpackSlots()) if (BONE_LOOKALIKES.has(s.obj)) n += s.count;
@@ -5907,7 +6457,21 @@ class LeanBot extends LeanClient implements AckHost {
     // server's clientRoutefinder walks the WHOLE chain in one continuous route,
     // which is what keeps us running straight through highwayman territory.
     private sendMultiMove(pts: { x: number; z: number }[]): void {
+        if (this.scriptedSettle.holdAll()) { const l = pts[pts.length - 1]; this.scriptedHoldNote(`MOVE (${l?.x},${l?.z})`); return; }
         const me = this.playerTile();
+        if (this.walkV2) {   // header start = first tile AHEAD (see WALK_V2): no zero step, no back-step on the start
+            const m = buildMultiMove(me, pts, true);
+            if (!m || !this.moveAllowed(m.tiles)) return;
+            this.walkSentEnd = m.tiles[m.tiles.length - 1]!;
+            if (this.debug) console.log(`[fb] sendMultiMove(v2) me=(${me.x},${me.z}) start=(${m.startX},${m.startZ}) N=${m.deltas.length} last=(${this.walkSentEnd.x},${this.walkSentEnd.z})`);
+            this.out.p1Enc(Out.MOVE_GAMECLICK);
+            this.out.p1(2 * m.deltas.length + 5);
+            this.out.p1(this.walkNow() ? 0 : 1);
+            this.out.p2(m.startX);
+            this.out.p2(m.startZ);
+            for (const [dx, dz] of m.deltas) { this.out.p1(dx & 0xff); this.out.p1(dz & 0xff); }
+            return;
+        }
         const chosen: { x: number; z: number }[] = [];
         for (const p of pts) {
             if (chosen.length >= 24) break;
@@ -5916,7 +6480,7 @@ class LeanBot extends LeanClient implements AckHost {
             if (dx < -120 || dx > 120 || dz < -120 || dz > 120) break; // signed-byte reach
             chosen.push(p);
         }
-        if (chosen.length === 0) return;
+        if (chosen.length === 0 || !this.moveAllowed(chosen)) return;
         if (this.debug) {
             const f = chosen[0], l = chosen[chosen.length - 1];
             console.log(`[fb] sendMultiMove from (${me.x},${me.z}) N=${chosen.length} first=(${f.x},${f.z}) last=(${l.x},${l.z}) size=${2 * chosen.length + 5}`);
@@ -5926,7 +6490,7 @@ class LeanBot extends LeanClient implements AckHost {
         // Server decodes waypoints = (length - 5)/2, so this MUST be 2N+5 (not 2N+3),
         // else 2 stray bytes desync the ISAAC stream and the server drops us.
         this.out.p1(2 * chosen.length + 5);
-        this.out.p1(1);                      // ctrl/run
+        this.out.p1(this.walkNow() ? 0 : 1);   // ctrl/run (moveWalkUntil)
         this.out.p2(me.x);
         this.out.p2(me.z);
         for (const p of chosen) {
@@ -5982,8 +6546,14 @@ class LeanBot extends LeanClient implements AckHost {
     // portal, OPLOC it (telejump), advance to the next leg on its stratum — reusing doTravel's proven
     // single-level walker (door recovery, stall repair) for each leg via travelDest+travelLevel.
     // Returns true = this tick is handled (doTravel returns); false = let doTravel walk the current leg.
+    // TRAVEL DROP REACHED (travel-drop.ts): per trip, travel row id -> its leg index, and the furthest leg started. A failed
+    // default ON; base: env FB_TRAVEL_DROP_REACHED=0 = off = the old rule, every untaken row).
+    static readonly TRAVEL_DROP_REACHED = process.env.FB_TRAVEL_DROP_REACHED !== '0';
+    protected travelDropReachedOn(): boolean { return LeanBot.TRAVEL_DROP_REACHED; }
+    private mlTravelLegOf = new Map<string, number>(); private mlTravelMaxLeg = -1;
     private setMlLeg(i: number): void {
         const leg = this.mlPlan![i]; const end = leg.waypoints[leg.waypoints.length - 1]!;
+        this.mlTravelMaxLeg = Math.max(this.mlTravelMaxLeg, i);   // TRAVEL DROP REACHED
         this.travelDest = { x: end.x, z: end.z };
         const prev = i === 0 ? null : this.mlPlan![i - 1]!;
         this.travelLevel = prev ? (prev.portal?.dest.level ?? prev.teleport?.dest.level ?? this.mlLegLevel) : this.mlLegLevel;
@@ -6014,6 +6584,66 @@ class LeanBot extends LeanClient implements AckHost {
         }
         return best;
     }
+    #mlZeroLegSaid = -1;   // ZERO-LENGTH LEG: the leg index already logged
+    #mlHoldSaid = '';      // COMBAT PLAN GATE multi-level hold: the goal already logged for this hold
+    // ==== LEAF GATE ==============================
+    // The planner found the only way out of here walks through an OPEN door's leaf (live: Sinclair mansion L1, a
+    // stall opener opened door 1533 @(2739,3578); its leaf 1534 on (2739,3577) walls the corridor to the stairs).
+    // So walk onto the leaf's tile (on our side of its wall), OPLOC its "Close" (door-states op), wait for the zone stream to drop
+    // it (LOC_DEL -> delLiveLeaf), then walk the plan. Bounded: ML_LEAF_GATE_OPS ops per leaf list, ML_LEAF_GATE_TICKS in
+    // all; then the plan is walked as it is (the walker's wedge ladder, and the engine reverts a door after 500 t).
+    static readonly ML_LEAF_GATE_TICKS = 120;
+    static readonly ML_LEAF_GATE_OPS = 6;
+    private mlLeafGate: { plan: MlLeg[]; leaves: MlLeafCut[]; ops: number; opAt: number; walkAt: number; until: number } | null = null;
+    protected leafGateYield(): 'combat' | null {
+        return wildLevelAt(this.playerTile(), this.travelLevel) > 0 && this.inCombatForPlan() ? 'combat' : null;
+    }
+    private leafGateYieldNow(): 'combat' | null {
+        if (process.env.NAV_LEAF_GATE_YIELD === '0') return null;
+        try { return this.leafGateYield(); } catch { return null; }
+    }
+    /** true = this tick is handled (closing / walking to a leaf); false = the gate is done, walk the leg */
+    private mlLeafGateStep(me: { x: number; z: number }): boolean {
+        const g = this.mlLeafGate!;
+        const level = this.travelLevel;
+        if (g.plan !== this.mlPlan) { this.mlLeafGate = null; return false; }
+        const y = this.leafGateYieldNow();
+        if (y) {
+            this.mlLeafGate = null;
+            console.log(`[fb] ${this.loginUser}: LEAF GATE: aborted (${y}) at (${me.x},${me.z}) after ${g.ops} close op(s) - walking the plan`);
+            if (this.mlPlan) this.setMlLeg(0);
+            return false;
+        }
+        while (g.leaves.length && !isLiveLeaf(g.leaves[0]!.level, g.leaves[0]!.x, g.leaves[0]!.z)) g.leaves.shift();   // closed or expired
+        const done = (why: string): boolean => {
+            this.mlLeafGate = null;
+            console.log(`[fb] ${this.loginUser}: LEAF GATE ${why} - walking the plan`);
+            if (this.mlPlan) this.setMlLeg(0);   // re-snap leg 0 from where we stand now
+            return false;
+        };
+        if (!g.leaves.length) return done('clear (the leaf is shut)');
+        if (this.tickCount > g.until || g.ops >= LeanBot.ML_LEAF_GATE_OPS) return done(`gave up after ${g.ops} close op(s)`);
+        const l = g.leaves[0]!;
+        if (l.level !== level) return done('leaf on another level');
+        const loc = l.loc;   // liveLeafFeed records the open variant's id
+        if (reachedLoc(level, me.x, me.z, l.x, l.z, 1, 1, l.angle, 0)) {
+            if (typeof loc !== 'number') return done(`no loc id for the leaf @(${l.x},${l.z})`);
+            if (this.tickCount - g.opAt >= 6) {
+                const op = doorDef(loc)?.op ?? 1;
+                this.opLoc(l.x, l.z, loc, op); g.opAt = this.tickCount; g.ops++;
+                console.log(`[fb] ${this.loginUser}: LEAF GATE: closing open door leaf ${loc} @(${l.x},${l.z},L${level}) - OPLOC${op} from (${me.x},${me.z}) (op ${g.ops}/${LeanBot.ML_LEAF_GATE_OPS})`);
+            } else this.warm();
+            return true;
+        }
+        if (this.tickCount - g.walkAt >= 4) {
+            const leg = this.rawLeg(level, me.x, me.z, l.x, l.z, 'leaf-gate');
+            const seg = leg.length ? this.densify([{ x: me.x, z: me.z }, ...leg]).slice(1, 17) : [];
+            const end = seg[seg.length - 1];
+            if (!end || (!reachedLoc(level, end.x, end.z, l.x, l.z, 1, 1, l.angle, 0) && seg.length < 16)) return done(`cannot reach the leaf @(${l.x},${l.z})`);
+            this.sendMultiMove(seg); g.walkAt = this.tickCount;
+        } else this.warm();
+        return true;
+    }
     private mlDrive(): boolean {
         if (!this.mlGoal) return false;
         const me = this.playerTile();
@@ -6023,19 +6653,59 @@ class LeanBot extends LeanClient implements AckHost {
             if (typeof this.minusedlevel === 'number') this.travelLevel = this.minusedlevel;
             const teleCaps = this.mlTeleportCaps();
             const trCaps = this.mlTransportCaps();
-            const plan = !this.multiLevelPlanFn ? null : (teleCaps || trCaps)
-                ? this.multiLevelPlanFn({ level: this.travelLevel, x: me.x, z: me.z }, this.mlGoal, { ...(teleCaps ? { teleports: teleCaps } : {}), ...(trCaps ? { transports: trCaps } : {}) })
+            const locked = this.lockedDoorList();   // LOCKED DOOR: doors the server called locked for us stay walled in our plans
+            const mlKey = `${this.mlGoal.level},${this.mlGoal.x},${this.mlGoal.z}`;
+            // COMBAT PLAN GATE (LB_COMBAT_PLAN_BLOCK): no multi-level plan (planMultiLevel + the reach / gate checks, seconds on
+            // a miss) while in combat. Same plane: step toward the goal on a cheap local leg every 3 ticks; else hold (warm).
+            // The plan runs on the first tick out of combat (or on the hold-cap release).
+            if (this.multiLevelPlanFn && this.planGated()) {
+                this.planGate.blocked++;
+                if (this.tickCount - this.#gateSaidAt >= 50) { this.#gateSaidAt = this.tickCount; console.log(`[fb] ${this.loginUser}: in combat - multi-level plan to (${mlKey}) deferred until the fight is over (LB_COMBAT_PLAN_BLOCK)`); }
+                const crossPlane = this.mlGoal.level !== this.travelLevel;
+                const legOk = !crossPlane || this.mlCombatLocalLeg();
+                if (legOk && !this.catchUpTick && this.tickCount - this.lastTravelMoveTick >= 3) {
+                    const leg = this.localLeg(this.travelLevel, me.x, me.z, this.mlGoal.x, this.mlGoal.z);
+                    const seg = leg.length ? this.densify([{ x: me.x, z: me.z }, ...leg]).slice(1, 17) : [];
+                    if (seg.length) { this.#mlHoldSaid = ''; this.sendMultiMove(seg); this.lastTravelMoveTick = this.tickCount; return true; }
+                }
+                if (!legOk && this.#mlHoldSaid !== mlKey) {   // once per hold (re-armed when the gate opens or a leg moves us)
+                    this.#mlHoldSaid = mlKey;
+                    console.log(`[fb] ${this.loginUser}: combat plan gate: multi-level hold (${mlKey})`);
+                }
+                this.warm(); return true;
+            }
+            this.#mlHoldSaid = '';
+            // ML BACKOFF (see mlBackoff): blocked -> no synchronous plan, straight to the no-plan fallback below
+            const mlBlocked = this.mlBackoff.blocked(mlKey);
+            const t0 = performance.now();
+            const noTravel = trCaps !== null && this.mlTravelDenied(mlKey).length > 0;   // TRAVEL EDGE RETRY
+            const plan = !this.multiLevelPlanFn || mlBlocked ? null : (teleCaps || trCaps || locked.length)
+                ? this.multiLevelPlanFn({ level: this.travelLevel, x: me.x, z: me.z }, this.mlGoal, { ...(teleCaps ? { teleports: teleCaps } : {}), ...(trCaps ? { transports: trCaps } : {}), ...(locked.length ? { closedDoors: locked } : {}), ...(noTravel ? { travel: false } : {}) })
                 : this.multiLevelPlanFn({ level: this.travelLevel, x: me.x, z: me.z }, this.mlGoal);
+            if (!mlBlocked && this.multiLevelPlanFn) {
+                const ms = this.lastMlPlanMs = performance.now() - t0;
+                const len = this.mlBackoff.note(mlKey, ms);
+                if (len > 0) console.error(`[fb] ${this.loginUser}: ⛔ MULTI-LEVEL PLANS BLOCKED toward (${this.mlGoal.x},${this.mlGoal.z},L${this.mlGoal.level}) - ` +
+                    `${Math.round(ms)} ms for the last one (${plan ? 'ok' : 'no plan'}); none toward it for ${Math.round(len / 1000)} s (block #${this.mlBackoff.blockCount})`);
+            }
             if (!plan || !plan.length) {   // no planner / no ladder chain -> degrade to single-level best-effort
                 this.travelDest = { x: this.mlGoal.x, z: this.mlGoal.z }; this.travelLevel = this.mlGoal.level;
                 this.mlGoal = null; return false;
             }
-            this.mlPlan = plan; this.mlLegIdx = 0; this.mlLegLevel = this.travelLevel; this.mlClimbing = false;
+            this.mlPlan = plan; this.mlLegIdx = 0; this.mlLegLevel = this.travelLevel; this.mlClimbing = false; this.#mlZeroLegSaid = -1;
+            this.mlLeafGate = plan[0]?.leafCut?.length ? { plan, leaves: [...plan[0].leafCut], ops: 0, opAt: -100, walkAt: -100, until: this.tickCount + LeanBot.ML_LEAF_GATE_TICKS } : null;
+            if (this.mlLeafGate) {
+                const y = this.leafGateYieldNow();
+                if (y) { this.mlLeafGate = null; console.log(`[fb] ${this.loginUser}: LEAF GATE: not started (${y}) at (${me.x},${me.z}) - walking the plan`); }
+            }
+            this.mlTravelTrip = { key: mlKey, ids: plan.flatMap(l => (l.portal?.travel && l.portal.id ? [l.portal.id] : [])), taken: new Set(), from: { x: me.x, z: me.z } };
+            this.mlTravelLegOf = new Map(plan.flatMap((l, i) => (l.portal?.travel && l.portal.id ? [[l.portal.id, i] as [string, number]] : []))); this.mlTravelMaxLeg = -1;
             console.log(`[fb] ${this.loginUser}: MULTI-LEVEL plan ${plan.length} legs -> (${this.mlGoal.level},${this.mlGoal.x},${this.mlGoal.z}) from (${me.x},${me.z})` +
                 plan.map((l, i) => ` | leg${i}: ${l.waypoints.length}wp [${l.waypoints[0]!.x},${l.waypoints[0]!.z}]..[${l.waypoints[l.waypoints.length - 1]!.x},${l.waypoints[l.waypoints.length - 1]!.z}]${l.portal ? ' CLIMB' : ''}${l.teleport ? ` TELEPORT(${l.teleport.id})` : ''}`).join(''));
             this.setMlLeg(0);
         }
         const leg = this.mlPlan[this.mlLegIdx]!;
+        if (this.mlLeafGate && this.mlLegIdx === 0 && !this.mlClimbing && this.mlLeafGateStep(me)) return true;
         if (leg.teleport) return this.mlTeleportStep(leg.teleport, me);
         if (this.mlClimbing) {   // climb issued; keep re-issuing until the telejump lands near the dest
             const p = leg.portal!, d = p.dest;
@@ -6044,19 +6714,28 @@ class LeanBot extends LeanClient implements AckHost {
             // the entrance horizontally, so a bot still standing at the entrance is already "within 6"
             // of the dest and would advance without ever climbing (live-caught: the Duke run "landed" at
             // its own pre-climb tile; the extracted dest was blamed but was in fact faithful).
-            // SAME-PLANE GATES (, the Gnome Stronghold gate 190: one loc, two edges, dests 3 tiles apart): when the
+            // SAME-PLANE GATES (the Gnome Stronghold gate 190: one loc, two edges, dests 3 tiles apart): when the
             // portal's dest is on the entry plane and within 8 of the loc, "within 6" is true from the ENTRANCE side too, so
             // the climb false-fired from (2463,3382) and leg 1 had no route (live: the swamp-toad camper wedged at the gate).
             // Those portals need the bot within 2 of the dest. Every other portal (ladders, z+6400 stairs) is unchanged.
             const samePlaneGate = d.level === this.mlLegLevel && Math.max(Math.abs(p.x - d.x), Math.abs(p.z - d.z)) <= 8;
             // NAV PHASE 1: a same-plane STAND portal (vines, gates, stones: dest 1-6 tiles from the stand) has landed when we
             // are within 1 of the dest AND off the stand (the stand itself can be within 1-2 of the dest).
-            const standLand = p.stand && d.level === this.mlLegLevel
+            let standLand = p.stand && d.level === this.mlLegLevel
                 ? Math.max(Math.abs(me.x - d.x), Math.abs(me.z - d.z)) <= 1 && (me.x !== p.stand.x || me.z !== p.stand.z) : null;
+            // STAND LANDING SETTLE: the candidate tile must hold for two consecutive ticks (a forced move mid-flight - the 3791
+            // rocks' 2859 tick before a fail throws the climber back onto the stand - never does)
+            if (standLand && STAND_LAND_SETTLE) {
+                const lk = `${this.mlLegIdx}|${this.mlClimbStartTick}|${me.x},${me.z}`;
+                if (lk !== this.#mlLandKey || this.tickCount - this.#mlLandTick > 1) { this.#mlLandKey = lk; this.#mlLandTick = this.tickCount; standLand = false; }
+                else if (this.tickCount === this.#mlLandTick) standLand = false;
+                else this.#mlLandTick = this.tickCount;
+            }
             if (this.minusedlevel === d.level && (standLand !== null ? standLand : Math.max(Math.abs(me.x - d.x), Math.abs(me.z - d.z)) <= (samePlaneGate ? 2 : 6))) {
+                if (p.travel && p.id && this.mlTravelTrip) this.mlTravelTrip.taken.add(p.id);   // TRAVEL EDGE RETRY: this one worked
                 this.mlClimbing = false; this.mlForceCommit = false; this.mlLegIdx++; this.mlLegLevel = d.level;
                 this.mlRepoStall = 0; this.mlRepoPrevTile = ''; this.mlRepoExtended = false; this.mlRepoTarget = undefined;   // per-climb state
-                if (this.mlLegIdx >= this.mlPlan.length) { this.mlGoal = null; this.mlPlan = null; return false; }
+                if (this.mlLegIdx >= this.mlPlan.length) { this.mlTravelArrived(); this.mlGoal = null; this.mlPlan = null; return false; }
                 this.setMlLeg(this.mlLegIdx);
                 console.log(`[fb] ${this.loginUser}: climbed to (${d.level},${me.x},${me.z}) -> leg ${this.mlLegIdx}`);
                 return false;
@@ -6068,7 +6747,14 @@ class LeanBot extends LeanClient implements AckHost {
             // floor) is unreachable on this plane, so findLongPathFn would send the bot wandering after
             // the nearest-projection tile (live-caught: it walked north chasing z=9571). Parking stops
             // cleanly and surfaces the bad portal; the caller sees arrived and can react.
-            if (this.tickCount - this.mlClimbStartTick > (p.stand || p.action ? 150 : 50)) {   // obstacles/npcs: chance rolls + dialogs
+            // + the ticks TRAVEL DIALOG HOLD spent fighting at this transport (sim gliderwolf s12: parked mid-fight at 150 t)
+            const held = this.mlHold.climb === `${this.mlLegIdx}|${this.mlClimbStartTick}` ? this.mlHold.n : 0;
+            if (LeanBot.feeShortPark(this.mlFeeShortTick, this.mlClimbStartTick, this.tickCount)) {   // FEE SHORT (mlStandStep)
+                console.log(`[fb] ${this.loginUser}: FEE UNPAID at (${me.x},${me.z}) on loc ${p.locId}: ${p.id ?? p.label} needs ${p.req?.coins ?? 0} gp, pack ${this.countInInv(995)} -> abandoning ML plan + PARKING (not bad portal data: bring coins)`);
+                this.mlFeeShortTick = -1;
+                this.mlGoal = null; this.mlPlan = null; this.mlClimbing = false; this.mlForceCommit = false; this.arrived = true; this.arrivedTick = this.tickCount; return true;
+            }
+            if (this.tickCount - this.mlClimbStartTick > (p.stand || p.action ? 150 : 50) + held) {   // obstacles/npcs: chance rolls + dialogs
                 console.log(`[fb] ${this.loginUser}: CLIMB STALLED at (${me.x},${me.z}) on loc ${p.locId} -> abandoning ML plan + PARKING (unreachable ladder — bad portal data?)`);
                 this.mlGoal = null; this.mlPlan = null; this.mlClimbing = false; this.mlForceCommit = false; this.arrived = true; this.arrivedTick = this.tickCount; return true;
             }
@@ -6122,7 +6808,7 @@ class LeanBot extends LeanClient implements AckHost {
                     // moved and every OPLOC from outside was ignored (8 chaos hunters parked there for hours).
                     // A MULTI-TILE loc (dims): its origin tile is OCCUPIED, so "walk onto (p.x,p.z)" never moves us. Walk to the
                     // nearest walkable SIDE-adjacent tile of the footprint instead (corners excluded:  the
-                    // Dwarven Mine stairs 1734 (3x2 at 3059,9776) — acct4 sat DIAGONAL at (3058,9778) for hours; the offline
+                    // Dwarven Mine stairs 1734 (3x2 at 3059,9776) — a bot sat DIAGONAL at (3058,9778); the offline
                     // reach model calls that corner valid, the engine refuses the op, and (3058,9777) was one step away).
                     // Chosen ONCE per climb: arriving on it hands the ticks to the re-OPLOC below; if the climb still stalls,
                     // the next climb attempt marks this stand tried and picks another face.
@@ -6169,7 +6855,16 @@ class LeanBot extends LeanClient implements AckHost {
             // approach on a NON-valid tile — the bot froze MOVEs while the engine's self-route bounced,
             // and the bail-out parked a perfectly good plan. When the plan lacks geometry (hand-built
             // sim plans), fall back to tight proximity.
-            const canOp = p.stand ? ((me.x === p.stand.x && me.z === p.stand.z) || this.mlForceCommit) : p.dims
+            // ZERO-LENGTH LEG ("climbed to (3,2465,3501) -> leg 1" then "computed 0-corner / 0-tile route
+            // (2465,3501)->(2465,3501)" + "ROUTE UNAVAILABLE ... route has 0 tile(s)"): standing ON the leg end there is
+            // nothing left to walk, so the leg is arrived -> commit the op (the climb branch repositions if the engine
+            // refuses this tile), never hand a me->me route to doTravel's planner + route gate.
+            const atLegEnd = dEnd === 0;
+            if (atLegEnd && !this.mlForceCommit && this.#mlZeroLegSaid !== this.mlLegIdx) {
+                this.#mlZeroLegSaid = this.mlLegIdx;
+                console.log(`[fb] ${this.loginUser}: leg ${this.mlLegIdx} starts at its end (${me.x},${me.z}) -> arrived, operating loc ${p.locId ?? '?'} (no 0-tile route)`);
+            }
+            const canOp = atLegEnd || (p.stand ? ((me.x === p.stand.x && me.z === p.stand.z) || this.mlForceCommit) : p.dims
                 // dLadder<=1 backstop: standing on/adjacent to a 1x1 loc is ALWAYS interaction range —
                 // covers decor-shape portals (trapdoor shape 22) if reached()'s dispatch is picky.
                 // mlForceCommit: the stall-repair flags "walking wedged at the leg end" (a live-only
@@ -6185,7 +6880,7 @@ class LeanBot extends LeanClient implements AckHost {
                     // the npc itself. The leg end can be the npc's OWN tile (Brimhaven: Saniboch wanders onto the tree's
                     // south approach) and npcs block players, so that walk never completes.
                     || (p.action?.kind === 'npc' && p.action.then === 'oploc' && dEnd <= 2))
-                : (dLadder <= 2 || dEnd <= 2);
+                : (dLadder <= 2 || dEnd <= 2));
             if (canOp) {
                 if (this.tickCount - this.lastMlOplocTick >= 8) { if (!this.mlClimbing) { this.mlNpcDone = false; this.mlNpcOps = 0; } if (!p.action || p.action.kind !== 'npc') this.mlOperatePortal(p, p.locId ?? 0); this.lastMlOplocTick = this.tickCount; if (!this.mlClimbing) { this.mlClimbStartTick = this.tickCount; this.mlRepoStall = 0; this.mlRepoPrevTile = ''; this.mlRepoExtended = false; this.mlRepoTarget = undefined; } this.mlClimbing = true; }
                 else this.warm();
@@ -6217,7 +6912,15 @@ class LeanBot extends LeanClient implements AckHost {
         }
         if (a.kind === 'walkafter') {   // NAV PHASE 2: the op (slash) re-fires until a doneMsgs line; mlStandStep then walks
             const kslot = a.knife !== undefined && !this.mlWornSlash() ? this.invSlotOf(a.knife) : -1;
-            if (kslot >= 0) this.useItemOnLoc(p.x, p.z, id, a.knife!, kslot); else this.opLoc(p.x, p.z, id, p.op ?? 1);
+            if (kslot >= 0) { this.useItemOnLoc(p.x, p.z, id, a.knife!, kslot); return; }
+            // no worn slash weapon and no knife: USE a slash weapon from the pack on the web (web.rs2 [oplocu,bigweb_slashable]
+            // takes any obj with a slashattack_anim; a bot sat behind the Varrock sewer web with its
+            // scimitar unworn after an Entrana strip). The planner's canSlash counts the same pack items.
+            if (a.knife !== undefined && !this.mlWornSlash()) {
+                const s = this.mlPackSlash();
+                if (s) { this.useItemOnLoc(p.x, p.z, id, s.obj, s.slot); return; }
+            }
+            this.opLoc(p.x, p.z, id, p.op ?? 1);
             return;
         }
         if (a.kind === 'oploc') { this.opLoc(p.x, p.z, id, p.op ?? 1); return; }   // TRAVEL NETWORK: the dialog is mlTransportDialog's
@@ -6241,7 +6944,17 @@ class LeanBot extends LeanClient implements AckHost {
         // then=oploc: a doneMsgs line (or 3 unanswered OPNPCs: an already-paid npc only chats) hands over to the loc op.
         if (a?.kind === 'npc' && !(a.then === 'oploc' && this.mlNpcDone)) {
             if (a.then === 'oploc' && ((a.doneMsgs ?? []).some(m => this.sawMsg(this.mlClimbStartTick, m)) || this.mlNpcOps >= 3
-                || (a.doneItem !== undefined && this.invSlotOf(a.doneItem) >= 0))) this.mlNpcDone = true;
+                || (a.doneItem !== undefined && this.invSlotOf(a.doneItem) >= 0))) {
+                this.mlNpcDone = true;
+                // FEE SHORT: the 3-unanswered handover also fires for a bot that cannot
+                // pay (his "I don't have the money" is chat text). Note it: the loc gets FEE_SHORT_TICKS (an earlier unspent payment
+                // still lets it through), then mlDrive parks with the real reason instead of "bad portal data?" after 150.
+                const fee = p.req?.coins ?? 0;
+                if (fee > 0 && !(a.doneMsgs ?? []).some(m => this.sawMsg(this.mlClimbStartTick, m)) && this.countInInv(995) < fee) {
+                    this.mlFeeShortTick = this.tickCount;
+                    console.log(`[fb] ${this.loginUser}: transport ${p.id ?? p.label}: fee ${fee} gp > pack ${this.countInInv(995)} gp — npc ${a.npc} unpaid; trying the loc for ${LeanBot.FEE_SHORT_TICKS} t`);
+                }
+            }
             else {
                 const n = this.findNearestNpc(x => x.typeId === a.npc);
                 if (!n || n.dist > 16) {
@@ -6268,6 +6981,22 @@ class LeanBot extends LeanClient implements AckHost {
                     if (t && this.tickCount - this.mlStandMoveTick >= 2) this.walkToExact(t.x, t.z); else this.warm();
                     return true;
                 }
+                // PAID ITEM NEEDS A SLOT (live: a 28/28 pack bought the Shantay pass again and again at the gate, the
+                // engine dropped every pass on the floor (inv_add on a full pack) while inv_del took the 5 gp each time,
+                // and the gate op never let it through). An action whose npc hands over `doneItem` gets one free slot first: eat a known
+                // food (a full-hp eat still consumes it), else name it. FB_DONEITEM_SLOT=0 reverts.
+                if (a.doneItem !== undefined && LeanBot.DONEITEM_SLOT && this.countInInv(a.doneItem) === 0 && this.freePackSlots() === 0) {
+                    const food = [this.foodObj, ...LeanBot.SLOT_FOODS].find(f => f >= 0 && this.invSlotOf(f) >= 0);
+                    if (food !== undefined && this.tickCount - this.lastMlOplocTick >= 3) {
+                        console.log(`[fb] ${this.loginUser}: transport ${p.id ?? p.label}: pack full, eating ${this.objLabel(food) || food} for the ${this.objLabel(a.doneItem) || a.doneItem} slot`);
+                        this.opHeld1(food, this.invSlotOf(food)); this.lastMlOplocTick = this.tickCount;
+                    } else if (food === undefined && this.tickCount - this.lastMlOplocTick >= 12) {
+                        console.error(`[fb] ${this.loginUser}: \u26d4 transport ${p.id ?? p.label}: pack full and nothing to eat: no slot for ${this.objLabel(a.doneItem) || a.doneItem} (the npc would drop it on the floor and still take the fee)`);
+                        this.lastMlOplocTick = this.tickCount;
+                    } else this.warm();
+                    return true;
+                }
+                if (a.choose && this.mlDialogCombatHold(p, a.npc)) return true;   // TRAVEL DIALOG HOLD: a hit would close the pilot's pages
                 if (this.tickCount - this.lastMlOplocTick >= 12) { this.opNpc(n.index, a.npcOp); this.mlNpcOps++; this.lastMlOplocTick = this.tickCount; }
                 else this.warm();
                 return true;
@@ -6318,10 +7047,69 @@ class LeanBot extends LeanClient implements AckHost {
         }
         // TRAVEL NETWORK 'oploc' (a dialog behind the op: spirit tree pages, the lever warning): re-op only every 40 ticks, like a
         // dialog chain, so a re-sent OPLOC never lands while the script still runs and restarts the conversation.
+        if (p.action?.kind === 'oploc' && p.action.choose && this.mlDialogCombatHold(p, -1)) return true;   // TRAVEL DIALOG HOLD (spirit tree pages)
         if (this.tickCount - this.lastMlOplocTick >= (p.action?.kind === 'npc' ? 12 : p.action?.kind === 'oploc' ? 40 : 8)) { this.mlOperatePortal(p, p.locId ?? 0); this.lastMlOplocTick = this.tickCount; }
         else this.warm();
         return true;
     }
+    private readonly scriptedMenuGuard = new ScriptedMenuGuard();
+    /** SCRIPTED MENUS: true = this dialog tick is handled (answered, waiting on labels, or closed by the loop bound) */
+    private scriptedMenuTick(): boolean {
+        const opts = this.dialogOptions(), texts = opts.map(o => o.text);
+        const sm = scriptedMenuAnswer(texts);
+        if (!sm) {
+            if (scriptedMenuPending(texts)) { this.resumedDialog = true; return true; }   // labels trail by a tick: never option 1 here
+            return false;
+        }
+        const me = this.tile();
+        const verdict = sm.menu.entry ? this.scriptedMenuGuard.enter(sm.menu.id, this.tickCount) : 'answer';
+        if (verdict === 'answer' && sm.option > 0) {
+            this.ifButton(opts[sm.option - 1]!.com); this.resumedDialog = true;
+            const g = sm.menu.final ? scriptedGateById(sm.menu.id) : null;
+            if (g) this.scriptedSettle.begin(g, me, this.tickCount, `answered "${sm.menu.answer}"`);   // hold every op/MOVE until the teleport lands
+            console.log(`[fb] ${this.loginUser}: scripted menu '${sm.menu.id}' -> "${sm.menu.answer}" (option ${sm.option}, modal ${this.chatModalId}) at (${me.x},${me.z})` +
+                (sm.menu.entry ? ` entry ${this.scriptedMenuGuard.count(sm.menu.id)}` : '') + (g ? ' - final: holding ops/MOVEs until the gate teleport lands' : ''));
+            return true;
+        }
+        if (verdict === 'exhausted') {
+            const why = `scripted menu '${sm.menu.id}' opened ${this.scriptedMenuGuard.count(sm.menu.id)}x in <= ${SCRIPTED_MENU_WINDOW_T} t at (${me.x},${me.z}) ` +
+                `and the answers did not get us through - closing it (${sm.menu.cite})`;
+            console.log(`[fb] ${this.loginUser}: ⛔ ${why}`);
+            this.onScriptedMenuExhausted(sm.menu, why);
+        }
+        this.sendCloseModal(); this.resumedDialog = true;
+        return true;
+    }
+    // ---- SCRIPTED GATE SETTLE (live: one password did not get it through; entries 2 and 3) ----------------------
+    // The password's last pages + if_close + p_delay(3) come BEFORE open_shipyard_gate's p_teleport (shipyardworker.rs2:
+    // 134-139); a MOVE/OPLOC during the pages closes the modal and drops the script (Player.ts closeModal), and an op of a
+    // leaf after the landing is a crossing back (quest_grandtree.rs2:130-135). Held at the primitives (opLoc, sendMove,
+    // sendMultiMove, tryOpenDoor's raw OPLOC), so every opener and the transport executor respect it; the openers that count
+    // SCRIPTED_SETTLE_TICKS after the last chat page / SCRIPTED_SETTLE_MAX; leaves held SCRIPTED_LAND_GUARD after a landing.
+    protected readonly scriptedSettle = new ScriptedSettle();
+    #scriptedHoldLog = -1e9;
+    private scriptedLevel(): number { return typeof this.minusedlevel === 'number' ? this.minusedlevel : this.travelLevel; }
+    /** true = an OPLOC of (x,z,loc) must not go out this tick (a crossing in flight, or a leaf of the gate we just crossed) */
+    protected scriptedOpHeld(x: number, z: number, loc: number): boolean {
+        return this.scriptedSettle.holdOp(this.scriptedLevel(), x, z, loc, this.tickCount);
+    }
+    private scriptedHoldNote(what: string): void {
+        if (this.tickCount - this.#scriptedHoldLog < 10) return;
+        this.#scriptedHoldLog = this.tickCount;
+        const st = this.scriptedSettle.settling();
+        console.log(`[fb] ${this.loginUser}: scripted gate: holding ${what} - ${st ? `crossing in flight: ${st}` : `just crossed, its leaves held to t${this.scriptedSettle.guardUntil()}`}`);
+    }
+    private scriptedSettleTick(): void {
+        let me: { x: number; z: number };
+        try { me = this.playerTile(); } catch { return; }
+        const ev = this.scriptedSettle.tick(me, this.tickCount, this.chatModalId !== -1);
+        if (!ev) return;
+        console.log(`[fb] ${this.loginUser}: scripted gate '${ev.gate}' ` + (ev.kind === 'landed'
+            ? `CROSSED (${ev.from.x},${ev.from.z})->(${ev.me.x},${ev.me.z}) ${ev.ticks} t after the answer/op - its leaves held ${SCRIPTED_LAND_GUARD} t`
+            : `no crossing ${ev.ticks} t after (${ev.from.x},${ev.from.z}) - ops/MOVEs released at (${ev.me.x},${ev.me.z})`));
+    }
+    /** SCRIPTED MENUS: the loop bound tripped (once per window). Subclasses give their step up here. */
+    protected onScriptedMenuExhausted(_menu: ScriptedMenu, _why: string): void { /* base: the close is enough */ }
     // NAV PHASE 2: the active transport's dialog choices (npc `choose`), consulted before dialogPolicy while it runs.
     private mlTransportDialog(): Array<{ match: RegExp; label?: string }> {
         if (!this.mlClimbing || !this.mlPlan) return [];
@@ -6332,12 +7120,17 @@ class LeanBot extends LeanClient implements AckHost {
     // destination, gnome_glider.rs2:1-5,125). brain() asks this BEFORE the generic modal dismiss: true = this tick is ours. Inactive
     // (false) unless the running leg's npc action carries ifModal + ifButton and exactly that modal is open, so every other bot and
     // every other modal is untouched. Click once, re-click every 8 ticks while it stays open, give the modal back after 24.
-    private mlIfClick = { modal: -1, tick: -1, first: -1 };
+    // GLIDER CHAIN (Ardougne bank -> the far north-east: Sindarpos -> Ta Quir Priw -> Lemanto Andra): the state is
+    // PER CLIMB (leg + its start tick). Keyed on the modal id alone, leg 2's glidermap (the same modal 802, opened a few ticks
+    // after leg 1's click) inherited leg 1's `first`, so once > 24 t had passed since leg 1 it was refused unclicked: the dismiss
+    // shut the map and the npc re-op asked the pilot "Can you take me on the glider?" again (one wasted dialog round per hop).
+    private mlIfClick = { modal: -1, tick: -1, first: -1, climb: '' };
     private mlTransportModal(): boolean {
         if (!this.mlClimbing || !this.mlPlan || this.mainModalId === -1) return false;
         const a = this.mlPlan[this.mlLegIdx]?.portal?.action;
         if (a?.kind !== 'npc' || a.ifModal === undefined || a.ifButton === undefined || this.mainModalId !== a.ifModal) return false;
-        if (this.mlIfClick.modal !== this.mainModalId || this.tickCount - this.mlIfClick.tick > 40) this.mlIfClick = { modal: this.mainModalId, tick: -1, first: this.tickCount };
+        const climb = `${this.mlLegIdx}|${this.mlClimbStartTick}`;
+        if (this.mlIfClick.modal !== this.mainModalId || this.mlIfClick.climb !== climb || this.tickCount - this.mlIfClick.tick > 40) this.mlIfClick = { modal: this.mainModalId, tick: -1, first: this.tickCount, climb };
         if (this.tickCount - this.mlIfClick.first > 24) return false;   // stuck: let the dismiss close it; the npc op loop retries
         if (this.mlIfClick.tick < 0 || this.tickCount - this.mlIfClick.tick >= 8) {
             this.ifButton(a.ifButton);
@@ -6346,14 +7139,98 @@ class LeanBot extends LeanClient implements AckHost {
         } else this.warm();
         return true;
     }
+    // ==== TRAVEL DIALOG HOLD =====================
+    // An npc swing closes the player's dialog: npc_combat_melee.rs2 [proc,playerhit_n_melee] runs `if_close` on EVERY swing
+    // (a 0 too; "close the player interface when taking a hit"), ~damage_self (damage.rs2) does again, and auto-retaliate's
+    // p_opnpc(2) (auto_retaliate.rs2) is a stopAction -> closeModal. Player.closeModal drops a PAUSEBUTTON script, so the
+    // pilot's chain (multi3 answer -> ~chatplayer -> ~chatnpc "Of course!" -> if_openmain(glidermap), gnome_glider.rs2:
+    // [label,gnome_pilot_glider]) dies before 802 shows, or 802 shuts before our click; the spirit tree's 7 pages
+    // (spirit_tree.rs2) die between "Where can I go?" and the destination p_choice3. Live a bot, White Wolves at
+    // Sindarpos: "take me" 3x, no map; every 12 t re-op also cancelled the retaliation that would have ended the fight.
+    // After the map click the flight is p_delay(3), which closeModal does not cancel: the window ends at the click.
+    // Now: an npc with an Attack op facing us within 3 tiles (not the transport's own npc) = do not op the pilot / tree;
+    // attack it (op2, every 12 t) until nothing has attacked us for TRAVEL_DIALOG_QUIET_T (8) ticks, then talk. Bounded: TRAVEL_DIALOG_HOLD_MAX_T per climb, then
+    static readonly TRAVEL_DIALOG_HOLD = process.env.FB_TRAVEL_DIALOG_HOLD === '1';
+    static readonly TRAVEL_DIALOG_HOLD_MAX_T = Number(process.env.FB_TRAVEL_DIALOG_HOLD_MAX_T ?? 150);
+    static readonly TRAVEL_DIALOG_QUIET_T = Number(process.env.FB_TRAVEL_DIALOG_QUIET_T ?? 8);
+    protected travelDialogHoldOn(): boolean { return LeanBot.TRAVEL_DIALOG_HOLD; }
+    protected onTravelDialogHold(): void { /* base: nothing */ }
+    private mlHold = { climb: '', since: -1, opTick: -1e9, done: false, n: 0, seen: -1e9, at: null as { index: number; typeId: number; x: number; z: number } | null };
+    /** counters for tests: ticks held, attack ops sent, holds that hit the cap */
+    travelHold = { ticks: 0, attacks: 0, capped: 0 };
+    travelHoldTick = -1e9;
+    /** an npc fighting us (faces us, within 3, has Attack), the transport's own npc excluded; null = none / slot unknown */
+    protected mlAttacker(exclude: number): { index: number; typeId: number; x: number; z: number } | null {
+        if (this.selfPid < 0) return null;
+        const me = this.selfPid + 32768, here = this.playerTile();
+        for (let k = 0; k < this.npcCount; k++) {
+            const idx = this.npcIndices[k]!, m = this.npcs[idx];
+            if (!m || m.faceEntity !== me || m.typeId === exclude) continue;
+            const w = this.npcWorldTile(m);
+            if (Math.max(Math.abs(w.x - here.x), Math.abs(w.z - here.z)) > 3) continue;
+            const d = locScene.isReady() ? locScene.npcDef(m.typeId) : null;
+            const fights = d ? d.options.some(o => /^attack$/i.test((o ?? '').trim())) : this.ticksSinceHit() < 10;   // no type data: the hit clock
+            if (fights) return { index: idx, typeId: m.typeId, x: w.x, z: w.z };
+        }
+        return null;
+    }
+    /** true = this tick is the hold's (an attacker is on us: fight it instead of opening a dialog that its next swing closes) */
+    private mlDialogCombatHold(p: MlPortal, exclude: number): boolean {
+        if (!this.travelDialogHoldOn()) return false;
+        const climb = `${this.mlLegIdx}|${this.mlClimbStartTick}`;
+        if (this.mlHold.climb !== climb) this.mlHold = { climb, since: -1, opTick: -1e9, done: false, n: 0, seen: -1e9, at: null };
+        if (this.mlHold.done) return false;
+        // STICKY (sim gliderwolf s12: the wolf's face / range flickers between swings, a 1-tick gap re-op'd the pilot and the
+        // next swing closed it again): released only after TRAVEL_DIALOG_QUIET_T ticks with no attacker in view AND no hp drop
+        let seen = this.mlAttacker(exclude);
+        // FIGHT IT TO THE END (sim gliderwolf s22: the same wolf 142 stopped facing us mid-fight, the 8 quiet ticks ran out,
+        // the pilot was asked, the wolf swung again - 3 rounds): while the npc we fought is still in view within 8 tiles,
+        // keep fighting it; a dead npc leaves the npc list
+        if (!seen && this.mlHold.at && this.mlHold.since >= 0) {
+            const k = this.mlHold.at.index, m = this.npcs[k];
+            let live = false; for (let j = 0; j < this.npcCount; j++) if (this.npcIndices[j] === k) { live = true; break; }
+            if (live && m && m.typeId === this.mlHold.at.typeId) {
+                const w = this.npcWorldTile(m), here = this.playerTile();
+                if (Math.max(Math.abs(w.x - here.x), Math.abs(w.z - here.z)) <= 8) seen = { index: k, typeId: m.typeId, x: w.x, z: w.z };
+            }
+        }
+        if (seen) { this.mlHold.seen = this.tickCount; this.mlHold.at = seen; }
+        const quiet = this.tickCount - this.mlHold.seen >= LeanBot.TRAVEL_DIALOG_QUIET_T && this.ticksSinceHit() >= LeanBot.TRAVEL_DIALOG_QUIET_T;
+        if (quiet || (!seen && this.mlHold.since < 0)) { this.mlHold.since = -1; return false; }
+        const at = seen ?? this.mlHold.at!;
+        if (this.mlTravelTrip) this.mlTravelTrip.combat = true;
+        if (this.mlHold.since < 0) {
+            this.mlHold.since = this.tickCount; this.onTravelDialogHold();
+            console.log(`[fb] ${this.loginUser}: TRAVEL DIALOG HOLD ${p.id ?? p.label}: npc ${at.typeId} at (${at.x},${at.z}) is attacking us - ` +
+                `fighting it before the ${p.action?.kind === 'npc' ? 'npc' : 'loc'} dialog (every swing closes it: npc_combat_melee.rs2 if_close)`);
+        }
+        this.mlHold.n++;
+        if (this.mlHold.n > LeanBot.TRAVEL_DIALOG_HOLD_MAX_T) {
+            this.mlHold.done = true; this.travelHold.capped++;
+            console.log(`[fb] ${this.loginUser}: TRAVEL DIALOG HOLD ${p.id ?? p.label}: still attacked after ${LeanBot.TRAVEL_DIALOG_HOLD_MAX_T} t - giving the op back`);
+            return false;
+        }
+        this.travelHold.ticks++; this.travelHoldTick = this.tickCount;
+        if (seen && this.tickCount - this.mlHold.opTick >= 12) { this.opNpc(at.index, 2); this.mlHold.opTick = this.tickCount; this.travelHold.attacks++; }
+        else this.warm();
+        return true;
+    }
     private mlWornSlash(): boolean {
         const w = this.invs.get(WORN_INTERFACE);
         if (!w) return false;
-        LeanBot.slashIds ??= (() => { try { return new Set<number>(JSON.parse(readFileSync(new URL('../../../sdk/navgrid/obj-tables.json', import.meta.url), 'utf8')).slash); } catch { return new Set<number>(); } })();
+        LeanBot.slashIds ??= allowSync(() => { try { return new Set<number>(JSON.parse(readFileSync(new URL('../../../sdk/navgrid/obj-tables.json', import.meta.url), 'utf8')).slash); } catch { return new Set<number>(); } });   // once per process
         for (let i = 0; i < w.ids.length; i++) if (w.ids[i]! > 0 && LeanBot.slashIds.has(w.ids[i]!)) return true;
         return false;
     }
     private static slashIds: Set<number> | null = null;
+    /** a slash weapon in the PACK (obj-tables slash list), for OPLOCU on a web; null = none */
+    private mlPackSlash(): { obj: number; slot: number } | null {
+        const pack = this.invForInventory();
+        if (!pack) return null;
+        LeanBot.slashIds ??= allowSync(() => { try { return new Set<number>(JSON.parse(readFileSync(new URL('../../../sdk/navgrid/obj-tables.json', import.meta.url), 'utf8')).slash); } catch { return new Set<number>(); } });   // once per process
+        for (let i = 0; i < pack.ids.length; i++) if (pack.ids[i]! > 0 && LeanBot.slashIds!.has(pack.ids[i]!)) return { obj: pack.ids[i]!, slot: i };
+        return null;
+    }
     // TRANSPORT CAPABILITY (NAV PHASE 1): null = off (the old plan call). Read on EVERY plan (hot swap).
     private mlTransportCaps(): MlTransportCaps | null {
         if (!(this.mlTransports ?? (process.env.FB_TRANSPORTS === '1'))) return null;
@@ -6366,9 +7243,15 @@ class LeanBot extends LeanClient implements AckHost {
         const quests = this.mlTransportOpts.quests ?? QUESTS.filter(q => this.isQuestComplete(q.key) === true).map(q => q.key);
         // started = journal yellow or green (NOT_OBSERVABLE, e.g. a journalAmbiguous row, never counts)
         const questsStarted = this.mlTransportOpts.questsStarted ?? QUESTS.filter(q => { const s = this.questState(q.key).status; return s === 'IN_PROGRESS' || s === 'COMPLETE'; }).map(q => q.key);
+        const goalDeny = this.mlGoal ? this.mlTravelDenied(`${this.mlGoal.level},${this.mlGoal.x},${this.mlGoal.z}`) : [];
         return {
             ...this.mlTransportOpts, items, coins, worn, quests, questsStarted,
-            stats: { agility: this.statLevel[16] ?? 0, woodcutting: this.statLevel[8] ?? 0, ...(this.mlTransportOpts.stats ?? {}) },
+            chainResume: this.mlTransportOpts.chainResume ?? this.chainResumeOn(),   // CHAIN RESUME (levels.ts chainResumeRows)
+            ...(goalDeny.length ? { deny: [...(this.mlTransportOpts.deny ?? []), ...goalDeny] } : {}),
+            // GATE CUT: the guild-door skills too - a stat missing here counts as 0 (door closed)
+            stats: { agility: this.statLevel[16] ?? 0, woodcutting: this.statLevel[8] ?? 0, strength: this.statLevel[2] ?? 0, ranged: this.statLevel[4] ?? 0,
+                magic: this.statLevel[6] ?? 0, cooking: this.statLevel[7] ?? 0, fishing: this.statLevel[10] ?? 0, crafting: this.statLevel[12] ?? 0,
+                mining: this.statLevel[14] ?? 0, ...(this.mlTransportOpts.stats ?? {}) },
             hasAxe: this.mlTransportOpts.hasAxe ?? items.some(o => ML_AXES.includes(o)),
         };
     }
@@ -6376,7 +7259,8 @@ class LeanBot extends LeanClient implements AckHost {
     // TELEPORT CAPABILITY for the planner: null = teleports off (the 2-arg plan call, unchanged plans).
     // Read on EVERY plan (hot swap): mlTeleports true/false, else env FB_TELEPORTS=1.
     private mlTeleportCaps(): MlTeleportCaps | null {
-        const on = this.mlTeleports ?? (process.env.FB_TELEPORTS === '1');
+        const ov = this.mlTeleportOverride?.() ?? null;
+        const on = ov !== null || (this.mlTeleports ?? (process.env.FB_TELEPORTS === '1'));
         if (!on) return null;
         const inv: Record<number, number> = {};
         const pack = this.invForInventory();
@@ -6385,10 +7269,61 @@ class LeanBot extends LeanClient implements AckHost {
         const w = this.invs.get(WORN_INTERFACE);
         if (w) for (let i = 0; i < w.ids.length; i++) if (w.ids[i]! > 0) worn.push(w.ids[i]!);
         return {
-            ...this.mlTeleportOpts,
-            magicLevel: this.statLevel[6] ?? 0, inv, worn, quests: this.mlTeleportQuests,
-            deny: [...this.mlTeleDropped, ...(this.mlTeleportOpts.deny ?? [])],
+            ...this.mlTeleportOpts, ...(ov ?? {}),
+            magicLevel: this.statLevel[6] ?? 0, inv, worn, quests: ov?.quests ?? this.mlTeleportQuests,
+            deny: [...this.mlTeleDropped, ...(this.mlTeleportOpts.deny ?? []), ...(ov?.deny ?? [])],
         };
+    }
+    // v3's travel pass (levels.ts planTravel) swaps a working walk for a chain of optional long-haul rows (`travel: true`:
+    // gliders, spirit trees, carts) when that saves >= 10 tiles. Live it planned "walk up White Wolf Mountain -> Sindarpos
+    // glider -> Ta Quir Priw -> Lemanto Andra (Digsite) -> walk 577 tiles" (938 t vs the 1053 t on-foot route), the trips
+    // kept ending short (642 / 534 / 499 tiles), and every re-plan for the same goal handed back THE SAME chain: nothing
+    // remembered that it had failed. A row is optional by definition (the
+    // plan without it is the walk), so: a trip toward a goal that restarts WITHOUT having arrived (the caller re-plans the
+    // same goal: a short trip, a CLIMB STALLED park, a wedge) drops the travel rows of that trip it had NOT yet taken, for
+    // that goal, AND the travel pass itself for that goal (plan opts travel: false): with only the gliders denied the pass
+    // picked the next chain (Stronghold spirit tree -> Varrock) to the same far side; the planner's own first plan is the
+    // walk. Rows it did take (it landed) were never the failure. Only `travel` rows: a ship / fee / obstacle
+    // can be the only way (Brimhaven), and dropping one would turn a transient failure into "no plan" until arrival.
+    // Per goal, TRAVEL_DENY_MS, cleared on arrival. FB_TRAVEL_RETRY=0 = off.
+    static readonly TRAVEL_RETRY = process.env.FB_TRAVEL_RETRY !== '0';
+    static readonly TRAVEL_DENY_MS = Number(process.env.FB_TRAVEL_DENY_MS ?? 30 * 60_000);
+    static readonly TRAVEL_DENY_COMBAT_MS = Number(process.env.FB_TRAVEL_DENY_COMBAT_MS ?? 5 * 60_000);
+    private mlTravelTrip: { key: string; ids: string[]; taken: Set<string>; from: { x: number; z: number }; combat?: boolean } | null = null;
+    private readonly mlTravelDeny = new Map<string, { ids: Set<string>; until: number }>();
+    /** travel row ids dropped for this goal key (empty = none / expired) */
+    mlTravelDenied(key: string): string[] {
+        const d = this.mlTravelDeny.get(key);
+        if (!d) return [];
+        if (Date.now() > d.until) { this.mlTravelDeny.delete(key); return []; }
+        return [...d.ids];
+    }
+    private mlTravelArrived(): void {
+        const g = this.mlGoal; if (!g) return;
+        const key = `${g.level},${g.x},${g.z}`;
+        this.mlTravelDeny.delete(key);
+        if (this.mlTravelTrip?.key === key) this.mlTravelTrip = null;
+    }
+    /** startMultiTravel hook: the previous trip toward `key` ended without arriving -> drop its untaken travel rows */
+    private mlTravelFailCheck(key: string, cut = false): void {
+        const t = this.mlTravelTrip; this.mlTravelTrip = null;
+        // arrived = the previous trip is OVER (a caller that re-issues the same goal mid-trip has arrived=false: not a failure);
+        // cut = the caller ended it on purpose (not a failure either)
+        if (!LeanBot.TRAVEL_RETRY || !t || t.key !== key || !this.arrived || cut) return;
+        const drop = travelDropIds(t.ids, t.taken, this.mlTravelLegOf, this.mlTravelMaxLeg, this.travelDropReachedOn());   // TRAVEL DROP REACHED
+        if (!drop.length) return;
+        const d = this.mlTravelDeny.get(key) ?? { ids: new Set<string>(), until: 0 };
+        for (const id of drop) d.ids.add(id);
+        // TRAVEL DIALOG HOLD: a trip whose pilot / tree dialog was fought over (an attacker on us at the transport) failed on the
+        // fight, not on the edge: drop it for TRAVEL_DENY_COMBAT_MS (5 min), not 30 (live at Sindarpos)
+        const combat = t.combat === true && this.travelDialogHoldOn();
+        const ms = combat ? LeanBot.TRAVEL_DENY_COMBAT_MS : LeanBot.TRAVEL_DENY_MS;
+        d.until = Math.max(d.until, Date.now() + ms);
+        if (this.mlTravelDeny.size > 64) this.mlTravelDeny.delete(this.mlTravelDeny.keys().next().value!);
+        this.mlTravelDeny.set(key, d);
+        const me = this.playerTile();
+        console.log(`[fb] ${this.loginUser}: TRAVEL EDGE DROPPED toward (${key}) for ${Math.round(ms / 60_000)} min${combat ? ' (attacked at the transport)' : ''}: ` +
+            `${drop.join(', ')} (the trip planned from (${t.from.x},${t.from.z}) ended at (${me.x},${me.z}) without arriving) -> re-planning without them`);
     }
     private mlTeleDrop(t: MlTeleport, why: string): boolean {
         this.mlTeleDropped.add(t.id);
@@ -6408,6 +7343,7 @@ class LeanBot extends LeanClient implements AckHost {
         const moved = me.x !== st.from.x || me.z !== st.from.z || this.minusedlevel !== st.from.level;
         if (st.casts > 0 && moved && this.minusedlevel === d.level && Math.max(Math.abs(me.x - d.x), Math.abs(me.z - d.z)) <= t.scatter + 2) {
             console.log(`[fb] ${this.loginUser}: TELEPORTED (${t.id}) to (${d.level},${me.x},${me.z}) after ${this.tickCount - st.startTick} ticks -> leg ${this.mlLegIdx + 1}`);
+            try { this.mlTeleportLanded?.(t.id); } catch { /* a log hook never breaks travel */ }
             this.mlTele = null; this.mlLegIdx++; this.mlLegLevel = d.level;
             if (this.mlLegIdx >= this.mlPlan!.length) { this.mlGoal = null; this.mlPlan = null; return false; }
             this.setMlLeg(this.mlLegIdx);
@@ -6422,8 +7358,9 @@ class LeanBot extends LeanClient implements AckHost {
             const esc = t.choice.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             if (this.clickDialogByText(new RegExp(esc, 'i')) > 0) { st.chose = true; st.castTick = this.tickCount; return true; }
         }
-        if (st.casts === 0 || this.tickCount - st.castTick >= 10) {
-            if (st.casts >= 3) return this.mlTeleDrop(t, `no landing after ${st.casts} casts`);
+        // ATOMIC RUB: the charges line comes with the teleport itself; none after 3 t = the pair did nothing, rub again
+        if (st.casts === 0 || this.tickCount - st.castTick >= (st.atomic && !['charges left', 'charge left', 'last charge'].some(n => this.sawMsg(st!.castTick, n)) ? 3 : 10)) {
+            if (st.casts >= (st.atomic ? 6 : 3)) return this.mlTeleDrop(t, `no landing after ${st.casts} casts`);
             if (this.mainModalId !== -1) { this.sendCloseModal(); return true; }   // a modal hides the tabs/backpack
             if (t.kind === 'spell') {
                 if (t.spellCom === undefined) return this.mlTeleDrop(t, 'no spell component');
@@ -6432,9 +7369,11 @@ class LeanBot extends LeanClient implements AckHost {
                 const obj = (t.items ?? []).find(o => this.invSlotOf(o) >= 0);
                 if (obj === undefined) return this.mlTeleDrop(t, 'no charged item in the pack');
                 // TRAVEL NETWORK: itemOp (the enchanted lyre plays with OPHELD1); default the OPHELD4 "Rub" every older item uses
-                const heldOp = [0, ClientProt.OPHELD1, ClientProt.OPHELD2, ClientProt.OPHELD3, ClientProt.OPHELD4, ClientProt.OPHELD5][t.itemOp ?? 4] ?? ClientProt.OPHELD4;
-                this.out.p1Enc(heldOp /* obj, slot, com */); this.out.p2(obj); this.out.p2(this.invSlotOf(obj)); this.out.p2(INV_INTERFACE);
+                const heldOp = ((t.itemOp ?? 4) >= 1 && (t.itemOp ?? 4) <= 5 ? (t.itemOp ?? 4) : 4) as 1 | 2 | 3 | 4 | 5;
+                this.sendHeldOp(heldOp, obj, this.invSlotOf(obj));
                 st.rubTick = this.tickCount; st.chose = false;
+                const com = this.mlAtomicRubOn() ? atomicRubCom(t) : -1;
+                if (com > 0) { this.ifButton(com); st.chose = st.atomic = true; }
             }
             st.castTick = this.tickCount; st.casts++;
             console.log(`[fb] ${this.loginUser}: TELEPORT cast #${st.casts} ${t.id} from (${this.minusedlevel},${me.x},${me.z}) -> (${d.level},${d.x},${d.z})`);
@@ -6511,12 +7450,16 @@ class LeanBot extends LeanClient implements AckHost {
         const out: ClimbExit[] = [];
         // The essence mine and every runecrafting altar are INSTANCED REGIONS at z >= 4000 on level 0 whose only
         // way out is a "Portal" (op "Use") — not a ladder. Bots that started inside one (runecrafters in
-        // the essence mine, a combat trainee in the air altar) sat in a SEALED POCKET
+        // the essence mine, a combat bot in the air altar) sat in a SEALED POCKET
         // forever. Portals are offered ONLY from z >= 4000, so overworld travel can never wander into one.
         const inInterior = me.z >= 4000;
         for (const l of locs) {
             let op = l.optionsWithIndex.find(o => { CLIMB_UP_OP.lastIndex = 0; return CLIMB_UP_OP.test(o.text.trim()); });
             if (!op && inInterior && /portal/i.test(l.name)) op = l.optionsWithIndex.find(o => /^(use|enter|exit)$/i.test(o.text.trim()));
+            // A hanging ROPE says just "Climb" (Karamja volcano climbing_rope2 1764 -> the rim, misc_locs.rs2:9-14; live
+            // a bot: "no climb-up loc within 96 tiles" beside it). This scan only runs below the surface,
+            // where a rope's way is up.
+            if (!op && /rope/i.test(l.name)) op = l.optionsWithIndex.find(o => /^climb$/i.test(o.text.trim()));
             if (!op) continue;
             out.push({ x: l.x, z: l.z, locId: l.id, op: op.opIndex, name: l.name, dist: l.distance });
         }
@@ -6547,7 +7490,7 @@ class LeanBot extends LeanClient implements AckHost {
                 if (injected) return c;
                 if (probed++ >= STRATUM_PROBE_MAX) break;
                 try {
-                    const p = rawFindLongPath(this.travelLevel, me.x, me.z, c.x, c.z);
+                    const p = this.rawPath(this.travelLevel, me.x, me.z, c.x, c.z);
                     const end = p[p.length - 1];
                     if (end && Math.max(Math.abs(end.x - c.x), Math.abs(end.z - c.z)) <= 1) return c;
                 } catch { /* an unroutable candidate is simply not our exit */ }
@@ -6641,6 +7584,82 @@ class LeanBot extends LeanClient implements AckHost {
         return true;
     }
 
+    /** EDGE-OUT masks still alive within TRAVEL_EDGE_MASK_NEAR of (x,z) on `level` (expired ones dropped). */
+    private activeMaskedTiles(level: number, x: number, z: number): Array<{ x: number; z: number }> {
+        if (this.#twMaskedTiles.size === 0) return [];
+        const out: Array<{ x: number; z: number }> = [];
+        for (const [k, m] of this.#twMaskedTiles) {
+            if (m.until <= this.tickCount) { this.#twMaskedTiles.delete(k); continue; }
+            if (m.level === level && Math.max(Math.abs(m.x - x), Math.abs(m.z - z)) <= TRAVEL_EDGE_MASK_NEAR) out.push({ x: m.x, z: m.z });
+        }
+        return out;
+    }
+    /**
+     * EDGE-OUT RE-PLAN (rung 1, see TRAVEL_EDGE_MASK_TICKS). The step from our tile onto the route's next tile did not happen:
+     * mask that tile and re-plan around it. Returns what it did, or null (no adjacent next tile / no acceptable detour: the
+     * mask is dropped again and the caller falls back to the plain re-plan, then the door rung).
+     */
+    private edgeOutReplan(me: { x: number; z: number }): string | null {
+        if (TRAVEL_EDGE_MASK_TICKS <= 0 || !this.travelPath) return null;
+        const p = this.travelPath;
+        let i = Math.min(this.travelIdx, p.length - 1);
+        while (i < p.length - 1 && p[i]!.x === me.x && p[i]!.z === me.z) i++;
+        const next = p[i];
+        if (!next || Math.max(Math.abs(next.x - me.x), Math.abs(next.z - me.z)) !== 1) return null;
+        const level = this.travelLevel, dest = this.travelDest;
+        // A refused step THROUGH a door-table door edge is the door rung's job (op1 of the closed door: one op, no detour).
+        for (const c of [me, next]) {
+            const d = getDoorAt(level, c.x, c.z);
+            if (d && travelDoorAt(level, d.x, d.z) && stepCrossesDoorEdge(d, me, next)) return null;
+        }
+        // Only NEXT TO A DOOR (a door-table door, a door edge, or anything the door tracker saw on the zone stream within 1
+        // tile, e.g. an open leaf): that is where a live wall the static planners cannot see comes from. Elsewhere the
+        // ladder stays as it was (plain re-plan, door rung, sidestep).
+        if (!this.nearDoor(level, me)) return null;
+        const key = `${level},${next.x},${next.z}`;
+        const had = this.#twMaskedTiles.has(key);
+        this.#twMaskedTiles.set(key, { level, x: next.x, z: next.z, until: this.tickCount + TRAVEL_EDGE_MASK_TICKS });
+        const remaining = p.length - i;
+        const cheb = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
+        const oldEnd = cheb(p[p.length - 1]!, dest);
+        let fresh: Array<{ x: number; z: number }> = [];
+        try {
+            const tiles = this.activeMaskedTiles(level, me.x, me.z);
+            const doors = this.activeMaskedDoors();
+            fresh = guardRaw(withMaskedTiles(level, tiles, () => this.rawPath(level, me.x, me.z, dest.x, dest.z, 500, doors)).map(w => ({ x: w.x, z: w.z })),
+                level, me.x, me.z, dest.x, dest.z, `[fb] ${this.loginUser} edge-out`);
+        } catch { fresh = []; }
+        const dense = fresh.length ? this.densify([{ x: me.x, z: me.z }, ...fresh]) : [];
+        const first = dense[1];
+        const ok = dense.length > 1 && first !== undefined && !(first.x === next.x && first.z === next.z)
+            && cheb(dense[dense.length - 1]!, dest) <= Math.max(1, oldEnd)
+            && dense.length - 1 <= remaining * TRAVEL_EDGE_DETOUR_MAX + 40;
+        if (!ok) {
+            if (!had) this.#twMaskedTiles.delete(key);
+            return null;
+        }
+        this.travelPath = dense; this.travelIdx = 0; this.lastTravelMoveTick = -100;
+        this.#twReplanTick = this.tickCount;
+        return `the step onto (${next.x},${next.z}) is refused - masked it for ${TRAVEL_EDGE_MASK_TICKS}t and re-planned AROUND it ` +
+            `(${dense.length - 1} tiles vs ${remaining} left, first step (${first!.x},${first!.z}))`;
+    }
+    /** WEDGE DIAGNOSTICS: every door-table door / door-tracker entry within 1 tile of us, with what the static map says vs what
+     *  the client's live loc state (the door tracker, fed by the zone stream) says. '' = none. */
+    private doorsNearDiag(me: { x: number; z: number }): string {
+        const level = this.travelLevel, out: string[] = [];
+        for (let dz = 1; dz >= -1; dz--) for (let dx = -1; dx <= 1; dx++) {
+            const x = me.x + dx, z = me.z + dz;
+            const td = travelDoorAt(level, x, z), sd = getDoorAt(level, x, z);
+            const live = this.doorTracker?.isOpen(level, x, z);
+            if (!td && !sd && live === undefined) continue;
+            const closed = this.doorTracker?.closedDoorAt(level, x, z);
+            const believed = live === undefined ? (this.doorTracker ? 'untracked' : 'no tracker') : live ? 'OPEN' : `CLOSED loc ${closed?.locId ?? '?'}`;
+            out.push(`(${x},${z})${td ? ` "${td.name}" table loc ${td.locId}` : sd ? ' door edge' : ' live-only loc (an open leaf)'}` +
+                `${sd ? ` shape ${sd.shape} angle ${sd.angle}` : ''}: client sees ${believed}`);
+        }
+        return out.length ? ` | doors near: ${out.join('; ')}` : '';
+    }
+
     /**
      * ONE RUNG PER CALL of the unwedge ladder. Returns true when it claimed the tick.
      *
@@ -6648,13 +7667,52 @@ class LeanBot extends LeanClient implements AckHost {
      * and resets to rung 1, so the worst case is one re-plan per (5 x TRAVEL_UNWEDGE_COOLDOWN) ticks
      * plus one line per 600. An escalation ladder with no top is just a slower spin.
      */
+    /** SAME RE-PLAN ESCALATION (TRAVEL_SAME_REPLAN_K): counts rung-1 firings for this leg (travelDest + ML leg) that made no
+     *  Chebyshev progress toward travelDest; tile / walker-cursor churn does NOT reset it (that churn is why #twSteps never
+     *  left rung 1). Past K: 'ml' (drop the multi-level plan) or 'walk' (escalate the single-level ladder); else null. */
+    private sameReplanEscalate(me: { x: number; z: number }): 'ml' | 'walk' | null {
+        if (!(TRAVEL_SAME_REPLAN_K > 0)) return null;
+        const ml = this.mlGoal !== null && this.mlPlan !== null;
+        const dest = this.travelDest, s = this.#twSame;
+        const key = `${this.travelLevel},${dest.x},${dest.z}|${ml ? this.mlLegIdx : -1}`;
+        const d = Math.max(Math.abs(me.x - dest.x), Math.abs(me.z - dest.z));
+        if (key !== s.key || d < s.best || this.tickCount - s.at > 1200) { s.key = key; s.best = d; s.n = 0; }
+        s.at = this.tickCount;
+        if (++s.n <= TRAVEL_SAME_REPLAN_K) return null;
+        s.key = '';   // spent: the next wedge on this leg counts from zero again (bounded, one escalation per K+1 rung-1s)
+        return ml ? 'ml' : 'walk';
+    }
+    /** REWARD TRIP SAFETY (live: wedged at the (2897,3618) door under troll hits at 1/99, rung 1 masked a tile
+     *  and re-planned, then it died): a subclass that is being hit claims the wedge for its escape (eat + teleport). Base: never. */
+    protected wedgedUnderAttack(_me: { x: number; z: number }, _wedged: number): boolean | 'door' { return false; }
     private travelUnwedge(me: { x: number; z: number }, wedged: number): boolean {
         const step = ++this.#twSteps;
         const say = (what: string): void => console.error(`[fb] ${this.loginUser}: ⛔ TRAVEL WEDGED at ` +
             `(${me.x},${me.z})->(${this.travelDest.x},${this.travelDest.z}) — ${wedged}t with NO tile and NO waypoint ` +
-            `progress (idx=${this.travelIdx}/${this.travelPath?.length ?? 0}); rung ${step}: ${what}`);
+            `progress (idx=${this.travelIdx}/${this.travelPath?.length ?? 0}); rung ${step}: ${what}${this.doorsNearDiag(me)} | ${this.selfPosDiag()}`);
         switch (step) {
-            case 1:
+            case 1: {
+                const esc = this.sameReplanEscalate(me);
+                if (esc !== null) {
+                    if (esc === 'ml') {
+                        say(`re-planned this leg ${this.#twSame.n - 1}x from here with no progress toward it -> dropping the multi-level plan, ` +
+                            `re-planning WITH transports from this tile (a walk cannot cross what is in the way)`);
+                        this.mlPlan = null; this.mlClimbing = false; this.mlForceCommit = false;
+                        this.travelPath = null; this.travelIdx = 0; this.lastTravelMoveTick = -100;
+                        this.#twReplanTick = this.tickCount;
+                        return true;   // claim the tick: mlDrive re-plans at the top of the next one
+                    }
+                    // single-level: the identical re-plan is spent -> the door rung, then the sidestep
+                    say(`re-planned ${this.#twSame.n - 1}x from here with no progress -> escalating to the door rung / sidestep`);
+                    this.#twSteps = 1;
+                    if (this.travelUnwedge(me, wedged)) return true;
+                    this.#twSteps = 3;
+                    return this.travelUnwedge(me, wedged);
+                }
+                // EDGE-OUT first: a re-plan from the same tile on the same static map is the SAME route, so exclude the
+                // step that failed (TRAVEL_EDGE_MASK_TICKS). The new path is already set: fall through to the walker.
+                const eo = this.edgeOutReplan(me);
+                if (eo !== null) { say(eo); return false; }
                 // RE-PATH from this tile. Falls through to the walker in the same tick (the lazy compute
                 // below sees travelPath === null), so the log line CHANGES — which is the point: a bot
                 // must never repeat the identical TRAVELING line forever.
@@ -6662,6 +7720,7 @@ class LeanBot extends LeanClient implements AckHost {
                 this.travelPath = null; this.travelIdx = 0; this.lastTravelMoveTick = -100;
                 this.#twReplanTick = this.tickCount;
                 return false;
+            }
             case 2: {
                 // A CLOSED DOOR/GATE the pathfinder routes THROUGH but the server will not let us walk.
                 // ⭐ FIRST the route's own next door EDGE (wedgeDoor): operated blind with its CLOSED id
@@ -6700,7 +7759,7 @@ class LeanBot extends LeanClient implements AckHost {
                     this.#twLogTick = this.tickCount;
                     console.error(`[fb] ${this.loginUser}: ⛔ TRAVEL STILL WEDGED at (${me.x},${me.z})->` +
                         `(${this.travelDest.x},${this.travelDest.z}) after the full unwedge ladder (${wedged}t, ` +
-                        `verdict=${this.lastRouteGate?.verdict ?? 'none'}). Cycling the ladder; this account may need extraction.`);
+                        `verdict=${this.lastRouteGate?.verdict ?? 'none'}). Cycling the ladder; this account may need extraction.${this.doorsNearDiag(me)} | ${this.selfPosDiag()}`);
                 }
                 this.#twSteps = 0;   // bounded: start again from rung 1, never a per-tick escalation
                 return false;
@@ -6717,23 +7776,104 @@ class LeanBot extends LeanClient implements AckHost {
         return doorEdgeOnPath(this.travelLevel, me, this.travelPath, this.travelIdx, TRAVEL_WEDGE_DOOR_LOOKAHEAD);
     }
 
-    // WALK-DOOR (, live: the Lumbridge chicken pen gate (3236,3296) is SHUT in game but passable to the planner, so
-    // the chicken lane's three hunters stood at (3237,3296) for 50 min with 0 kills). Brains that walk with walkToExact / raw
-    // MOVEs (talisman-hunter's hunt walk) never reach doTravel's wedge rung; this is that rung for them. The caller says "I am
+    // WALK-DOOR (live: the Lumbridge chicken pen gate (3236,3296) is SHUT in game but passable to the planner, and
+    // bots stood at (3237,3296). Brains that walk with walkToExact / raw
+    // MOVEs (a hunting walk) never reach doTravel's wedge rung; this is that rung for them. The caller says "I am
     // stuck walking toward dest"; the raw planner's route from our tile is scanned for a door-table door EDGE (TRAVEL_DOORS:
     // never a scripted obstacle like the toll gate) and, if it is operable from OUR tile (reachedLoc), its CLOSED variant is
     // OPLOCed blind like wedgeDoor (an already-open door is an id miss the server discards, so this never closes one).
     // Bounded: at most WALK_DOOR_TRIES per door per WALK_DOOR_WINDOW ticks, >= WALK_DOOR_SPACING apart. Returns what it did.
     #wdTries = new Map<string, { n: number; first: number; last: number }>();
+    // ---- ON-FOOT STALL (a follow walk toward a moving point) -----------------
+    // Short walks toward a moving point (walkToExact / walkOnFoot) never reach doTravel's wedge ladder, so a closed gate or an
+    // open gate's leaf on the way froze them. footStallAssist is that ladder in small:
+    // after FOOT_STALL_TICKS on one tile short of the aim, (1) op the CLOSED door on the way (openDoorOnWalk: door-table door
+    // edge on the raw route, operable from here, the tracker's live closed id first; an open door is an id miss the server
+    // drops, so this never shuts one), else (2) next to a door, step AROUND the refused tile (edge-out on foot: the raw route
+    // with that tile masked, sent as one MOVE). While either is in flight the caller must not re-send its own MOVE (a MOVE
+    // cancels the pending door op and walks back into the wall): 'hold'.
+    #fsTile = ''; #fsSince = -1; #fsLast = -1e9; #fsHoldUntil = -1; #fsActAt = -1e9;
+    static readonly FOOT_STALL_TICKS = 4;
+    /** 'acted' = a door op / detour MOVE was sent this tick; 'hold' = one is in flight (send nothing); null = walk as usual */
+    protected footStallAssist(dest: { x: number; z: number }): 'acted' | 'hold' | null {
+        const me = this.playerTile(), k = `${me.x},${me.z}`;
+        if (k !== this.#fsTile || this.tickCount - this.#fsLast > 1) { this.#fsTile = k; this.#fsSince = this.tickCount; }
+        this.#fsLast = this.tickCount;
+        if (this.tickCount < this.#fsHoldUntil) return 'hold';
+        if (Math.max(Math.abs(dest.x - me.x), Math.abs(dest.z - me.z)) <= 1) return null;
+        if (this.tickCount - this.#fsSince < LeanBot.FOOT_STALL_TICKS || this.tickCount - this.#fsActAt < 6) return null;
+        const w = this.openDoorOnWalk(dest);
+        if (w) {
+            this.#fsActAt = this.tickCount; this.#fsHoldUntil = this.tickCount + 3; this.#fsSince = this.tickCount;
+            console.log(`[fb] ${this.loginUser}: ON-FOOT STALL: ${w}${this.doorsNearDiag(me)}`);
+            return 'acted';
+        }
+        const around = this.footEdgeOut(me, dest);
+        if (around) {
+            this.#fsActAt = this.tickCount; this.#fsHoldUntil = this.tickCount + 6; this.#fsSince = this.tickCount;
+            console.log(`[fb] ${this.loginUser}: ON-FOOT STALL at (${me.x},${me.z}) -> (${dest.x},${dest.z}): ${around}${this.doorsNearDiag(me)}`);
+            return 'acted';
+        }
+        return null;
+    }
+    /** edge-out for an on-foot walk: next to a door, the raw route's refused next tile masked; sends the detour (<= 16 tiles). */
+    private footEdgeOut(me: { x: number; z: number }, dest: { x: number; z: number }): string | null {
+        const level = this.travelLevel;
+        if (!this.nearDoor(level, me)) return null;
+        let route: Array<{ x: number; z: number }> = [];
+        try { route = densifyCorners([{ x: me.x, z: me.z }, ...this.rawPath(level, me.x, me.z, dest.x, dest.z).map(w => ({ x: w.x, z: w.z }))]); } catch { return null; }
+        const next = route[1];
+        if (!next || Math.max(Math.abs(next.x - me.x), Math.abs(next.z - me.z)) !== 1) return null;
+        for (const c of [me, next]) {   // through a door-table door edge: that is openDoorOnWalk's job, never a detour
+            const d = getDoorAt(level, c.x, c.z);
+            if (d && travelDoorAt(level, d.x, d.z) && stepCrossesDoorEdge(d, me, next)) return null;
+        }
+        let alt: Array<{ x: number; z: number }> = [];
+        try {
+            alt = densifyCorners([{ x: me.x, z: me.z }, ...guardRaw(withMaskedTiles(level, [next], () => this.rawPath(level, me.x, me.z, dest.x, dest.z)).map(w => ({ x: w.x, z: w.z })),
+                level, me.x, me.z, dest.x, dest.z, `[fb] ${this.loginUser} foot-edge-out`)]);
+        } catch { return null; }
+        const first = alt[1];
+        if (!first || (first.x === next.x && first.z === next.z) || alt.length > route.length * TRAVEL_EDGE_DETOUR_MAX + 20) return null;
+        this.sendMultiMove(alt.slice(1, 17));
+        return `the step onto (${next.x},${next.z}) is refused - walking AROUND it (${alt.length - 1} tiles vs ${route.length - 1}, first (${first.x},${first.z}))`;
+    }
+    /**
+     * DOOR STALL ASSIST (an exit west through the double gate (3008,3849)/(3008,3850)): a caller
+     * used to void the trip and re-plan the SAME route from the same tile, which restarts this class's wedge counter, so
+     * rung 1 (edge-out around an open gate's leaf) and rung 2 (op the closed door on the route) never ran while it looped.
+     * This runs those two door rungs NOW, for the trip in flight, only NEXT TO A DOOR (nearDoor). Returns what it did
+     * (the trip stays live: a detour route is set, or a door op is in flight), or null (not at a door / nothing to do:
+     * the caller goes on with its own fallback). Bounding is the caller's (a few calls per trip).
+     */
+    protected travelDoorStallAssist(): string | null {
+        if (this.arrived || !this.travelPath || this.travelPath.length === 0) return null;
+        const me = this.playerTile();
+        if (!this.nearDoor(this.travelLevel, me)) return null;
+        const eo = this.edgeOutReplan(me);
+        if (eo !== null) { this.#twKey = ''; this.#twSince = this.tickCount; this.#twSteps = 0; return `edge-out: ${eo}${this.doorsNearDiag(me)}`; }
+        const wd = this.wedgeDoor(me);
+        if (wd !== null) { this.#twKey = ''; this.#twSince = this.tickCount; this.#twSteps = 0; return `door rung: ${wd.what}${this.doorsNearDiag(me)}`; }
+        return null;
+    }
+    /** a door-table door, a door edge, or a door-tracker entry (e.g. an open leaf) within 1 tile of `me` */
+    private nearDoor(level: number, me: { x: number; z: number }): boolean {
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+            const x = me.x + dx, z = me.z + dz;
+            if (travelDoorAt(level, x, z) || getDoorAt(level, x, z) || this.doorTracker?.isOpen(level, x, z) !== undefined) return true;
+        }
+        return false;
+    }
     protected openDoorOnWalk(dest: { x: number; z: number }): string | null {
         const me = this.playerTile();
         let route: Array<{ x: number; z: number }> = [];
-        try { route = rawFindLongPath(this.travelLevel, me.x, me.z, dest.x, dest.z).map(w => ({ x: w.x, z: w.z })); } catch { return null; }
+        try { route = this.rawPath(this.travelLevel, me.x, me.z, dest.x, dest.z).map(w => ({ x: w.x, z: w.z })); } catch { return null; }
         if (!route.length) return null;
         const d = doorEdgeOnPath(this.travelLevel, me, densifyCorners([{ x: me.x, z: me.z }, ...route]), 1, TRAVEL_WEDGE_DOOR_LOOKAHEAD);
         if (!d) return null;
         const td = travelDoorAt(d.level, d.x, d.z);
         if (!td) return null;   // not an openable travel door (scripted obstacles are never blind-opened)
+        if (this.scriptedOpHeld(td.x, td.z, td.locId)) return null;   // SCRIPTED GATE settle: never spend a try on a held op
         if (!reachedLoc(d.level, me.x, me.z, d.x, d.z, 1, 1, d.angle, d.shape)) return null;
         const key = `${d.level},${d.x},${d.z}`;
         let t = this.#wdTries.get(key);
@@ -6760,6 +7900,7 @@ class LeanBot extends LeanClient implements AckHost {
         if (!d) return null;
         const td = travelDoorAt(d.level, d.x, d.z);
         if (!td) return null;   // not an openable travel door (scripted obstacles are never blind-opened)
+        if (this.scriptedOpHeld(td.x, td.z, td.locId)) return null;   // SCRIPTED GATE settle: never spend a try (or mask the edge) on a held op
         // OPLOC does not self-route (opLoc): from a tile the engine cannot operate it from, the op is
         // refused — so this rung only acts when we stand on an operable tile of that door (the wedge at
         // the door itself). Anything else keeps the pre-existing behaviour.
@@ -6789,6 +7930,53 @@ class LeanBot extends LeanClient implements AckHost {
             `door edge MASKED for ${TRAVEL_DOOR_MASK_TICKS}t` };
     }
 
+    /**
+     * LOCKED DOOR (live: TRAVEL WEDGED at (2657,3497), 2 blind OPLOCs of door 99, then the
+     * foot opener got "The door is locked." x3). The server said a door is locked: the door
+     * is the one we opped in the last 10 ticks, else the route's next door edge within 2 tiles of us. It is walled for THIS
+     * bot's plans for TRAVEL_LOCKED_DOOR_MASK_TICKS (planTravel via #twMaskedDoors, mlDrive via closedDoors, the foot
+     * opener via isLockedDoor) and the current route/plan is dropped so the next plan goes around. Returns the door or null.
+     */
+    noteLockedDoor(text: string): DoorInfo | null {
+        if (TRAVEL_LOCKED_DOOR_MASK_TICKS <= 0) return null;
+        const me = this.playerTile();
+        const level = typeof this.minusedlevel === 'number' ? this.minusedlevel : this.travelLevel;
+        let d: DoorInfo | null = null;
+        const o = this.lastOpLoc;
+        if (o && this.tickCount - o.tick <= 10) d = getDoorAt(level, o.x, o.z) ?? null;
+        if (!d && this.travelPath) { const r = this.routeDoorAhead(me); if (r && Math.max(Math.abs(r.x - me.x), Math.abs(r.z - me.z)) <= 2) d = r; }
+        if (!d) return null;
+        this.wallDoorForPlans(d, `LOCKED DOOR "${text}"`);
+        return d;
+    }
+    /** Wall door `d` for THIS bot's plans for TRAVEL_LOCKED_DOOR_MASK_TICKS (same masks as a "locked" answer: planTravel,
+     *  mlDrive closedDoors, the foot opener) and drop the current route/plan so the next plan goes around it. Also used
+      */
+    wallDoorForPlans(d: DoorInfo, why: string): void {
+        if (TRAVEL_LOCKED_DOOR_MASK_TICKS <= 0) return;
+        const key = `${d.level},${d.x},${d.z}`;
+        const until = this.tickCount + TRAVEL_LOCKED_DOOR_MASK_TICKS;
+        const had = this.#lockedDoors.has(key) && this.#lockedDoors.get(key)!.until > this.tickCount;
+        this.#lockedDoors.set(key, { door: d, until });
+        this.#twMaskedDoors.set(key, { door: d, until });
+        this.#twDoorTries.delete(key);
+        if (!had) console.log(`[fb] ${this.loginUser}: ${why} @(${d.x},${d.z},L${d.level}) - walled for this bot's plans for ${TRAVEL_LOCKED_DOOR_MASK_TICKS}t, re-planning around it`);
+        // drop the route through it (never mid-climb: the climb executor owns that tick)
+        this.travelPath = null; this.travelIdx = 0; this.lastTravelMoveTick = -100;
+        if (this.mlGoal && !this.mlClimbing) this.mlPlan = null;
+    }
+    /** a door the server called locked for this bot (still inside its mask window) */
+    isLockedDoor(level: number, x: number, z: number): boolean {
+        const m = this.#lockedDoors.get(`${level},${x},${z}`);
+        return !!m && m.until > this.tickCount;
+    }
+    /** every door the server called locked for this bot, still masked (all planes): the multi-level planner's closedDoors */
+    private lockedDoorList(): DoorInfo[] {
+        const out: DoorInfo[] = [];
+        for (const [k, m] of this.#lockedDoors) { if (m.until <= this.tickCount) this.#lockedDoors.delete(k); else out.push(m.door); }
+        return out;
+    }
+
     /** Door edges currently masked out of travel planning (expired ones dropped). */
     private activeMaskedDoors(): DoorInfo[] {
         if (this.#twMaskedDoors.size === 0) return [];
@@ -6806,16 +7994,220 @@ class LeanBot extends LeanClient implements AckHost {
      * before it returns), falling back to the injected planner if that finds nothing.
      */
     private planTravel(level: number, sx: number, sz: number, dx: number, dz: number): Array<{ x: number; z: number }> {
+        this.#lastPlanLocal = false;
         const masked = this.activeMaskedDoors();
-        if (masked.length) {
+        const tiles = this.activeMaskedTiles(level, sx, sz);   // EDGE-OUT masks near the start (TRAVEL_EDGE_MASK_TICKS)
+        if (masked.length || tiles.length) {
             try {
-                const r = guardRaw(rawFindLongPath(level, sx, sz, dx, dz, 500, masked).map(w => ({ x: w.x, z: w.z })), level, sx, sz, dx, dz, `[fb] ${this.loginUser} masked-door`);
-                if (r.length) return r;
+                const r = guardRaw(withMaskedTiles(level, tiles, () => this.rawPath(level, sx, sz, dx, dz, 500, masked)).map(w => ({ x: w.x, z: w.z })), level, sx, sz, dx, dz, `[fb] ${this.loginUser} masked-door`);
+                if (r.length) return this.tollAround(level, sx, sz, dx, dz, r);
             } catch { /* fall back to the injected planner */ }
         }
-        return this.findLongPathFn ? this.findLongPathFn(level, sx, sz, dx, dz) : [];
+        return this.tollAround(level, sx, sz, dx, dz, this.findLongPathFn ? this.planLong(level, sx, sz, dx, dz) : []);
+    }
+    // ---- NO UNCACHED PLAN IN COMBAT (plan-guard.ts combatPlanBlockOn, LB_COMBAT_PLAN_BLOCK) ------------
+    // brain() runs synchronously on every PLAYER_INFO: a 2-3 s plan (a failed navFindPath = 3 arrives x 600k expansions)
+    // combat (inCombatForPlan: a hit within the 16-tick combat block; subclasses widen it) an uncached plan does not run: a
+    // cached answer (cachedRoute, the planner's own `peek`) is used, else a cheap LOCAL leg toward the goal (localLeg, the
+    // rsmod pathfinder to a point LB_COMBAT_LOCAL_R tiles along the straight line), marked provisional so doTravel plans
+    // for real once the fight is over. LB_COMBAT_PLAN_HOLD_T (50 t) releases ONE real plan per that many blocked ticks.
+    #hitHpSeen = -1; #hitTick = -1e9;   // the hp-drop hit clock (PLAYER_INFO, before the brain; stats land after a tick's PI)
+    #planHoldSince = -1; #lowHpGrantAt = -1e9;
+    #lastPlanLocal = false; #travelProvisional = false; #gateSaidAt = -1e9;
+    /** counters for tests / the loop line: blocked = local legs instead of a plan, released = hold-cap plans, cached = served from a cache */
+    planGate = { blocked: 0, released: 0, cached: 0, planned: 0, lastPlanMs: 0, lowHp: 0, noRoute: 0 };
+    /** the hit clock: ticks since our hp last dropped */
+    protected ticksSinceHit(): number { return this.tickCount - this.#hitTick; }
+    protected inCombatForPlan(): boolean { return this.ticksSinceHit() < COMBAT_BLOCK_T; }
+    protected mlCombatLocalLeg(): boolean { return false; }
+    protected cachedRoute(_level: number, _sx: number, _sz: number, _dx: number, _dz: number): Array<{ x: number; z: number }> | null { return null; }
+    protected noteFreshRoute(_level: number, _sx: number, _sz: number, _dx: number, _dz: number, _wps: Array<{ x: number; z: number }>): void { }
+    /** true = an uncached plan must not run now (mutates the hold clock: call it only where a plan would run) */
+    protected planGated(): boolean {
+        if (!combatPlanBlockOn() || !this.inCombatForPlan()) { this.#planHoldSince = -1; return false; }
+        if (this.#planHoldSince < 0) this.#planHoldSince = this.tickCount;
+        // LOW HP = A REAL PLAN (plan-guard lowHpPlanUngate, LB_COMBAT_PLAN_LOWHP_FRAC): fleeing on local legs into walls kills
+        if (lowHpPlanUngate({ hp: this.hp, maxHp: this.maxHp, tick: this.tickCount, lastGrant: this.#lowHpGrantAt })) {
+            if (this.#lowHpGrantAt !== this.tickCount) console.log(`[fb] ${this.loginUser}: combat plan gate: hp ${this.hp}/${this.maxHp} low - real plan now (LB_COMBAT_PLAN_LOWHP_FRAC)`);
+            this.#lowHpGrantAt = this.tickCount; this.planGate.lowHp++; return false;
+        }
+        const hold = combatPlanHoldT();
+        if (hold > 0 && this.tickCount - this.#planHoldSince >= hold) {
+            this.#planHoldSince = this.tickCount; this.planGate.released++;
+            console.log(`[fb] ${this.loginUser}: combat plan gate: ${hold} t in combat - releasing ONE real plan (LB_COMBAT_PLAN_HOLD_T)`);
+            return false;
+        }
+        return true;
+    }
+    /** a cheap local leg toward (dx,dz): the rsmod pathfinder to a point combatLocalR() tiles along the line (bounded) */
+    protected localLeg(level: number, sx: number, sz: number, dx: number, dz: number): Array<{ x: number; z: number }> {
+        const t = towardPoint(sx, sz, dx, dz, combatLocalR());
+        if (t.x === sx && t.z === sz) return [];
+        return this.rawLeg(level, sx, sz, t.x, t.z, 'combat-local');
+    }
+    /** a SHORT raw leg (the rsmod pathfinder = server collision; corner list without the start), [] when it cannot reach */
+    protected rawLeg(level: number, sx: number, sz: number, tx: number, tz: number, why = 'raw-leg'): Array<{ x: number; z: number }> {
+        try { return guardRaw(this.rawPath(level, sx, sz, tx, tz, 60), level, sx, sz, tx, tz, `[fb] ${this.loginUser} ${why}`).map(w => ({ x: w.x, z: w.z })); }
+        catch { return []; }
+    }
+    /** THE long-haul planner call (doTravel via planTravel, walkToExact): cache -> combat gate -> the injected planner */
+    protected planLong(level: number, sx: number, sz: number, dx: number, dz: number): Array<{ x: number; z: number }> {
+        this.#lastPlanLocal = false;
+        const fn = this.findLongPathFn;
+        if (!fn) return [];
+        const c = this.cachedRoute(level, sx, sz, dx, dz);
+        if (c && c.length) { this.planGate.cached++; this.planGate.lastPlanMs = 0; return this.leafSplice(level, sx, sz, c); }
+        if (this.planGated()) {
+            const peek = (fn as unknown as { peek?: (l: number, a: number, b: number, c: number, d: number) => Array<{ x: number; z: number }> | null }).peek;
+            const pk = peek ? peek(level, sx, sz, dx, dz) : null;
+            if (pk && pk.length) { this.planGate.cached++; this.planGate.lastPlanMs = 0; return this.leafSplice(level, sx, sz, pk); }
+            this.planGate.blocked++; this.#lastPlanLocal = true;
+            const leg = this.localLeg(level, sx, sz, dx, dz);
+            if (this.tickCount - this.#gateSaidAt >= 50) {
+                this.#gateSaidAt = this.tickCount;
+                console.log(`[fb] ${this.loginUser}: in combat - no uncached plan (${sx},${sz})->(${dx},${dz}); local leg ${leg.length} corners, plan after the fight (LB_COMBAT_PLAN_BLOCK)`);
+            }
+            return leg;
+        }
+        // NO-ROUTE MEMO (noroute-memo.ts): a long haul whose real search came back empty (and cost >= 250 ms) is answered []
+        // at once for 10 min instead of re-paying the multi-second search every EMPTY ROUTE hold
+        const nm = this.noRouteMemoOn() ? LeanBot.noRouteMemo : null, nk = nm ? NoRouteMemo.key(level, sx, sz, dx, dz) : '';
+        if (nm && nm.blocked(fn, nk)) {
+            this.planGate.noRoute++; this.planGate.lastPlanMs = 0;
+            if (this.tickCount - this.#noRouteSaidAt >= 200) { this.#noRouteSaidAt = this.tickCount; console.log(`[fb] ${this.loginUser}: no route (${sx},${sz})->(${dx},${dz}) L${level}: proven empty < ${Math.round(nm.ttlMs / 1000)} s ago from this zone - not re-searched (NO-ROUTE MEMO)`); }
+            return [];
+        }
+        const t0 = performance.now();
+        const r = fn(level, sx, sz, dx, dz);
+        this.planGate.planned++; this.planGate.lastPlanMs = performance.now() - t0;
+        if (nm) {
+            if (r && r.length) nm.found(fn, nk);
+            else if (!this.#noRouteMasked && nm.noteEmpty(fn, nk, this.planGate.lastPlanMs, Math.max(Math.abs(dx - sx), Math.abs(dz - sz))))
+                console.error(`[fb] ${this.loginUser}: ⛔ NO ROUTE (${sx},${sz})->(${dx},${dz}) L${level} after ${Math.round(this.planGate.lastPlanMs)} ms of search - answered empty from this zone for ${Math.round(nm.ttlMs / 1000)} s (NO-ROUTE MEMO, FB_NOROUTE_MEMO=0 / control noRouteMemo=false = off)`);
+        }
+        if (r && r.length) { try { this.noteFreshRoute(level, sx, sz, dx, dz, r); } catch { /* a cache must never break a plan */ } }
+        return r && r.length ? this.leafSplice(level, sx, sz, r) : r;
+    }
+    static noRouteMemo = new NoRouteMemo(Number(process.env.FB_NOROUTE_MEMO_TTL_MS ?? 600_000), Number(process.env.FB_NOROUTE_MEMO_MIN_MS ?? 250),
+        Number(process.env.FB_NOROUTE_MEMO_MIN_DIST ?? 40));
+    static readonly NOROUTE_MEMO = process.env.FB_NOROUTE_MEMO !== '0';
+    protected noRouteMemoOn(): boolean { return LeanBot.NOROUTE_MEMO; }
+    protected chainResumeOn(): boolean { return process.env.FB_CHAIN_RESUME !== '0'; }
+    #noRouteSaidAt = -1e9;
+    #noRouteMasked = false;   // true while a plan runs under temporary tile masks (npc tiles): its empty answer is not remembered
+    static readonly STALL_SPLICE = process.env.FB_STALL_SPLICE !== '0';
+    static STALL_SPLICE_AHEAD = Number(process.env.FB_STALL_SPLICE_AHEAD ?? 40);
+    protected stallSpliceOn(): boolean { return LeanBot.STALL_SPLICE; }
+    #spliceBudget = new SpliceBudget(Number(process.env.FB_STALL_SPLICE_MAX ?? 3));
+    #spliceSaidAt = -1e9;
+    /** splices taken (tests / the loop line) */
+    stallSplices = 0;
+    /** STALL SPLICE: rsmod (npc masks, guardRaw) from the bot onto `path` FB_STALL_SPLICE_AHEAD tiles past `idx`, then `path`
+     *  unchanged; null = off / budget spent / no exact rejoin (the caller runs the full plan) */
+    private mlSpliceRoute(me: { x: number; z: number }, path: Array<{ x: number; z: number }> | null, idx: number, npcTiles: Array<{ x: number; z: number }>, why: string): Array<{ x: number; z: number }> | null {
+        if (!this.stallSpliceOn() || !this.#spliceBudget.allow(me)) return null;
+        const lv = this.travelLevel, ts0 = performance.now();
+        const sp = withMaskedTiles(lv, npcTiles, () => stallSplice(path, idx, me, LeanBot.STALL_SPLICE_AHEAD,
+            (tx, tz) => guardRaw(this.rawPath(lv, me.x, me.z, tx, tz).map(w => ({ x: w.x, z: w.z })), lv, me.x, me.z, tx, tz, `[fb] ${this.loginUser} stall-splice`)));
+        if (!sp) return null;
+        this.stallSplices++;
+        if (this.debug || this.tickCount - this.#spliceSaidAt >= 100) { this.#spliceSaidAt = this.tickCount; console.log(`[fb] ${this.loginUser}: STALL SPLICE (${why}) at (${me.x},${me.z}): rejoined the leg ${sp.j - idx} tiles on in ${Math.round(performance.now() - ts0)} ms - no full re-plan (FB_STALL_SPLICE=0 / control stallSplice=false = off)`); }
+        return sp.path;
+    }
+    private unmemoNoRoute<T>(masked: boolean, f: () => T): T {
+        const was = this.#noRouteMasked; this.#noRouteMasked = was || masked;
+        try { return f(); } finally { this.#noRouteMasked = was; }
+    }
+    // ==== WALKER LEAF (NAV_WALK_LEAF_FIX, live "leaf-wall stall" at the Dark Warriors' Fortress double
+    // door (3022,3631, wild 14) and the Digsite door (3356,3344)) =================================================================
+    // and both were filled before the door opened (live-leaves.ts walls the shared collision only, the caches never see it). So
+    // the "re-plan" is the old route again, the bot walks into the leaf, and every stall re-plan does the same; only the wedge
+    // ladder's edge-out (24 t on one tile, longer when catch-up ticks pause the wedge clock) gets it off, and the next trip /
+    // re-plan from the suffix memo walks into it again. The combat plan gate's `peek` and a subclass cachedRoute are the same
+    // kind of answer. Here every route planLong hands out is checked against the live leaves; a step one refuses is re-routed
+    // LOCALLY on the exact rsmod planner (rawLeg: the live collision) from a few tiles before it to a few past it, the rest of
+    // (leafGateYield). A refused step with no live leaf next to it is not ours and is left alone. NAV_WALK_LEAF_FIX=0 = off.
+    #leafSpliceSaid = -1e9;
+    leafSplices = 0;
+    private leafSplice(level: number, sx: number, sz: number, r: Array<{ x: number; z: number }>): Array<{ x: number; z: number }> {
+        if (process.env.NAV_WALK_LEAF_FIX === '0' || !r.length || liveLeaves().length === 0) return r;
+        let dense = densifyCorners([{ x: sx, z: sz }, ...r]);
+        let spliced = 0, first: { x: number; z: number } | null = null;
+        for (let round = 0; round < 3; round++) {
+            const i = firstRefusedStep(level, dense[0]!, dense, 1, dense.length);
+            if (i < 1) break;
+            const a0 = dense[i - 1]!, b0 = dense[i]!;
+            if (!liveLeavesNear(level, a0.x, a0.z, 1).length && !liveLeavesNear(level, b0.x, b0.z, 1).length) break;   // not a leaf: not ours
+            const a = Math.max(0, i - 6), last = dense.length - 1;
+            let done = false;
+            for (const ahead of [6, 12, 24, 48]) {
+                const b = Math.min(last, i + ahead), from = dense[a]!, to = dense[b]!;
+                const seg = densifyCorners([from, ...this.rawLeg(level, from.x, from.z, to.x, to.z, 'leaf-splice')]);
+                const end = seg[seg.length - 1]!;
+                if (seg.length < 2 || end.x !== to.x || end.z !== to.z || firstRefusedStep(level, from, seg, 1, seg.length) >= 0) { if (b === last) break; continue; }
+                first ??= b0;
+                dense = [...dense.slice(0, a), ...seg, ...dense.slice(b + 1)];
+                spliced++; done = true; break;
+            }
+            if (!done) break;
+        }
+        if (!spliced) return r;
+        this.leafSplices++;
+        if (this.tickCount - this.#leafSpliceSaid >= 50) {
+            this.#leafSpliceSaid = this.tickCount;
+            const e = r[r.length - 1]!;
+            console.log(`[fb] ${this.loginUser}: LEAF SPLICE: the planned route (${sx},${sz})->(${e.x},${e.z}) walked into an open door leaf at ` +
+                `(${first!.x},${first!.z}) - re-routed around it locally (${spliced}x, ${dense.length - 1} tiles; NAV_WALK_LEAF_FIX)`);
+        }
+        return dense;
+    }
+    /**
+     * TOLL CUT (live: TOLL-BROKE x8 at (3267,3227) with 0 gp). The injected planners see the 10 gp Al
+     * Kharid gate as an open door, so a broke bot was routed straight into it. With < TOLL_COST in the pack, a route that
+     * steps through the gate is re-planned with the gate halves walled (rsmod, the walk-around north of the fence end at
+     * z 3239 is free and live-proven). Kept only when it ends as close to the destination as the toll route did; else the
+     * toll route stands (tollAssist then says TOLL-BROKE and the brain fetches coins). NAV_TOLL_CUT=0 = off.
+     */
+    tollAround(level: number, sx: number, sz: number, dx: number, dz: number, r: Array<{ x: number; z: number }>): Array<{ x: number; z: number }> {
+        if (level !== 0 || r.length < 1 || process.env.NAV_TOLL_CUT === '0' || this.coins() >= TOLL_COST) return r;
+        const dense = densifyCorners([{ x: sx, z: sz }, ...r]);
+        let crosses = false;
+        for (let i = 0; i + 1 < dense.length && !crosses; i++) crosses = stepCrossesTollGate(dense[i]!, dense[i + 1]!);
+        if (!crosses) return r;
+        try {
+            const doors = [TOLL_GATE.z, TOLL_GATE.z + 1].map(z => getDoorAt(0, TOLL_GATE.x, z)).filter((d): d is DoorInfo => !!d);
+            const alt = guardRaw(this.rawPath(level, sx, sz, dx, dz, 500, doors).map(w => ({ x: w.x, z: w.z })), level, sx, sz, dx, dz, `[fb] ${this.loginUser} toll-around`);
+            const end = (p: Array<{ x: number; z: number }>) => p[p.length - 1]!;
+            if (alt.length && tollCheb(end(alt), { x: dx, z: dz }) <= tollCheb(end(r), { x: dx, z: dz })) {
+                const ad = densifyCorners([{ x: sx, z: sz }, ...alt]);
+                let again = false;
+                for (let i = 0; i + 1 < ad.length && !again; i++) again = stepCrossesTollGate(ad[i]!, ad[i + 1]!);
+                if (!again) {
+                    console.log(`[fb] ${this.loginUser}: TOLL CUT: ${this.coins()} gp < ${TOLL_COST} - walking around the Al Kharid toll gate (${sx},${sz})->(${dx},${dz}), ${alt.length} corners`);
+                    return alt;
+                }
+            }
+        } catch { /* keep the toll route */ }
+        return r;
     }
 
+    /** ⛔ EMPTY ROUTE. The planner found NO path. Phase 2 sim (gnome stronghold -> Ardougne north, no
+     *  multi-level planner injected): a stall re-plan came back empty, `seg` was empty and `seg[seg.length - 1].x` THREW -> the brain
+     *  died for good; the lazy-compute branch instead re-planned EVERY tick (578 plans in 450 t, PROBE_EMPTY sim). Now: log, drop
+     *  the trip every 20 t). Other bots keep retrying at 160 t (their brains may read `arrived` as "at the destination"). */
+    protected emptyRouteGiveUp = false;
+    private onEmptyRoute(me: { x: number; z: number }): void {
+        this.#emptyN++;
+        const hold = Math.min(160, 20 << Math.min(3, this.#emptyN - 1));
+        this.#emptyHoldUntil = this.tickCount + hold;
+        this.travelPath = null; this.travelIdx = 0;
+        console.log(`[fb] ${this.loginUser}: ⛔ EMPTY ROUTE #${this.#emptyN} (${this.travelLevel},${me.x},${me.z})->(${this.travelDest.x},${this.travelDest.z})${this.mlGoal ? ` goal (${this.mlGoal.level},${this.mlGoal.x},${this.mlGoal.z})` : ''} -> hold ${hold} t, re-plan`);
+        if (this.emptyRouteGiveUp && this.#emptyN >= 5) {
+            console.log(`[fb] ${this.loginUser}: ⛔ EMPTY ROUTE x${this.#emptyN}: travel dropped, the brain decides`);
+            this.#emptyN = 0; this.mlGoal = null; this.mlPlan = null; this.arrived = true; this.arrivedTick = this.tickCount;
+        }
+        this.warm();
+    }
     private doTravel(): void {
         const me = this.playerTile();
         // Multi-level leg sequencing (no-op when mlGoal is null). Handles portals + stratum changes.
@@ -6837,6 +8229,8 @@ class LeanBot extends LeanClient implements AckHost {
         if (distToDest <= 6 && !onMlPortalLeg) {
             this.arrived = true;
             this.arrivedTick = this.tickCount;
+            this.replanBackoff.arrived(this.travelDestKey()); this.mlBackoff.arrived(this.mlGoal ? `${this.mlGoal.level},${this.mlGoal.x},${this.mlGoal.z}` : this.travelDestKey()); this.#planDestKey = '';
+            this.mlTravelArrived();
             this.mlGoal = null; this.mlPlan = null;   // final leg reached -> clear any multi-level plan
             // Arriving IS completion: retire any climb-out state so the NEXT journey starts clean and
             // does not announce a stale "STRATUM ESCAPE COMPLETE" for a trip that already ended here.
@@ -6854,7 +8248,13 @@ class LeanBot extends LeanClient implements AckHost {
         const progressKey = `${me.x},${me.z}#${this.travelIdx}`;
         if (progressKey !== this.#twKey) { this.#twKey = progressKey; this.#twSince = this.tickCount; this.#twSteps = 0; }
         else if (this.#twSince < 0) this.#twSince = this.tickCount;
+        else if (this.catchUpTick) this.#twSince++;   // a backlog tick is not a tick without progress (see catchUpGapMs)
         const wedged = this.tickCount - this.#twSince;
+        const replanBlocked = this.travelBlocked();
+        if (replanBlocked && Date.now() > this.#blockLogUntil) {
+            this.#blockLogUntil = Date.now() + 60_000;
+            console.log(`[fb] ${this.loginUser}: travel to (${this.travelDest.x},${this.travelDest.z}) BACKED OFF ${Math.round(this.replanBackoff.remaining(this.travelDestKey()) / 1000)} s more - walking the current route only, no re-plans`);
+        }
 
         // ⭐ OFF-SURFACE WITH A SURFACE DESTINATION: CLIMB FIRST, PLAN SECOND (live shapes 2 and 3).
         // `findLongPathFn` IS the surface navgrid — above z5631 it returns EMPTY for every tile in the
@@ -6879,15 +8279,40 @@ class LeanBot extends LeanClient implements AckHost {
             // (it starves every other bot in the process, including pending logins). One retry in 50 ticks.
             if (routeless && this.tickCount % OFF_SURFACE_RETRY_TICKS !== 0) { this.warm(); return; }
         }
-        if (wedged >= TRAVEL_WEDGE_TICKS && this.tickCount - this.#twActTick >= TRAVEL_UNWEDGE_COOLDOWN) {
+        if (!replanBlocked && wedged >= TRAVEL_WEDGE_TICKS && this.tickCount - this.#twActTick >= TRAVEL_UNWEDGE_COOLDOWN) {
             this.#twActTick = this.tickCount;
+            // REWARD TRIP SAFETY: hit + wedged -> teleport (subclass: true), or the route's door FIRST ('door': no teleport held; sim:
+            // the (2897,3618) Trollheim door cost 24 t x3 of rung-1 masks under troll hits, 2/3 deaths at 0 food)
+            const ua = this.wedgedUnderAttack(me, wedged);
+            if (ua === true) { this.warm(); return; }
+            if (ua === 'door') { const wd = this.wedgeDoor(me); if (wd?.claimed) { console.log(`[fb] ${this.loginUser}: wedged under attack at (${me.x},${me.z}): ${wd.what}`); return; } if (this.tryOpenDoor(me.x, me.z, 3)) { console.log(`[fb] ${this.loginUser}: wedged under attack at (${me.x},${me.z}): opening a door first`); return; } }
             if (this.travelUnwedge(me, wedged)) return;
         }
 
+        // a PROVISIONAL route (a local combat leg, planLong) is dropped once the fight is over or it is walked
+        // out, so the lazy compute below plans for real (or, still in combat, hands out the next local leg)
+        if (this.travelPath && this.#travelProvisional && (!(combatPlanBlockOn() && this.inCombatForPlan()) || this.travelIdx >= this.travelPath.length - 2)) {
+            this.travelPath = null; this.#travelProvisional = false;
+        }
         // Lazy path compute (fast: WASM/collision already initialised before run()).
         if (!this.travelPath) {
             if (!this.findLongPathFn) { if (this.tickCount % 5 === 0) this.out.p1Enc(Out.NO_TIMEOUT); return; }
-            const raw = this.planTravel(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z);
+            if (replanBlocked) { this.warm(); return; }   // backed off: no synchronous plan in the packet loop
+            if (this.tickCount < this.#emptyHoldUntil) { this.warm(); return; }   // empty-route back-off (below)
+            const dk = this.travelDestKey(), replan = dk === this.#planDestKey;
+            const tp0 = performance.now();
+            // STALL SPLICE (stall-splice.ts): a multi-level leg whose walked route was dropped (liveLeafFeed: an open door leaf
+            // walls it; a provisional leg) rejoins the leg's own path 40 tiles on instead of a full long-haul plan to the leg end
+            let spl: Array<{ x: number; z: number }> | null = null;
+            const mlLeg = this.mlGoal && this.mlPlan ? this.mlPlan[this.mlLegIdx] : undefined;
+            if (mlLeg && mlLeg.waypoints.length > 1 && !this.mlClimbing && Math.max(Math.abs(me.x - this.travelDest.x), Math.abs(me.z - this.travelDest.z)) > 8) {
+                const legPath = this.densify(mlLeg.waypoints.map(w => ({ x: w.x, z: w.z }))), li = this.nearestPathIdx(legPath), lw = legPath[li]!;
+                if (Math.max(Math.abs(lw.x - me.x), Math.abs(lw.z - me.z)) <= 8) spl = this.mlSpliceRoute(me, legPath, li, [], 'route dropped');
+            }
+            const raw = spl ? spl.slice(1) : this.planTravel(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z);
+            this.#travelProvisional = spl ? false : this.#lastPlanLocal;
+            this.#planDestKey = dk;
+            if (replan) this.noteReplan(performance.now() - tp0, `re-plan from (${me.x},${me.z})`);
             // PREPEND THE CURRENT TILE. findLongPath (the raw rsmod fallback when navgrid can't cover a
             // tile — e.g. INSIDE a building) returns TURNING POINTS that OMIT the start, so raw[0] can be
             // several tiles away; densify only interpolates BETWEEN entries, leaving an unfilled gap from
@@ -6934,15 +8359,11 @@ class LeanBot extends LeanClient implements AckHost {
             }
         }
         const path = this.travelPath;
-        if (path.length === 0) { // no route found -> keep the link warm and retry next tick
-            if (this.tickCount % 5 === 0) this.out.p1Enc(Out.NO_TIMEOUT);
-            this.travelPath = null;
-            return;
-        }
+        if (path.length === 0) { this.onEmptyRoute(me); return; }   // no route found -> back off + retry (was: re-plan EVERY tick)
 
         // Stall detection: track whether the tile changed since last tick.
         const key = `${me.x},${me.z}`;
-        if (key === this.travelPrevTile) this.travelStallTicks++;
+        if (key === this.travelPrevTile) { if (!this.catchUpTick) this.travelStallTicks++; }
         else { this.travelStallTicks = 0; this.travelPrevTile = key; }
 
         // PROACTIVE (tracker only): a CLOSED door on the immediate path ahead -> open it BEFORE walking
@@ -6972,7 +8393,7 @@ class LeanBot extends LeanClient implements AckHost {
         // which re-sends a MOVE_GAMECLICK — and a MOVE_GAMECLICK REPLACES the server-side route, so the
         // player never takes a step and `idx` sits at 1 forever. This floor makes that impossible
         // regardless of what any subclass does to the counter, and is a no-op for a correct caller.
-        if (this.travelStallTicks >= 6 && this.tickCount - this.#twReplanTick >= TRAVEL_REPLAN_MIN_TICKS) {
+        if (!replanBlocked && this.travelStallTicks >= 6 && this.tickCount - this.#twReplanTick >= TRAVEL_REPLAN_MIN_TICKS) {
             this.#twReplanTick = this.tickCount;
             if (this.tryOpenDoor(me.x, me.z, 4)) {
                 this.travelStallTicks = 0; // give the open + server self-route a fresh window
@@ -7010,10 +8431,18 @@ class LeanBot extends LeanClient implements AckHost {
                         const w = this.npcWorld(n);
                         if (Math.max(Math.abs(w.x - me.x), Math.abs(w.z - me.z)) <= 3) npcTiles.push(w);
                     }
+                    // STALL SPLICE (stall-splice.ts): re-route only the stalled stretch (rsmod, same masks, guardRaw) back onto
+                    // the leg path AHEAD tiles on, instead of a full long-haul navgrid plan to the far leg end (seconds)
+                    let spliced = false;
+                    if (dEndStall > 8) {
+                        const sp = this.mlSpliceRoute(me, this.travelPath, this.travelIdx, npcTiles, 'leg stall');
+                        if (sp) { this.travelPath = this.densify(sp); this.travelIdx = 0; spliced = true; }
+                    }
+                    if (!spliced) {
                     const fresh = withMaskedTiles(this.travelLevel, npcTiles, () =>
                         dEndStall > 8
-                            ? this.planTravel(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z)
-                            : rawFindLongPath(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z).map(w => ({ x: w.x, z: w.z })));
+                            ? this.unmemoNoRoute(npcTiles.length > 0, () => this.planTravel(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z))
+                            : this.rawPath(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z).map(w => ({ x: w.x, z: w.z })));
                     const fEnd = fresh[fresh.length - 1];
                     // Accept a fresh route ONLY if it ends within 1 of the leg end. Tolerance 2 is the
                     // through-wall trap: the injected planner's arrive-laddering returned a path ending
@@ -7026,6 +8455,7 @@ class LeanBot extends LeanClient implements AckHost {
                     } else {
                         this.travelPath = this.densify(this.mlPlan[this.mlLegIdx]!.waypoints.map(w => ({ x: w.x, z: w.z })));
                         this.travelIdx = this.nearestPathIdx(this.travelPath);
+                    }
                     }
                     this.travelStallTicks = 0;
                     this.lastTravelMoveTick = -100;
@@ -7040,7 +8470,10 @@ class LeanBot extends LeanClient implements AckHost {
             } else if (this.findLongPathFn) {
                 // prepend the current tile so a raw turning-point re-plan (navgrid miss) has no start gap
                 // (see the initial-compute note above) — the naive server drops a non-adjacent first MOVE.
+                const tp1 = performance.now();
                 const rr = this.planTravel(this.travelLevel, me.x, me.z, this.travelDest.x, this.travelDest.z);
+                this.#travelProvisional = this.#lastPlanLocal;
+                this.noteReplan(performance.now() - tp1, `stall re-plan at (${me.x},${me.z})`);
                 this.travelPath = this.densify(rr.length ? [{ x: me.x, z: me.z }, ...rr] : rr);
                 this.travelIdx = 0;
                 this.travelStallTicks = 0;
@@ -7073,7 +8506,7 @@ class LeanBot extends LeanClient implements AckHost {
         // far hop makes the server NAIVE-step a straight line toward it, which cuts
         // corners into fence posts / walls and wedges the bot (e.g. the diagonal
         // fencing at (3237,3224)); per-tile waypoints leave it nothing to cut.
-        const LOOK = 16;
+        const LOOK = this.walkV2 ? MOVE_MAX_DELTAS : 16;   // v2: start + 24 deltas = the decoder's 25-tile cap
         const end = Math.min(this.travelIdx + LOOK, p2.length - 1);
         let seg = p2.slice(this.travelIdx, end + 1);
         // GAP BRIDGE (the general adjacency guarantee). If the nearest path tile is >1 from us, the
@@ -7091,6 +8524,8 @@ class LeanBot extends LeanClient implements AckHost {
             const bridge = this.densify([{ x: me.x, z: me.z }, { x: head.x, z: head.z }]).slice(1);   // drop leading (0,0)
             if (bridge.length) seg = [...bridge, ...seg].slice(0, LOOK + 1);
         }
+        if (!seg.length) { this.onEmptyRoute(me); return; }   // ⛔ was a THROW (seg[seg.length - 1].x): see onEmptyRoute
+        this.#emptyN = 0;
         const tx = seg[seg.length - 1].x, tz = seg[seg.length - 1].z;
 
         // Re-send when we've reached the stretch end, after a quiet gap, or on a
@@ -7099,6 +8534,25 @@ class LeanBot extends LeanClient implements AckHost {
         // Hold MOVEs briefly after an OPLOC — a MOVE calls clearPendingAction() and
         // cancels the pending door-open, so the gate never swings and we thrash forever.
         if (this.tickCount < this.travelSuppressMoveUntil) { /* let the open resolve */ }
+        else if (this.catchUpTick) { /* a backlog tick: our tile is stale, a MOVE built from it walks us BACK (catchUpGapMs) */ }
+        else if (this.walkV2) {
+            // V2: re-send when the SENT chunk is nearly used up (not on a 6-tick timer: each re-send used to cost a tick),
+            // when the path object changed (re-plan / re-follow), while standing still (old 6-tick cadence: a blocked bot
+            // re-sends no faster than before), or after a safety gap. The final chunk (same end tile) is never re-sent per tick.
+            const se = this.walkSentEnd;
+            const left = se ? Math.max(Math.abs(se.x - me.x), Math.abs(se.z - me.z)) : -1;
+            const sameEnd = !!se && se.x === tx && se.z === tz;
+            const since = this.tickCount - this.lastTravelMoveTick;
+            // ...and once the rest of the route fits in one chunk, send it (to the route's end) right away: arrival (dist <= 6)
+            // stops doTravel, so a chunk that ends short of the destination would leave the bot standing short of it.
+            // A door OPLOC (travelSuppressMoveUntil) replaced the server route: the first tick after the hold re-sends.
+            if (this.lastTravelMoveTick < 0 || this.lastTravelMoveTick < this.travelSuppressMoveUntil || !se || p2 !== this.#walkSentPath || ((left <= WALK_V2_RESEND_LEFT || end === p2.length - 1) && !sameEnd)
+                || (this.travelStallTicks >= 1 && since >= 6) || since >= WALK_V2_SAFETY_TICKS) {
+                this.sendMultiMove(seg);
+                this.#walkSentPath = p2;
+                this.lastTravelMoveTick = this.tickCount;
+            }
+        }
         else if (this.lastTravelMoveTick < 0 || reachedHop || this.tickCount - this.lastTravelMoveTick >= 6) {
             this.sendMultiMove(seg);
             this.lastTravelMoveTick = this.tickCount;
@@ -7168,7 +8622,7 @@ class LeanBot extends LeanClient implements AckHost {
         // ⛔ A DOOR THAT IS OPEN ON THE STATIC MAP AND WAS CLOSED (sim, Varrock church south door: the
         // double door 1517/1520 is OPEN at boot @(3255-3256,3471); closed, its leaf 1516 sits on (3255,3470), a tile the static
         // door table does not list). Every opener below keys off TRAVEL_DOORS (static tiles + ids), so nothing ever opened it:
-        // 2 re-plans, then a 60-tick stall opener, then a frozen-tile relog. The tracker knows the LIVE closed
+        // 2 re-plans, then a 60-tick stall opener, then a frozen-tile reconnect. The tracker knows the LIVE closed
         // loc: op it first, by its live id, when it is next to us (OPLOC does not self-route) and next to the path ahead.
         // Only CLOSED tracker entries are used, so an open door is never opped (op1 of an open door shuts it). DOOR_LIVE_OPEN=0 = off.
         if (this.doorTracker && process.env.DOOR_LIVE_OPEN !== '0') {
@@ -7202,7 +8656,9 @@ class LeanBot extends LeanClient implements AckHost {
         }
         if (!best) return false;
         if (this.tickCount - (this.travelDoorTried.get(`${best.x},${best.z}`) ?? -100) < 30) return false;
+        if (this.scriptedOpHeld(best.x, best.z, best.locId)) return false;   // SCRIPTED GATE settle
         this.travelDoorTried.set(`${best.x},${best.z}`, this.tickCount);
+        if (scriptedGateByLoc(this.scriptedLevel(), best.x, best.z, best.locId)) { this.opLoc(best.x, best.z, best.locId, best.op); this.travelSuppressMoveUntil = this.tickCount + 6; return true; }   // through opLoc: starts the settle
         this.out.p1Enc(OPLOC_OPCODES[best.op]);
         this.out.p2(best.x); this.out.p2(best.z); this.out.p2(best.locId);
         this.travelSuppressMoveUntil = this.tickCount + 6;
@@ -7235,7 +8691,7 @@ class LeanBot extends LeanClient implements AckHost {
     //        * `checkBrainLiveness()` measures `out.pos` ACROSS brain() only. An in-flight action's
     //          packets are written from a MICROTASK that runs after brain() has returned (and after
     //          `flush()`), so the brain's own delta is zero on every held tick and `silentTicks` would
-    //          climb to BRAIN-SILENT on a bot that is doing exactly what it was told. `driveAction()`
+    //          climb to BRAIN-SILENT live that is doing exactly what it was told. `driveAction()`
     //          therefore `warm()`s — one NO_TIMEOUT byte per held tick — which is the same contract
     //          every other legitimate-wait branch in brain() honours (`dialogLeased`, `modalLeased`).
     //        * the progress watchdog selects its patience BY PHASE, so the bucket is set to
@@ -7395,7 +8851,7 @@ class LeanBot extends LeanClient implements AckHost {
         this.actionTicks++;
         this.tickBucket = `skill:${this.actionName}`;
         // See property (2): the action's packets land from a microtask AFTER brain(), so without this
-        // the brain-liveness detector would raise BRAIN-SILENT on a bot that is working correctly.
+        // the brain-liveness detector would raise BRAIN-SILENT live that is working correctly.
         this.warm();
         const held = this.tickCount - this.actionStartTick;
         if (held <= this.actionDeadline) return true;
@@ -8629,7 +10085,8 @@ class LeanBot extends LeanClient implements AckHost {
         };
     }
 
-    private status(): void {
+    /** a status line on the console; a subclass may return its own line instead */
+    status(): string | void {
         const ackNote = this.ack.summary();          // '' in steady state — computed once, not twice
         const me = this.playerTile();
         const phase = this.mainModalId === PLAYER_KIT_MODAL ? 'design'

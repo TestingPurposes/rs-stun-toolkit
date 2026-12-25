@@ -1,5 +1,5 @@
 diff --git a/server/engine/src/engine/entity/NetworkPlayer.ts b/server/engine/src/engine/entity/NetworkPlayer.ts
-index 07f4adf32db229d4ab79aed9d49ae126933205e5..8aa93766d6f037ea13a4799380ade5f17095de93 100644
+index c4b3935f5f24e54858d801c8a2eea93c47bbb993..875fbbd344f47ed882b37a4a12b4eb3e88aa51db 100644
 --- a/server/engine/src/engine/entity/NetworkPlayer.ts
 +++ b/server/engine/src/engine/entity/NetworkPlayer.ts
 @@ -1,5 +1,6 @@

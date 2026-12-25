@@ -51,9 +51,9 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
             const l = lv === 1 ? locAt(LADDER0.id, LADDER0.x, LADDER0.z, 0) : locAt(LADDER1.id, LADDER1.x, LADDER1.z, 1);
             // TEST: MM_LADDER_TEST=1 skips the first ladder-down attempt (as if it failed) to exercise 306a
             const test = process.env.MM_LADDER_TEST === '1' && lv === 0 && !(globalThis as any).__mmLadderTest;
-            if (test) { (globalThis as any).__mmLadderTest = 1; console.log('[murder] 306a TEST: the ladder down is treated as failed'); }
+            if (test) { (globalThis as any).__mmLadderTest = 1; console.log('[murder] TEST: the ladder down is treated as failed'); }
             if (!test && await opLocR(l, 1, () => bot.minusedlevel === lv, { maxTicks: 80 })) return;
-            // session 11 fix 306a (MM_LADDER_TELE; qx61p 'mansion ladder to L0 at (2739,3580,L1)': 3 rounds x 80 t, the bot never
+            // (MM_LADDER_TELE; a sim run 'mansion ladder to L0 at (2739,3580,L1)': 3 rounds x 80 t, the bot never
             // moved off (2739,3580); before that ~400 t of blocked L1 steps: (2737,3578)->(2737,3579), (2738,3577)->(2737,3577),
             // walkOp 'no route' to Elizabeth, and walkOp's own recovery 'closed an open door/gate next to us' at (2738,3577), next
             // to door 1533 (2739,3578). The way to the ladder is that door, the corridor z 3577 and the 1-tile column x 2737
@@ -63,7 +63,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
             if (lv === 0 && bot.minusedlevel === 1 && process.env.MM_LADDER_TELE !== '0' && bot.stat('magic').cur >= 45
                 && bot.count('lawrune') >= 1 && bot.count('airrune') >= 5) {
                 const r = await tele(bot, 'camelot_teleport');
-                console.log(`[murder] 306a ladder down failed at (${bot.tile().x},${bot.tile().z}): Camelot teleport ${r.ok} (${r.ticks} t)`);
+                console.log(`[murder] ladder down failed at (${bot.tile().x},${bot.tile().z}): Camelot teleport ${r.ok} (${r.ticks} t)`);
                 if (r.ok && (bot.minusedlevel as number) === 0) return;
             }
             fail(bot, `mansion ladder to L${lv}`);
@@ -76,7 +76,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
                 if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); }
                 const back = k === 0 ? { x: 2738, z: 3578 } : { x: 2740, z: 3570 };
                 if (bot.minusedlevel === 0) await walk(bot, back, null, () => false, { near: 1, maxTicks: 60 });
-                // route session 5 (allchaos: doors random + flipping; qscp sat at (2738,3581) through all 3 ladder retries): close an
+                // route (a chaos run: doors random + flipping; qscp sat at (2738,3581) through all 3 ladder retries): close an
                 // open leaf next to us
                 // (NOT a core walkTo to the loc: qsfp's walkTo to the barrel tile (2731,3582) wedged, fell back to the LeanBot
                 // traveller and planMultiLevel spun the event loop for 184 s: watchdog kill)
@@ -120,7 +120,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         };
         // 1. guard: start
         let t = bot.tickCount;
-        // session 8 (allchaos qt44p: 'mansion ladder to L0' at L1, then the retry died at 'guard start': the guard offers "I
+        // (a chaos run: 'mansion ladder to L0' at L1, then the retry died at 'guard start': the guard offers "I
         // know who did it!" once the quest runs): a retry that already holds a clue (thread / weapon / prints) skips the start;
         // the later steps already check what is held. MM_RESUME=0 reverts.
         const begun = process.env.MM_RESUME !== '0' && ['murderthreadg', 'murderthreadr', 'murderthreadb', 'murderweapon', 'murderweapondust', 'murderfingerprint1', 'murderfingerprint'].some(n => has(n));
@@ -152,14 +152,14 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         st.at('weapon-prints');
         // 4. the two candidates' items: dust, lift, compare
         let culprit: Sus | null = null;
-        // session 11 fix 306b (MM_PRINT_HELD; qx61p retry: 'no fingerprint match among Elizabeth/Frank' in 7 t, holding
+        // (MM_PRINT_HELD; a sim run retry: 'no fingerprint match among Elizabeth/Frank' in 7 t, holding
         // murderfingerprint + murderfingerprinte): a retry that already made the match broke out of the loop below before
         // naming the culprit (CONFIRMED in the code: `if (has('murderfingerprint')) break;` precedes `culprit = c`). A match
         // keeps the suspect's print, a mismatch destroys it (check_murderer_print, quest_murder.rs2:330-342): with the match
         // held, the culprit is the candidate whose print is still held. =0 reverts.
         if (process.env.MM_PRINT_HELD !== '0' && has('murderfingerprint')) {
             culprit = cands.find(c => has(c.print)) ?? null;
-            console.log(`[murder] 306b match already held: culprit ${culprit?.name ?? '(no suspect print held)'}`);
+            console.log(`[murder] match already held: culprit ${culprit?.name ?? '(no suspect print held)'}`);
         }
         for (const c of cands) {
             if (has('murderfingerprint')) break;
@@ -197,7 +197,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         const spot = findLoc(c.spot[0], c.spot[1], c.spot[2], c.spot[3]);
         t = bot.tickCount;
         // the culprit's spot shows the poison was never used there (quest_murder.rs2:1-104)
-        // route session 5 (allchaos 'David's spot' x2, qsbp/qsdp): with opLocR's door recovery
+        // route (a chaos run 'David's spot' x2, qsbp/qsdp): with opLocR's door recovery
         if (!(await opLocR(spot, 2, () => heard(bot, c.proof, t), { maxTicks: 120, every: 8 }))) fail(bot, `${c.name}'s spot`);
         if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); }
         st.at('poison-proof');

@@ -4,7 +4,7 @@ import Environment from '#/util/Environment.js';
 import World from '#/engine/World.js';
 import { toSafeName } from '#/util/JString.js';
 import { handleClientPage, handleCacheEndpoints } from './pages/client.js';
-import { handleHiscoresPage, handleHiscoresPlayerPage, handleHiscoresOutfitPage, handleHiscoresBankPage, handleHiscoresRunitePage } from './pages/hiscores.js';
+import { handleHiscoresPage, handleHiscoresPlayerPage, handleHiscoresOutfitPage, handleHiscoresBankPage, handleHiscoresRunitePage, handleIronmanStatusApi, handleHiscoresJsonApi } from './pages/hiscores.js';
 import { handleViewerAssets } from './hiscoresServer.js';
 import { handleSpriteRequest } from './sprites/SpriteRenderer.js';
 import { handleScreenshotsListPage, handleScreenshotFilePage } from './pages/screenshots.js';
@@ -12,8 +12,11 @@ import { handleScreenshotUpload, handleExportCollisionApi, handleVersionApi } fr
 import { handleBugReport } from './pages/bug-report.js';
 import { handleDisclaimerPage, handleMapviewPage, handlePublicFiles } from './pages/static.js';
 import { WebSocketData, handleWebSocketUpgrade, handleGatewayEndpointGet, websocketHandlers } from './websocket.js';
-import { getIp } from './utils.js';
+import { getIp, isTrustedProxy } from './utils.js';
 import { getPlayerPositionsJson } from './worldfeed.js';
+import { getMemoryDiagnostics } from '#/util/MemoryDiagnostics.js';
+import { startWebTransport } from './WebTransport.js';
+import { isTransportRequest, setTransportSecret } from './transportAuth.js';
 
 export type { WebSocketData };
 
@@ -55,7 +58,7 @@ function recordRequest(url: URL, req: Request, ms: number) {
     if (ms > stat.maxMs) stat.maxMs = ms;
     webWindow.set(key, stat);
     if (ms >= WEB_SLOW_MS) {
-        console.warn(`[web] slow ${req.method} ${url.pathname}${url.search} ${ms}ms ip=${getIp(req) ?? req.headers.get('fly-client-ip') ?? '?'}`);
+        console.warn(`[web] slow ${req.method} ${url.pathname}${url.search} ${ms}ms ip=${getIp(req) ?? '?'}`);
     }
 }
 
@@ -67,9 +70,14 @@ export function getWebStats() {
 }
 
 export async function startWeb() {
-    Bun.serve<WebSocketData, WebSocketRoutes>({
-        port: Environment.WEB_PORT,
+    const offThread = process.env.WEB_TRANSPORT_WORKER !== 'false';
+    const secret = offThread ? crypto.randomUUID() : '';
+    setTransportSecret(secret);
+    const engine = Bun.serve<WebSocketData, WebSocketRoutes>({
+        port: offThread ? 0 : Environment.WEB_PORT,
+        hostname: offThread ? '127.0.0.1' : '0.0.0.0',
         async fetch(req, server) {
+            if (offThread && !isTransportRequest(req)) return new Response('Forbidden', { status: 403 });
             const url = new URL(req.url ?? '', `http://${req.headers.get('host')}`);
             const start = Date.now();
             try {
@@ -78,7 +86,17 @@ export async function startWeb() {
                 recordRequest(url, req, Date.now() - start);
             }
         },
-        websocket: websocketHandlers
+        // Loopback never compresses. The public worker owns compression and socket
+        // I/O; spectator extraction remains on the tick thread before mask cleanup.
+        websocket: { ...websocketHandlers, perMessageDeflate: offThread ? false : true }
+    });
+    if (offThread) await startWebTransport({
+        port: Environment.WEB_PORT,
+        engineOrigin: `http://127.0.0.1:${engine.port}`,
+        gatewayOrigin: `ws://127.0.0.1:${process.env.AGENT_PORT || '7780'}`,
+        secret,
+        trustProxy: isTrustedProxy(),
+        worldFeed: { enabled: Environment.WORLD_FEED, token: Environment.WORLD_FEED_TOKEN, maxClients: Environment.WORLD_FEED_MAX_CLIENTS }
     });
 }
 
@@ -107,7 +125,26 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
                 return new Response(String(World.currentTick), { headers: { 'Content-Type': 'text/plain' } });
             }
 
-            // rs-sdk OFFLINE SIM (scenario harness, plan/quests/SCENARIO-HARNESS.md): GET /simsave?user=<name>&as=<savename> writes a
+            // rs-sdk OFFLINE SIM (sim-current): GET /simmem[?gc=1][&types=1]: the main thread's heap after an optional forced full GC, and what
+            // the process holds beside it (native, typed arrays, freed pages not given back). Read-only. Sim engines only.
+            if (url.pathname === '/simmem' && process.env.SIM_LOCKSTEP === '1') {
+                const jsc = await import('bun:jsc');
+                if (url.searchParams.get('gc')) { Bun.gc(true); Bun.gc(true); }
+                const h = jsc.heapStats();
+                if (url.searchParams.get('owners')) { // which object classes hold the strings / arrays (slow, ~1 min, +2 GB while it runs)
+                    const s = Bun.generateHeapSnapshot() as any, N = s.nodes, W = 4, cls = new Map<number, number>(), own: Record<string, [number, number]> = {}, by: Record<string, [number, number]> = {};
+                    for (let i = 0; i < N.length; i += W) { cls.set(N[i], N[i + 2]); const c = s.nodeClassNames[N[i + 2]], b = by[c] ??= [0, 0]; b[0]++; b[1] += N[i + 1]; }
+                    const size = new Map<number, number>(); for (let i = 0; i < N.length; i += W) size.set(N[i], N[i + 1]);
+                    const seen = new Set<number>(), E = s.edges;
+                    for (let i = 0; i < E.length; i += 4) { const to = E[i + 1], c = s.nodeClassNames[cls.get(to)!]; if (seen.has(to)) continue; seen.add(to); const label = `${s.nodeClassNames[cls.get(E[i])!]}${s.edgeTypes[E[i + 2]] === 'Property' ? '.' + s.edgeNames[E[i + 3]] : '[]'} -> ${c}`; const o = own[label] ??= [0, 0]; o[0]++; o[1] += size.get(to) ?? 0; }
+                    const top = (m: Record<string, [number, number]>) => Object.entries(m).sort((x, y) => y[1][1] - x[1][1]).slice(0, 28).map(([k, v]) => `${k}: ${v[0]} / ${(v[1] / 1e6).toFixed(1)} MB`);
+                    return new Response(JSON.stringify({ classes: top(by), owners: top(own) }, null, 1));
+                }
+                const types = url.searchParams.get('types') ? Object.fromEntries(Object.entries(h.objectTypeCounts).sort((x, y) => y[1] - x[1]).slice(0, 25)) : undefined;
+                return new Response(JSON.stringify({ tick: World.currentTick, heapSize: h.heapSize, heapCapacity: h.heapCapacity, extra: h.extraMemorySize, objects: h.objectCount, native: jsc.memoryUsage(), node: process.memoryUsage(), types }), { headers: { 'Content-Type': 'application/json' } });
+            }
+
+            // rs-sdk OFFLINE SIM: GET /simsave?user=<name>&as=<savename> writes a
             // connected player's current save (Player.save(false), no checkpoint) to data/players/<profile>/<savename>.sav and
             // answers the tick it was taken on. Runs between two cycles (single thread), so the state is one whole tick. Lets the
             // harness snapshot a running lockstep lane or route run without sending anything from its bot. Sim engines only.
@@ -166,7 +203,7 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
             if (url.pathname === '/playertraces' || url.pathname === '/playertraces/') {
                 try {
                     // a cold build can outlast Bun's 10s idle timeout, which drops the
-                    // connection and surfaces as a bare 502 from the fly proxy
+                    // connection and surfaces as a bare 502 from the reverse proxy
                     server.timeout(req, 60);
                     const hours = url.searchParams.get('hours') ?? '24';
                     const upstream = await fetch(`http://${Environment.logger.host}:${Environment.logger.port + 1}/traces?hours=${encodeURIComponent(hours)}`, {
@@ -318,6 +355,12 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
             const versionResponse = handleVersionApi(url);
             if (versionResponse) return versionResponse;
 
+            const ironmanStatusResponse = await handleIronmanStatusApi(url, username => World.getPlayerByUsername(username) ?? null);
+            if (ironmanStatusResponse) return ironmanStatusResponse;
+
+            const hiscoresJsonResponse = await handleHiscoresJsonApi(url);
+            if (hiscoresJsonResponse) return hiscoresJsonResponse;
+
             // Hiscores
             const hiscoresResponse = await handleHiscoresPage(url);
             if (hiscoresResponse) return hiscoresResponse;
@@ -356,8 +399,8 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
             return new Response(null, { status: 404 });
 }
 
-// Internal-only diagnostics (management port is not exposed by fly). Reach it with
-// `fly proxy 8898:8898` or `fly ssh console -C "bun -e 'fetch(\"http://localhost:8898/tickstats\").then(r=>r.text()).then(console.log)'"`.
+// Internal-only diagnostics (management port is not published publicly). Reach it
+// from inside the container via http://localhost:8898/tickstats.
 let profileRunning = false;
 
 export async function startManagementWeb() {
@@ -372,6 +415,11 @@ export async function startManagementWeb() {
             }),
             // rolling per-phase cycle timings over the last ~300 ticks
             '/tickstats': () => Response.json({ ...World.getTickStats(), web: getWebStats() }),
+            '/memory': (req: Request) => Response.json(getMemoryDiagnostics(new URL(req.url).searchParams.has('history'))),
+            '/memory/heap': async () => {
+                const { heapStats } = await import('bun:jsc');
+                return Response.json({ ...getMemoryDiagnostics(), heap: heapStats() });
+            },
             // rs-sdk: the gateway asks whether a bot's recent login was refused for an old client
             // revision, so it can tell that bot's SDK scripts to update (management port only)
             '/outdated-client': (req: Request) => {

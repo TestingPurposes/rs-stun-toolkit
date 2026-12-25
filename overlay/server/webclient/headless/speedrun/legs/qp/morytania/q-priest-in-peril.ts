@@ -24,18 +24,21 @@
 //
 // The pack holds 28: at most 23 essence ride in from the start (bucket, 3 rune stacks, key slot); the other 27 come from the bank
 // (Varrock east, via Varrock Teleport) or from a helper (o.restock) after the first 23 are handed in.
-import { SpeedBot, objId, cheb } from '../../../core.js';
+import { SpeedBot, objId, objDebugName, cheb } from '../../../core.js';
 import { nav, talk, npc, npcsOf, inDialog, walkOp, locAt, dismiss, tele, waitText, opNpcGo, R, M2, M4, qp, type FTok } from '../../q-lib.js';
 import { openBooth, swap } from '../../run-lib.js';
 import { talkAt, trapdoorDown, fail, has, stamp, withSafety, kill, opUntil, useOnLocUntil, useOnNpcUntil, pickup, type Item, type QuestMeta, type Reqs, type RunResult } from './mo-lib.js';
 import { failHook } from '../journal.js';
+import { keySlotDrop } from './pip-keyslot.js';
+export { keySlotDrop };
 
 export const QUEST: QuestMeta = { name: 'Priest in Peril', dir: 'quest_priestperil', qp: 1 };
 export const REQUIREMENTS: Reqs = {
     quests: [], qp: 0,
     skills: {
         attack: [40, 'rune scimitar for the Temple guardian (cl30, 45 hp) and a Monk of Zamorak (golden key); sim-proven level, see STATUS.md'],
-        magic: [25, 'Varrock Teleport x2 (back to King Roald; the bank restock), magic_spells.dbrow:62-69'],
+        // magic 25 DROPPED (route-train-fresh): not a content gate. Varrock Teleport is only a shortcut: canTele
+        // (magic >= 25 + runes) else the leg walks (roald2: the cellar ladder; bankRestock walks to Varrock east bank).
     },
     start: { x: 3221, z: 3473, level: 0 },   // next to King Roald, Varrock palace
     end: { x: 3440, z: 9893, level: 0 },     // next to Drezel in the mausoleum, stage 61
@@ -60,7 +63,7 @@ const inTemple = (b: SpeedBot) => { const t = b.tile(); return b.minusedlevel ==
 const underground = (b: SpeedBot) => b.tile().z > 6400;
 
 export interface PipOpts { log?: boolean; sim?: boolean; from?: string; restock?: (need: number) => Promise<void>; walkToRoald?: boolean;
-    /** session 9: true at restock time = the helper waits in the trapdoor cellar (north of gate 1): meet it there, no ladder climb */
+    /** true at restock time = the helper waits in the trapdoor cellar (north of gate 1): meet it there, no ladder climb */
     meetBelow?: () => boolean }
 
 export async function run(bot: SpeedBot, o: PipOpts = {}): Promise<RunResult> {
@@ -144,6 +147,12 @@ async function body(bot: SpeedBot, o: PipOpts, at: (k: string) => void): Promise
     // ---- 5. temple: golden key from a Monk of Zamorak, talk through the cell door -> stage 5 ------------------------
     await enterTemple(bot, door);
     at('temple');
+    if (!has(bot, KEY_GOLD) && bot.free() === 0 && process.env.PIP_KEY_SLOT !== '0') {
+        const held = bot.inv().map(s => ({ name: objDebugName(s.obj), count: s.count }));
+        const d = keySlotDrop(held);
+        if (d) { await bot.dropAll(d); await bot.until(() => bot.free() > 0, 4); }
+        console.log(`[pip] key slot: pack full at the temple (${held.map(h => h.name).join(',')}): ${d ? `dropped ${d} x${held.find(h => h.name === d)!.count}` : 'nothing spare to drop'}; free ${bot.free()}`);
+    }
     if (!has(bot, KEY_GOLD)) {
         const keyOnFloor = () => !!bot.findGroundItem(objId(KEY_GOLD), 15);
         if (!(await kill(bot, MONK3, { home: { x: 3413, z: 3488 }, maxTicks: 200, done: () => keyOnFloor() || has(bot, KEY_GOLD) }))) fail(bot, 'monk: no golden key');
@@ -211,7 +220,7 @@ async function body(bot: SpeedBot, o: PipOpts, at: (k: string) => void): Promise
     if (P('mausoleum10')) {
     await toDrezel2(bot, door);
     at('drezel-room');
-    // session 11 (audit: a retry past stage 10 waited for 'around fifty', but Drezel then says 'Bring me fifty Rune Essence'
+    // (audit: a retry past stage 10 waited for 'around fifty', but Drezel then says 'Bring me fifty Rune Essence'
     // (= 10, none given) or 'I need N more' (drezel.rs2:50-73), or takes the held essence at once ('Quickly, give them to me!')):
     // accept those and owe the TRUE count. PIP_RESUME_TALK=0 reverts.
     const resTalk = process.env.PIP_RESUME_TALK !== '0';
@@ -248,7 +257,7 @@ async function body(bot: SpeedBot, o: PipOpts, at: (k: string) => void): Promise
         if (o.restock) {
             // helper: meets us at the top of the mausoleum trapdoor (3405,3506); a helper cannot pass gate 1/2 below
             // unless it has done Priest in Peril to stage 5/8 itself (gates.rs2:1-9)
-            // session 9 (qt47/qt51: +450 t): the helper waits in the cellar (route helperAt 3405,9895); the ladder climb made it
+            // (+450 t): the helper waits in the cellar (route helperAt 3405,9895); the ladder climb made it
             // 'not ready' (other side of the map) -> a bank round trip + a second one for the last 2 essence. Meet it below.
             const ladder = locAt(1755, 3405, 9907, 0);
             await toCellar(bot);

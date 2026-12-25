@@ -88,6 +88,8 @@ export interface TypeDef {
     /** Usable ops only — 'hidden' entries are dropped (the engine refuses them). */
     options: string[];
     optionsWithIndex: LocOption[];
+    /** npc footprint in tiles (npc size=, default 1); undefined on locs/objs */
+    size?: number;
 }
 
 export interface LocDef extends TypeDef {
@@ -229,6 +231,8 @@ interface RawConfig {
     name?: string;
     width?: number;
     length?: number;
+    /** npc footprint (size=), npcs only */
+    size?: number;
     ops: (string | null)[];
 }
 
@@ -293,6 +297,7 @@ function loadConfigs(ext: string): Map<string, RawConfig> {
             if (keyIs(buf, s, eq, 'name')) cur.name = buf.toString('utf8', v, end);
             else if (keyIs(buf, s, eq, 'width')) cur.width = parseInt(buf.toString('ascii', v, end));
             else if (keyIs(buf, s, eq, 'length')) cur.length = parseInt(buf.toString('ascii', v, end));
+            else if (keyIs(buf, s, eq, 'size')) cur.size = parseInt(buf.toString('ascii', v, end));
             else if (eq - s === 3 && buf[s] === 111 /* o */ && buf[s + 1] === 112 /* p */) {
                 const idx = buf[s + 2]! - 48;
                 if (idx >= 1 && idx <= 5) cur.ops[idx - 1] = buf.toString('utf8', v, end);
@@ -356,7 +361,7 @@ function buildTypeTables(): void {
         const cfg = npcCfg.get(internal);
         const { options, optionsWithIndex } = toOptions(cfg?.ops ?? []);
         const name = cfg?.name ?? '';
-        npcDefs.set(id, { id, internal, name, options, optionsWithIndex });
+        npcDefs.set(id, { id, internal, name, options, optionsWithIndex, size: cfg?.size && cfg.size > 0 ? cfg.size : 1 });
         indexByName(npcIdsByNameLc, name, id);
     }
 
@@ -462,7 +467,7 @@ function ingestMapSquare(file: string, msx: number, msz: number): void {
         const lx = readUint(buf, scanPos + 1, end);
         const lz = readUint(buf, scanPos + 1, end);
         let p = scanPos;
-        if (buf[p] !== 58 /* : */) { i = nl + 1; continue; }
+        if (buf[p] !== 58 /* */) { i = nl + 1; continue; }
         p += 2;
 
         if (section === 1) {

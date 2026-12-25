@@ -41,7 +41,7 @@ export function syncLeaves(_bot: SpeedBot): number { return leafWallList().lengt
 
 /** Al Kharid toll wall (railing x=3267/3268, z~3204-3238). border_gate.rs2:21-53: ~chatplayer "Can I come through this gate?"
  *  -> (prince saved) chatnpc "You may pass for free" -> pass | (else) chatnpc + p_choice3 "Yes, ok." -> 10 gp -> pass. Every page
- *  is a chat1/chat2 modal that waits for continue.  acct25 (route-hard-full, Prince Ali AK3 walk to Hassan, no
+ *  is a chat1/chat2 modal that waits for continue. Without this (walk to Hassan, no
  *  charged glory): the walk op'd the gate and sat 390+ t on chat=968 (chat1, "Can I come through this gate?") because walkOp never
  *  resumes dialog pages. Crossing the wall is now its own step that answers every page. FB_TOLL_STEP=0 reverts. */
 /** Does the planner's own walk src -> dest go through the toll gate (x 3267|3268, z 3227/3228)? The fence is not a closed
@@ -251,8 +251,8 @@ export async function killFor(bot: SpeedBot, label: string, types: number[], anc
             const c = npcsOf(bot, types).filter(q => q.d <= (o.radius ?? 12))[0];
             if (c) {
                 opNpcReach(bot, c, 2); target = c.idx; atk = bot.tickCount;
-                // session 11 fix 347: q-lib approachNpc opened the door between us and the npc instead of attacking: attack again
-                // in 2 t, not 21 (the route's fix 154 shuts an open leaf on our own tile after 20 t still). WP_DOORNPC=0 reverts.
+                // q-lib approachNpc opened the door between us and the npc instead of attacking: attack again
+                // in 2 t, not 21 (the route's an earlier fix shuts an open leaf on our own tile after 20 t still). WP_DOORNPC=0 reverts.
                 if ((bot as any).__qDoorOpTick === bot.tickCount && process.env.WP_DOORNPC !== '0') atk = bot.tickCount - 19;
             }
             else if (cheb(bot.tile(), anchor) > 3) await go(bot, anchor, 3, label, 200);
@@ -317,8 +317,8 @@ export async function glory(bot: SpeedBot, dest: keyof typeof GLORY_DEST, label 
             if (!g) fail(bot, `${label}: no charged amulet of glory`);
             if (bot.mainModalId !== -1 || bot.chatModalId !== -1) bot.closeModal();
             opHeld(bot, 4, g); last = bot.tickCount;
-            // session 11 fix 395b (qx339m/qzm96p prince 'glory teleport to alkharid failed' 30 t after keli1 in the Draynor jail, no
-            // charge spent: a jail guard's swing if_closes the p_choice5 menu before our answer; sp-lib fix 313b): answer in the
+            // (sim runs prince 'glory teleport to alkharid failed' 30 t after keli1 in the Draynor jail, no
+            // charge spent: a jail guard's swing if_closes the p_choice5 menu before our answer; sp-lib an earlier fix): answer in the
             // SAME flush (multi5 com_<n> = 2493+n: 1 Edgeville, 2 Karamja, 3 Draynor, 4 Al Kharid). FB_GLORY_FLUSH=0 reverts.
             if (process.env.FB_GLORY_FLUSH !== '0') { bot.ifButton(2493 + ({ edgeville: 1, karamja: 2, draynor: 3, alkharid: 4 } as const)[dest]); bot.queueFlush(); }
         }

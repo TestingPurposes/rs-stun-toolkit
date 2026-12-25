@@ -211,7 +211,7 @@ const SPEC: readonly KindSpec[] = (() => {
     // approach and still names a permanently-silent pickpocket loop within a couple of seconds.
     // + MODAL: OPNPC3 is also Trade on every shopkeeper (betty/aubury op3=Trade, port_sarim.npc,
     // varrock.npc), and a shop answers ONLY with IF_OPENMAIN_SIDE. Without MODAL each shop open logged a false
-    // "ACK-NOACK-PICKPOCKET ... DISCARDED" (live acct1/02 at Betty/Aubury, sim rfp1/rfhi1 with buys landing).
+    // "ACK-NOACK-PICKPOCKET ... DISCARDED" although the buys landed.
     // A real pickpocket never opens a modal unless it also moves STAT. Revert: FB_ACK_OP3_MODAL=0.
     set(AckKind.Pickpocket, Ack.MSG | Ack.STAT | Ack.INV | (process.env.FB_ACK_OP3_MODAL === '0' ? 0 : Ack.MODAL), 30);
     // HIT covers the target's hitsplats, STAT covers every xp grant a swing produces (attack/strength/
@@ -325,7 +325,7 @@ export function isRefusal(lowerText: string): boolean {
  * not discarded by a broken opcode — they never became deliverable in the first place.
  *
  * Both facts matter, and they are different facts:
- *   * it is REAL — 11 sends and 30 ticks of a bot achieving nothing is a duty-cycle hole worth counting;
+ *   * it is REAL — 11 sends and 30 ticks live achieving nothing is a duty-cycle hole worth counting;
  *   * it is NOT the catastrophe — and if it shares the `ACK-NOACK-` name, then the one channel built to
  *     make the catastrophe impossible to miss fires ~1.3% of the time on a healthy run, and within a
  *     week nobody reads it. A signal that cries wolf is worse than no signal.

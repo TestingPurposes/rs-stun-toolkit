@@ -5,7 +5,7 @@
 //   x4, iron_ore x2, >= 0 free slots (the reward adds nothing; the abandoned 180 coins are never added).
 // EXIT STATE: Doric's house (~2951,3450), mining 49 (32,500 xp), magic 45 (Falador teleport xp), quest scroll open.
 //   Pack: what q-imp left minus 3 air + 1 water + 1 law (air 22, water 5, amulet of accuracy).
-// SUPPLY (helper -> trainee, best in q-imp's bead trade so no extra trade is needed): clay 434 x6, copper_ore 436 x4,
+// SUPPLY (in the pack at the start): clay 434 x6, copper_ore 436 x4,
 //   iron_ore 440 x2, lawrune 563 x1.
 //
 // Run from server/webclient:  LC_HOST=localhost:8888 bun headless/speedrun/legs/q-doric.ts [suffix]
@@ -32,7 +32,7 @@ export async function doricLeg(bot: SpeedBot, o: { verbose?: boolean } = {}): Pr
     trace(bot, t0);
     const mine0 = bot.stat('mining').xp;   // reward = mining xp (a level test is already true on a mining-49+ account)
     const rewarded = () => bot.stat('mining').xp > mine0;
-    // session 11 (re-entrant, so the route may retry it): on a retry, QUEST COMPLETE in the journal = done; otherwise the talk
+    // (re-entrant, so the route may retry it): on a retry, QUEST COMPLETE in the journal = done; otherwise the talk
     // below and its adaptive fallback handle a half-done quest. DORIC_RESUME=0 = as before.
     if (isResuming(bot) && process.env.DORIC_RESUME !== '0' && (await journalStage(bot, 'doric', [[/QUEST COMPLETE/i, 'done']], 'open', s => log(bot, t0, s))) === 'done') return { ...mark, ok: true, resumed: true };
     // 1. Falador teleport (CLOSE_MODAL for the quest scroll + the spell in one burst)

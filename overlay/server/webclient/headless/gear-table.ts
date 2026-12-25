@@ -131,6 +131,14 @@ export function gearFor(id: number): GearItem | undefined {
 }
 /** True if this obj id is wearable at all (i.e. present in the table). */
 export function isWearable(id: number): boolean { return gearFor(id) !== undefined; }
+/** a weapon that fires ammo from the quiver (bows, crossbows: combat.dbrow weapon_bow_table / weapon_crossbow_table). Thrown
+ *  weapons (darts, knives) are their own ammo and are NOT this. (shortbow 841 + an empty quiver
+ *  = 'no ammo left in your quiver'). */
+export function firesAmmo(id: number): boolean { const t = gearFor(id)?.style?.table; return t === 'weapon_bow_table' || t === 'weapon_crossbow_table'; }
+/** a quiver weapon worn with nothing in the quiver: it cannot attack at all */
+export function dryAmmoWeapon(weapon: number | undefined, quiver: number | undefined, fires: (id: number) => boolean = firesAmmo): boolean {
+    return weapon !== undefined && weapon > 0 && fires(weapon) && !(quiver !== undefined && quiver > 0);
+}
 
 // -----------------------------------------------------------------------------------------------------
 // can we wear it?

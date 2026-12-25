@@ -182,7 +182,7 @@ async function talkPick(c: Ctx, type: number, stand: Tile | null, answers: RegEx
     else if (at) await openFurNear(c, at, 5);
     try { await talkPick0(c, type, stand, answers, final, label, extraDone); c.log(`talk ${label}`); }
     catch (e) {
-        // session 11: say where the npc and we stand (qx01m 'askeladden-note: dialog' left nothing to diagnose)
+        // say where the npc and we stand ('askeladden-note: dialog' left nothing to diagnose)
         if (e instanceof QuestFail) { const m = npc(c.bot, type), me = c.bot.tile(); c.log(`${label} failed: npc ${m ? `(${m.x},${m.z}) d ${m.d}` : 'not visible'}, me (${me.x},${me.z}), chat ${c.bot.chatModalId}`); }
         if (!(e instanceof QuestFail) || !at || !(await openFurNear(c, npc(c.bot, type) ?? at, 6, true))) throw e;
         await talkPick0(c, type, stand, answers, final, label, extraDone);
@@ -219,6 +219,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         const bot = c.bot;
         await talkPick(c, N.brundt, AT.brundt!, [/^Do you have any quests\?$/, /^Yes, I am interested\.$/, /^I want to become a Fremennik!$/], /^I want to become a Fremennik!$/, 'brundt-start');
         await talkPick(c, N.manni, AT.manni!, [BECOME, YES], YES, 'manni-start');
+        await kegRoom(c);
         await kegAndFirecracker(c);
         await talkPick(c, N.olaf, AT.olaf!, [BECOME, YES, /^I don't need a reminder$/], YES, 'olaf-start');
         await talkPick(c, N.thorvald, AT.thorvald!, [BECOME, YES], YES, 'thorvald-start');
@@ -228,7 +229,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         await talkPick(c, N.sigmund, AT.sigmund!, [BECOME, YES], YES, 'sigmund-start');
     },
     startsM: async c => {
-        // session 11 (allchaos qx01m/qt44m/qs7m): (1) a retry resumed at 'startsM' re-talked Brundt, whose mid-quest menu has no
+        // (a chaos run): (1) a retry resumed at 'startsM' re-talked Brundt, whose mid-quest menu has no
         // start option -> 'brundt-start: dialog'. On a retry / resume the quest JOURNAL (viking_journal.rs2) gives the chain stage
         // and the trial starts, and the held viking_* items the back-chain position: every sub-step already done is skipped.
         // FREM_STARTS_RESUME=0 reverts. (2) a forward talk can end without its stage (dialog cut after the MERCHANT click): every
@@ -253,7 +254,15 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
     },
     rock: async c => {
         const bot = c.bot;
-        await talkPick(c, N.askeladden, AT.askeladden!, [BECOME], BECOME, 'askeladden-rock', () => has(bot, 'vt_useless_rock'));
+        const ask = () => talkPick(c, N.askeladden, AT.askeladden!, [BECOME], BECOME, 'askeladden-rock', () => has(bot, 'vt_useless_rock'));
+        try { await ask(); }
+        catch (e) {   // frem-rock: Lalli's "Other human?" was not counted (a logout around that page): he then only talks about the council
+            if (!(e instanceof QuestFail) || dead(bot) || bot.free() < 1) throw e;
+            c.log('no pet rock: asking Lalli about the other human again');
+            await talkPick(c, N.lalli, AT.lalli!, [/^Other human\?$/], /^Other human\?$/, 'lalli-again');
+            await bot.tick(3);
+            await ask();
+        }
         if (!has(bot, 'vt_useless_rock')) c.fail('no pet rock (Lalli first?)');
     },
     east1: async c => {
@@ -274,9 +283,9 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
     },
     east2: async c => {
         const bot = c.bot;
-        // session 11 fix 364d (qx192m: the death in the hunt dropped the unstrung lyre too; the retry resumed here and would only
+        // (the death in the hunt dropped the unstrung lyre too; the retry resumed here and would only
         // have failed at Seers' 'string the lyre'): make it again first (the tree is ungated, olaf:145-184). FR_DRG_REGET=0 reverts.
-        if (process.env.FR_DRG_REGET !== '0' && !has(bot, 'viking_unstrung_lyre') && !has(bot, 'viking_strung_lyre')) { c.log('364d: no lyre held: musical tree again'); await makeLyre(c); }
+        if (process.env.FR_DRG_REGET !== '0' && !has(bot, 'viking_unstrung_lyre') && !has(bot, 'viking_strung_lyre')) { c.log('no lyre held: musical tree again'); await makeLyre(c); }
         // the stone soup: pet rock + cabbage + potato + onion in Lalli's cauldron 4149 (2772,3623), then Lalli -> golden fleece
         await stew(c, ['vt_useless_rock', 'cabbage', 'potato', 'onion']);
         await talkPick(c, N.lalli, AT.lalli!, [], /^$/, 'lalli-fleece', () => has(bot, 'viking_golden_fleece'));
@@ -290,19 +299,25 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
     seers: async c => {
         const bot = c.bot;
         dismiss(bot);
-        if (!(await tele(bot, 'camelot_teleport')).ok) c.fail('camelot teleport');
+        // max-qp-tail: a resume that banked at Seers stands on the landing already, and tele() waits for a jump
+        if (cheb(bot.tile(), { x: 2757, z: 3478 }) > 10 && !(await tele(bot, 'camelot_teleport')).ok) c.fail('camelot teleport');
         c.mark('camelot');
         // spin the fleece upstairs (house door loc_1530 @ 2716,3472; ladder 1747 @ 2715,3470; wheel 2644 @ 2711,3471 L1), string
         // the lyre (spinning.rs2:17-28; the Rellekka wheel 4309 is Fremennik-only, :2-6)
+        if (!has(bot, 'viking_strung_lyre')) {   // max-qp-tail: a resume with the lyre strung goes on at the salesman
         await openDoorAt(c, 1530, 2716, 3472);
+        if (!has(bot, 'viking_golden_wool')) {
         await obstacle(c, { id: 1747, x: 2715, z: 3470 }, null, () => bot.minusedlevel === 1, 'Seers ladder up');
         await useOnLoc(c, 'viking_golden_fleece', { id: 2644, x: 2711, z: 3471, level: 1 }, () => has(bot, 'viking_golden_wool'), 'spin the golden fleece');
         await obstacle(c, { id: 1746, x: 2715, z: 3470, level: 1 }, null, () => bot.minusedlevel === 0, 'Seers ladder down');
+        }
         for (let k = 0; k < 3 && !has(bot, 'viking_strung_lyre'); k++) {
             bot.useItemOnItem(objId('viking_golden_wool'), bot.slot('viking_golden_wool'), objId('viking_unstrung_lyre'), bot.slot('viking_unstrung_lyre')); bot.queueFlush();
             await bot.until(() => has(bot, 'viking_strung_lyre'), 4);
         }
         if (!has(bot, 'viking_strung_lyre')) c.fail('string the lyre (fletching 25)');
+        }
+        if (has(bot, 'viking_low_alcahol_beerkeg')) return;
         c.mark('lyre');
         // low-alcohol keg (250 gp): "Talk about the Fremennik Trials" -> "Yes" (poison_salesman.rs2:57-114); west, on the way out
         const LOWALC = 'viking_low_alcahol_beerkeg';
@@ -332,7 +347,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
     },
     votes: async c => {
         const bot = c.bot;
-        // session 10 (a retry inside 'votes' re-asked votes already given: Manni / Olaf's lyre): on a retry / resume, the council
+        // (a retry inside 'votes' re-asked votes already given: Manni / Olaf's lyre): on a retry / resume, the council
         // votes the quest JOURNAL lists (viking_journal.rs2 'I now have the <role>'s vote') are skipped. FREM_VOTES_RESUME=0 reverts.
         const V = { hunter: false, reveller: false, bard: false, warrior: false };
         if (isResuming(bot) && process.env.FREM_VOTES_RESUME !== '0') {
@@ -358,7 +373,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         c.mark('manni'); failHook('manni');
         }
         if (!V.bard) {
-        // a resume past Manni: into the longhall first (the backstage door is reached from inside it; qwb20 stood outside at 2667,3681)
+        // a resume past Manni: into the longhall first (the backstage door is reached from inside it; a sim run stood outside at 2667,3681)
         if (V.reveller) await go(c, { x: 2659, z: 3672 }, 'longhall (resume)', { near: 1, maxTicks: 300 });
         // Olaf: backstage door 4148 (2667,3683) with the enchanted lyre, then Play on the stage (olaf:264-274, 466-503)
         await obstacle(c, { id: 4148, x: 2667, z: 3683 }, null, () => bot.tile().x < 2667 && bot.tile().z >= 3682, 'backstage door');
@@ -385,12 +400,29 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
     },
 };
 
+/** frem-keg: the hall, and the free tiles to step to before a new try for Manni's keg (2660,3676; it is taken from 2660,3675) */
+const KEG_HALL: Tile = { x: 2659, z: 3672 }, KEG_STANDS: Tile[] = [{ x: 2659, z: 3674 }, { x: 2658, z: 3675 }, { x: 2660, z: 3674 }];
+async function kegWalk(c: Ctx): Promise<void> {
+    const bot = c.bot; if (process.env.FREM_KEG_WALK === '0') return;
+    if (has(bot, 'viking_beerkeg') && !has(bot, 'viking_firecracker') && !has(bot, 'viking_firecracker_lit')) return;
+    if (cheb(bot.tile(), KEG_HALL) > 5) await go(c, KEG_HALL, 'longhall (keg)', { near: 1, maxTicks: 600 });
+    for (let k = 0; k < 8 && !has(bot, 'viking_beerkeg'); k++) {
+        dismiss(bot);
+        if (k > 0) { const s = KEG_STANDS[(k - 1) % KEG_STANDS.length]!; await walk(bot, s, null, () => cheb(bot.tile(), s) === 0, { near: 0, maxTicks: 25 }); if (has(bot, 'viking_beerkeg')) break; }
+        const from = bot.tile(), t0 = bot.tickCount;
+        pickupGo(bot, 'viking_beerkeg', { x: 2660, z: 3676 }); await bot.until(() => has(bot, 'viking_beerkeg'), 8);
+        if (!has(bot, 'viking_beerkeg')) c.log(`[frem-keg] try ${k + 1} from ${from.x},${from.z}: no keg, now at ${bot.tile().x},${bot.tile().z}, pack ${bot.inv().length}/28${sawMsg(bot, /already have a keg/i, t0) ? ', the game says we own one (bank?)' : ''}${inDialog(bot) ? ', a dialog is open' : ''}`);
+        else c.log(`[frem-keg] taken on try ${k + 1} from ${from.x},${from.z}`);
+    }
+    dismiss(bot);
+}
 async function kegAndFirecracker(c: Ctx): Promise<void> {
     const bot = c.bot;
+    await kegWalk(c);
         // Manni's keg (ground obj on the table, 2660,3676) — only once his trial is started (reveller:288-294)
         for (let k = 0; k < 4 && !has(bot, 'viking_beerkeg'); k++) { pickupGo(bot, 'viking_beerkeg', { x: 2660, z: 3676 }); await bot.until(() => has(bot, 'viking_beerkeg'), 8); dismiss(bot); }
         if (!has(bot, 'viking_beerkeg')) c.fail('Manni\'s keg');
-        // session 11: no firecracker (lit or not) on a resume / chain re-walk = it is already in the pipe (only the pipe takes it)
+        // no firecracker (lit or not) on a resume / chain re-walk = it is already in the pipe (only the pipe takes it)
         if (!has(bot, 'viking_firecracker') && !has(bot, 'viking_firecracker_lit') && process.env.FREM_STARTS_RESUME !== '0') { c.log('[resume] firecracker already in the pipe'); return; }
         // light the firecracker and put it in the longhall pipe end 4162 (2663,3674) (explodes 140-200 t after lighting)
         for (let k = 0; k < 3 && !has(bot, 'viking_firecracker_lit'); k++) {
@@ -401,8 +433,15 @@ async function kegAndFirecracker(c: Ctx): Promise<void> {
         await obstacle(c, { id: 4162, x: 2663, z: 3674 }, null, () => !has(bot, 'viking_firecracker_lit'), 'longhall pipe');
         dismiss(bot);
 }
-/** The quest state a client can read (session 11): the JOURNAL (viking_journal.rs2:28-170). sig = Sigmund chain stage
+/** The quest state a client can read: the JOURNAL (viking_journal.rs2:28-170). sig = Sigmund chain stage
  *  (quest_viking.constant sigmund_*; 1 also stands for 2 = spoke_sailor, the journal shows no line for either). */
+/** op-nudge: room for Manni's keg (a full pack is refused): drop sharks until 3 slots are free (1 when 6 sharks or fewer are left) */
+async function kegRoom(c: Ctx): Promise<void> {
+    const bot = c.bot; if (process.env.FREM_KEG_ROOM === '0' || has(bot, 'viking_beerkeg')) return;
+    let n = 0; const id = objId('shark'), f0 = bot.free();
+    for (; n < 3 && bot.count(id) > 0 && bot.free() < (bot.count(id) > 6 ? 3 : 1); n++) { const f = bot.free(); bot.dropItem(id, bot.slot(id)); bot.queueFlush(); await bot.until(() => bot.free() > f, 4); }
+    if (n) c.log(`[op-nudge] keg room: dropped ${n} shark(s), free ${f0} -> ${bot.free()}`);
+}
 interface FremState { started: boolean; sig: number; olaf: boolean; sigli: boolean; thorvald: boolean; manni: boolean; swensen: boolean; maze: boolean }
 const SIG_LINES: Array<[RegExp, number]> = [[/Merchant's vote/i, 15], [/Askeladden wants is some money/i, 13], [/The reveller is looking/i, 12],
     [/The warrior is looking/i, 11], [/The seer is looking/i, 10], [/The navigator is looking/i, 9], [/The fisherman is looking/i, 8],
@@ -457,7 +496,7 @@ async function startsFwd(c: Ctx, st: FremState | null): Promise<void> {
     await sub('thorvald-start', !!st?.thorvald, () => talkPick(c, N.thorvald, AT.thorvald!, [BECOME, YES], YES, 'thorvald-start'));
     await fwd('thorvald', 11);
     await sub('manni-start', !!st?.manni, () => talkPick(c, N.manni, AT.manni!, [BECOME, YES], YES, 'manni-start'));
-    await sub('keg', false, () => kegAndFirecracker(c));
+    await sub('keg', false, async () => { await kegRoom(c); await kegAndFirecracker(c); });
     await fwd('manni', 12);
     await fwd('thora', 13);
 }
@@ -489,47 +528,57 @@ async function koschei(c: Ctx): Promise<void> {
     const bot = c.bot, FORMS = [1290, 1291, 1292, 1293];
     // the ladder refuses weapons/armour (worn or held), runes, arrows, logs, axes, pickaxes... (thorvald:435-481): unwield and drop
     // them at its foot (faster than any bank; the route carries nothing it needs after this)
-    // session 11 fix 346 (qx144m 'fremennik FAILED ... died (Koschei)': the Draugen hunt spent ~1,230 t / 1,079 locates at
+    // ('fremennik FAILED ... died (Koschei)': the Draugen hunt spent ~1,230 t / 1,079 locates at
     // 2639,3624 among the viking wolves (npc 1330, cb 64, maps m41_56) and ate all 6 sharks; Koschei started at hp 24/94 with NO
-    // food and form 3 (str 60) killed us. A form 1-3 death is real (thorvald:230-279). Healthy qx137/qx138 entered at 62-64 hp, out
+    // food and form 3 (str 60) killed us. A form 1-3 death is real (thorvald:230-279). Healthy sim runs entered at 62-64 hp, out
     // of form 3 at 45-49): hp + food below FR_KOS_MIN (45) = fail clean up here; the retry banks (supply sharks) and resumes at
     // 'votes' with the given votes skipped (FREM_VOTES_RESUME). FR_KOS_GATE=0 reverts; FR_KOS_TEST=gate forces it on a 1st attempt.
     const { FOODS } = await import('./lib-troll.js');
     const foodHp = () => bot.inv().filter(x => FOODS.includes(objDebugName(x.obj))).reduce((a, x) => a + (/shark|manta|turtle/.test(objDebugName(x.obj)) ? 20 : 10), 0);
     if (process.env.FR_KOS_GATE !== '0') {
         const hp = bot.stat('hitpoints').cur, min = Number(process.env.FR_KOS_MIN ?? 45);
-        if (hp + foodHp() < min || (process.env.FR_KOS_TEST === 'gate' && !isResuming(bot))) c.fail(`Koschei: hp ${hp} + food ${foodHp()} < ${min}: not going down (fix 346)`);
+        if (hp + foodHp() < min || (process.env.FR_KOS_TEST === 'gate' && !isResuming(bot))) c.fail(`Koschei: hp ${hp} + food ${foodHp()} < ${min}: not going down`);
     }
     await go(c, { x: 2667, z: 3693 }, 'Thorvald ladder foot', { near: 1, maxTicks: 300 });
     const { unwieldAll, dropExcept } = await import('../../run-lib.js');
-    const BAD = /axe|scimitar|sword|dagger|mace|warhammer|battleaxe|halberd|spear|claws|whip|staff|bow|arrow|bolt|dart|knife_thrown|javelin|helm|coif|hat|body|chainbody|platebody|top|legs|skirt|shield|defender|cape|cloak|gloves|gauntlet|vambraces|rune$|logs$/;   // route session 5: + gauntlet (Family Crest steel_gauntlets: armour_hands, thorvald:436; qs7m/qs11m stuck at the ladder)
+    const BAD = /axe|scimitar|sword|dagger|mace|warhammer|battleaxe|halberd|spear|claws|whip|staff|bow|arrow|bolt|dart|knife_thrown|javelin|helm|coif|hat|body|chainbody|platebody|top|legs|skirt|shield|defender|cape|cloak|gloves|gauntlet|vambraces|rune$|logs$/;   // route + gauntlet (Family Crest steel_gauntlets: armour_hands, thorvald:436; sim runs stuck at the ladder)
     await unwieldAll(bot, BAD);
     await dropExcept(bot, new RegExp(`^(?!.*(${BAD.source})).*$|^(knife|tinderbox|viking_.*)$`));
     await obstacle(c, { id: 4187, x: 2667, z: 3694 }, null, () => bot.tile().z > 6400, 'Thorvald ladder', 2);
     c.stopEater();
+    let fed: (() => void) | null = null;   // koschei-eater: gives eating back
     // Koschei spawns 20-70 ticks after the climb next to you (thorvald:157-185). Forms 1-3 (30/50/70 hp, str 20/40/60) fight with
     // the normal melee script and CAN kill; form 4 (255 hp/def, str 5, attackrate 1) hits ~0-1 every tick and the hit that takes you
     // to exactly 0 hp is the honour death: vote + teleport out at full hp (thorvald:381-427). So: eat only when a form 1-3 hit could
     // kill, never pray, and do not eat during form 4 (low hp = a short form 4).
     try {
-        const end = bot.tickCount + 900;
+        let end = bot.tickCount + 900;
+        const OUT = process.env.FR_ARENA_OUT !== '0', BELT = process.env.FR_FORM4_BELT !== '0'; let seen = bot.tickCount, form4 = 0;   // koschei-eater
         let lastAtk = -99, lastLog = -99, form = 0, atkForm = -1, hits = 0, dmg = 0, atks = 0, hpXp = bot.stat('hitpoints').baseXp;
         while (bot.tickCount < end && bot.tile().z > 6400) {
             if (dead(bot)) c.fail('died (Koschei)');
             if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); }
             const k = npcsOf(bot, FORMS)[0];
+            if (k) seen = bot.tickCount;
+            if (OUT && k?.type === 1293 && !form4) { form4 = bot.tickCount; end = Math.max(end, form4 + 2010); }   // as long as he stays: 2,000 t from the start of form 4 (viking_thorvald.rs2; older content 1,000)
+            if (OUT && bot.tickCount - seen > (form ? 30 : 150)) { c.log(`Koschei is gone (last form ${form}, hp ${bot.stat('hitpoints').cur})`); break; }
+            if (BELT && k?.type === 1293 && !fed) {   // the server refuses every drop in here (drop.rs2), so the food stays in the pack and cannot be eaten
+                const eat = bot.opHeld1.bind(bot); let no = 0; const own = Object.hasOwn(bot, 'opHeld1'), was = bot.opHeld1; fed = () => { if (own) (bot as any).opHeld1 = was; else delete (bot as any).opHeld1; c.log(`form 4 over: ${no} bites refused, food hp ${foodHp()}`); };
+                (bot as any).opHeld1 = (obj: number, slot: number) => { if (PLAIN_FOOD.test(objDebugName(obj))) no++; else eat(obj, slot); };
+                c.log(`form 4: no eating from here (hp ${bot.stat('hitpoints').cur}, food hp ${foodHp()})`);
+            }
             const hx = bot.stat('hitpoints').baseXp; if (hx > hpXp) { hits++; dmg += (hx - hpXp) * 0.75; } hpXp = hx;
             if (k && FORMS.indexOf(k.type) + 1 !== form) { c.log(`form ${form} done: ${hits} hits, ${Math.round(dmg)} damage, ${atks} attack sends`); hits = 0; dmg = 0; atks = 0; form = FORMS.indexOf(k.type) + 1; c.log(`Koschei form ${form} (hp ${bot.stat('hitpoints').cur} att ${bot.stat('attack').cur} str ${bot.stat('strength').cur} pray ${bot.stat('prayer').cur} ustr ${bot.isPrayerActive('ultimatestrength' as any)})`); }
             if (k && k.type !== 1293) {
                 if (bot.stat('hitpoints').cur <= SAFE[form - 1]!) eatIfLow(bot, 1);
-                // session 11 fix 346b: no food left and one more form 1-3 hit (+7: the climb takes ~2 t) could kill = climb out
+                // no food left and one more form 1-3 hit (+7: the climb takes ~2 t) could kill = climb out
                 // (viking_warrior_ladder_up 4188 @ 2672,10099 L2 -> 2666,3694 L0, thorvald:164-174) and fail clean: a death here is
-                // real (items lost) and the arena tile has no bank route (qx144m 'no reachable bank'). FR_KOS_BAIL=0 reverts;
+                // real (items lost) and the arena tile has no bank route ('no reachable bank'). FR_KOS_BAIL=0 reverts;
                 // FR_KOS_TEST=bail bails at the first form on a first attempt.
                 if (process.env.FR_KOS_BAIL !== '0' && ((foodHp() === 0 && bot.stat('hitpoints').cur <= SAFE[form - 1]! + 7) || (process.env.FR_KOS_TEST === 'bail' && !isResuming(bot)))) {
-                    c.log(`Koschei form ${form}: hp ${bot.stat('hitpoints').cur}, no food: climbing out (fix 346b)`);
-                    await obstacle(c, { id: 4188, x: 2672, z: 10099, level: 2 }, null, () => bot.tile().z < 6400, 'arena ladder up (fix 346b)');
-                    c.fail(`Koschei: hp ${bot.stat('hitpoints').cur}, no food at form ${form}: climbed out (fix 346b)`);
+                    c.log(`Koschei form ${form}: hp ${bot.stat('hitpoints').cur}, no food: climbing out`);
+                    await obstacle(c, { id: 4188, x: 2672, z: 10099, level: 2 }, null, () => bot.tile().z < 6400, 'arena ladder up');
+                    c.fail(`Koschei: hp ${bot.stat('hitpoints').cur}, no food at form ${form}: climbed out`);
                 }
                 boostPrayers(bot, true);
                 drinkBoost(bot);
@@ -541,10 +590,15 @@ async function koschei(c: Ctx): Promise<void> {
             if (bot.tickCount - lastLog >= 30) { lastLog = bot.tickCount; c.log(`arena: form ${form} hp ${bot.stat('hitpoints').cur}`); }
             await bot.tick(1);
         }
+        if (OUT && bot.tile().z > 6400) {   // koschei-eater: never stay here, no bank route
+            const won = has(bot, 'viking_sword');   // he was beaten: the vote is given
+            await obstacle(c, { id: 4188, x: 2672, z: 10099, level: 2 }, null, () => bot.tile().z < 6400, 'arena ladder up (koschei-eater)');
+            if (!won) c.fail(`Koschei: no honour death (form ${form}, hp ${bot.stat('hitpoints').cur}): climbed out`);
+        }
         if (bot.tile().z > 6400) c.fail(`Koschei: still in the arena (form ${form})`);
         // the honour death lands on Thorvald's upper floor (1_41_57_43_44, thorvald:417): down viking_warrior_ladder_down 4189
         if (bot.minusedlevel === 1) await obstacle(c, { id: 4189, x: 2667, z: 3694, level: 1 }, null, () => bot.minusedlevel === 0, 'Thorvald ladder down');
-    } finally { c.startEater(); }
+    } finally { fed?.(); c.startEater(); }
 }
 /** Unarmed fight: the best strength + attack prayers the player has (Koschei drains prayer at form 4 anyway, thorvald:290-298;
  *  never Protect from Melee: form 4's hits must land, :375-377). */
@@ -573,6 +627,8 @@ function drinkBoost(bot: SpeedBot): void {
 const ATK_RESEND = Number((globalThis as any).process?.env?.FREM_ATK ?? 16);
 /** Eat during forms 1-3 at or below this hp (their max hits ~3/5/7 at str 20/40/60 + a margin). */
 const SAFE = [5, 8, 11];
+/** koschei-eater: what any eater of the pack eats */
+const PLAIN_FOOD = /^(shark|manta_ray|sea_turtle|monkfish|swordfish|lobster|bass|tuna|salmon|trout|herring|shrimp|cake|2\/3_cake|slice_of_cake|chocolate_slice|bread|cake_slice_2|meat_pie|half_a_meat_pie|apple_pie|half_an_apple_pie|(half_)?(meat|plain|anchovy)_pizza|stew|cooked_meat|cooked_chicken|tbwt_cooked_karambwan)$/;
 
 /** The Draugen hunt: the talisman's Locate gives one of 8 directions to an invisible marker in one of 4 areas (sigil:196-251);
  *  within 4 tiles the Draugen spawns. Walk towards the area centre the direction points at, re-locate every ~10 tiles. */
@@ -588,15 +644,15 @@ async function draugen(c: Ctx): Promise<void> {
     const HIST: Array<{ me: Tile; dx: number; dz: number }> = [];
     const DIRS: Record<string, [number, number]> = { 'north-west': [-1, 1], 'south-west': [-1, -1], 'north-east': [1, 1], 'south-east': [1, -1], east: [1, 0], west: [-1, 0], south: [0, -1], north: [0, 1] };
     const { opHeld } = await import('./lib-troll.js'), { msgsSince } = await import('../../q-lib.js');
-    // session 9 (allchaos qu11m: 900 t without the kill, the retry found it in 11 locates): 1500 t (FREM_DRAUGEN_T)
+    // (a chaos run: 900 t without the kill, the retry found it in 11 locates): 1500 t (FREM_DRAUGEN_T)
     const end = bot.tickCount + Number(process.env.FREM_DRAUGEN_T ?? 1500);
     let locates = 0;
-    // session 11 fix 364 (qx192m 'fremennik FAILED ... died (Draugen)', retry 'no Draugen talisman' -> STOPPED qp 92): the hunt
-    // stood ~900 t on 2643,3620 (qx144m: 2639,3624, 1,079 locates in 1,230 t; 150 runs: median 26, p90 125) inside the viking
+    // ('fremennik FAILED ... died (Draugen)', retry 'no Draugen talisman' -> STOPPED qp 92): the hunt
+    // stood ~900 t on 2643,3620 (2639,3624, 1,079 locates in 1,230 t; 150 runs: median 26, p90 125) inside the viking
     // wolf spawns (npc 1330 cb 64, huntrange 1, cowardly = hunts cb <= 128; maps m41_56), ate all 6 sharks, and met the Draugen
     // at hp 7. The ~1 t loop: butterfly 1280 in view (map_findsquare_none, sigil:248: any tile) but the walk at it never moved
     // us, and the step walk below stops at once while 1280 is in view. The death dropped talisman + fleece + lyre.
-    // 364a: hp + food < FR_DRG_MIN (30), no Draugen up = fail clean (alive: talisman + fleece stay, the retry banks sharks and
+    // hp + food < FR_DRG_MIN (30), no Draugen up = fail clean (alive: talisman + fleece stay, the retry banks sharks and
     // resumes 'east2'). FR_DRG_GATE=0 reverts. 364b: a butterfly walk that moved us < 2 tiles or got no closer = ignore 1280
     // for 60 t (Locate steering only). FR_DRG_FLY=0 reverts. 364c: no talisman held (lost on a death) = Sigli gives another at
     // sigli_started (sigil:42-51). FR_DRG_REGET=0 reverts. TEST (1st attempt only): FR_DRG_TEST=gate | fly | drop.
@@ -604,9 +660,9 @@ async function draugen(c: Ctx): Promise<void> {
     const foodHp = () => bot.inv().filter(x => FOODS.includes(objDebugName(x.obj))).reduce((a, x) => a + (/shark|manta|turtle/.test(objDebugName(x.obj)) ? 20 : 10), 0);
     const test = isResuming(bot) ? '' : process.env.FR_DRG_TEST ?? '';
     let flyOff = -1, flyTest = test === 'fly';
-    if (test === 'drop' && has(bot, TAL)) { await bot.dropAll(TAL); await bot.tick(2); c.log('TEST: Draugen talisman dropped (364c)'); }
+    if (test === 'drop' && has(bot, TAL)) { await bot.dropAll(TAL); await bot.tick(2); c.log('TEST: Draugen talisman dropped'); }
     if (!has(bot, TAL) && process.env.FR_DRG_REGET !== '0') {
-        c.log('364c: no Draugen talisman held: Sigli gives another');
+        c.log('no Draugen talisman held: Sigli gives another');
         await talkPick(c, N.sigli, AT.sigli!, [BECOME], /^$/, 'sigli-again', () => has(bot, TAL));
         if (!has(bot, TAL)) c.fail('no Draugen talisman (Sigli gave none: pack full?)');
     }
@@ -615,7 +671,7 @@ async function draugen(c: Ctx): Promise<void> {
         const d = npcsOf(bot, [N.draugen])[0];
         if (!d && process.env.FR_DRG_GATE !== '0') {
             const hp = bot.stat('hitpoints').cur, min = Number(process.env.FR_DRG_MIN ?? 30);
-            if (hp + foodHp() < min || test === 'gate') c.fail(`Draugen hunt: hp ${hp} + food ${foodHp()} < ${min} after ${locates} locates at ${bot.tile().x},${bot.tile().z}: out (fix 364)`);
+            if (hp + foodHp() < min || test === 'gate') c.fail(`Draugen hunt: hp ${hp} + food ${foodHp()} < ${min} after ${locates} locates at ${bot.tile().x},${bot.tile().z}: out`);
         }
         if (d) {   // fight (melee; it only answers to you, sigil:142-153)
             bot.opNpc(d.idx, 2); bot.queueFlush();
@@ -629,7 +685,7 @@ async function draugen(c: Ctx): Promise<void> {
             const d1 = cheb(npcsOf(bot, [1280])[0] ?? fly, bot.tile());
             if (process.env.FR_DRG_FLY !== '0' && d1 > 2 && (flyTest || cheb(bot.tile(), me0) < 2 || d1 >= d0)) {
                 flyOff = bot.tickCount + 60; flyTest = false;
-                c.log(`364b: butterfly (${fly.x},${fly.z}) d ${d0} -> ${d1}, moved ${cheb(bot.tile(), me0)}: Locate steering for 60 t (hp ${bot.stat('hitpoints').cur}, food ${foodHp()}, ${locates} locates)`);
+                c.log(`butterfly (${fly.x},${fly.z}) d ${d0} -> ${d1}, moved ${cheb(bot.tile(), me0)}: Locate steering for 60 t (hp ${bot.stat('hitpoints').cur}, food ${foodHp()}, ${locates} locates)`);
             }
         }
         if (!has(bot, TAL)) c.fail('no Draugen talisman');
@@ -673,7 +729,7 @@ async function draugen(c: Ctx): Promise<void> {
             if (cheb(t, me) >= 2 && reachable(bot, t, det)) { step = t; break search; }
         }
         if (cheb(step, me) < 2) { await bot.tick(3); continue; }   // boxed in: let the butterfly wander (wanderrange 40, viking.npc:312)
-        // 364b: while 1280 is ignored (flyOff) only the Draugen stops the step
+        // while 1280 is ignored (flyOff) only the Draugen stops the step
         await walk(bot, step, null, () => cheb(bot.tile(), step) <= 1 || npcsOf(bot, bot.tickCount < flyOff ? [N.draugen] : [N.draugen, 1280]).length > 0, { near: 1, maxTicks: 25 });
     }
     if (!has(bot, 'viking_draugen_talisman')) c.fail('Draugen not killed');
@@ -776,11 +832,45 @@ async function peer(c: Ctx): Promise<void> {
             await bot.until(() => (bot.ifText.get(COMBO.letter[i]!) ?? 'A').charCodeAt(0) - 65 !== cur, 3);
         }
     }
+    const shown = () => COMBO.letter.map(id => bot.ifText.get(id) ?? 'A').join('');
+    for (let r = 0; r < 4 && shown() !== word && process.env.FR_LOCK_AGAIN !== '0'; r++) {   // viking-lock: late clicks
+        await bot.tick(4);
+        c.log(`letter lock shows ${shown()}, want ${word}: again (${r + 1})`);
+        for (let k = 0; k < 4 && bot.mainModalId !== COMBO.modal; k++) {   // a reconnect closed the lock: read the riddle again (all letters back at A)
+            if (!inDialog(bot)) { opLocGo(bot, door1, 1); await bot.until(() => inDialog(bot) || bot.mainModalId === COMBO.modal, 12); }
+            await converse(bot, () => bot.mainModalId === COMBO.modal, [/^Read the riddle$/], 20, 1);
+            await bot.tick(1);
+        }
+        for (let i = 0; i < 4; i++) for (let k = 0; k < 30; k++) {
+            const cur = shown().charCodeAt(i) - 65, up = (word.charCodeAt(i) - 65 - cur + 26) % 26;
+            if (!up) break;
+            bot.ifButton(up <= 13 ? COMBO.plus[i]! : COMBO.minus[i]!); bot.queueFlush();
+            await bot.until(() => shown().charCodeAt(i) - 65 !== cur, 5);
+        }
+    }
     const got = COMBO.letter.map(id => bot.ifText.get(id) ?? '?').join('');
     if (got !== word) c.fail(`combination shows ${got}, want ${word}`);
     const t0 = bot.tickCount;
     bot.ifButton(COMBO.enter); bot.queueFlush();
-    if (!(await bot.until(() => sawMsg(bot, /solved the riddle/, t0), 4))) c.fail(`riddle ${word} not accepted`);
+    const solved = () => sawMsg(bot, /solved the riddle/, t0);
+    if (process.env.FR_RIDDLE_AGAIN === '0') { if (!(await bot.until(solved, 4))) c.fail(`riddle ${word} not accepted`); }
+    else for (let r = 0, t1 = t0; !(await bot.until(() => solved() || sawMsg(bot, /failed to solve/, t1), 12)) || !solved(); r++) {
+        if (r >= 4) c.fail(`riddle ${word} not accepted`);
+        c.log(`riddle ${word} not accepted (lock ${shown()}, modal ${bot.mainModalId}): again (${r + 1})`);
+        for (let k = 0; k < 4 && bot.mainModalId !== COMBO.modal; k++) {
+            if (!inDialog(bot)) { opLocGo(bot, door1, 1); await bot.until(() => inDialog(bot) || bot.mainModalId === COMBO.modal, 12); }
+            await converse(bot, () => bot.mainModalId === COMBO.modal, [/^Read the riddle$/], 20, 1);
+        }
+        await bot.tick(4);
+        for (let i = 0; i < 4; i++) for (let k = 0; k < 30; k++) {
+            const cur = shown().charCodeAt(i) - 65, up = (word.charCodeAt(i) - 65 - cur + 26) % 26;
+            if (!up) break;
+            bot.ifButton(up <= 13 ? COMBO.plus[i]! : COMBO.minus[i]!); bot.queueFlush();
+            await bot.until(() => shown().charCodeAt(i) - 65 !== cur, 5);
+        }
+        await bot.tick(4); if (shown() !== word) continue;
+        t1 = bot.tickCount; bot.ifButton(COMBO.enter); bot.queueFlush();
+    }
     c.mark('riddle');
     // in (an empty pack opens it), up the west ladder to the attic (L2)
     await obstacle(c, { id: 4165, x: 2631, z: 3667 }, null, () => bot.tile().z <= 3666 && bot.tile().z >= 3660, 'Peer door 1');

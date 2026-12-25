@@ -10,35 +10,35 @@
    "server/content/scripts/quests/**/configs/*.varp",
    "server/content/scripts/**/*.constant"
   ],
-  "locTypes": 5117,
-  "locsWithConfig": 5117,
-  "rs2Blocks": 12906,
-  "oplocHandlers": 1804,
-  "questVars": 159,
+  "locTypes": 5249,
+  "locsWithConfig": 5249,
+  "rs2Blocks": 13310,
+  "oplocHandlers": 1869,
+  "questVars": 163,
   "progressVars": 1,
   "inertGatesDropped": 137
  },
  "tally": {
-  "passable": 466,
-  "payment": 5,
-  "item": 215,
-  "level": 34,
-  "quest": 72,
+  "passable": 490,
+  "payment": 6,
+  "item": 223,
+  "level": 37,
+  "quest": 74,
   "members": 20,
   "impassable": 23,
-  "unknown": 186,
-  "noHandler": 88
+  "unknown": 178,
+  "noHandler": 78
  },
  "tallyBarrier": {
-  "passable": 359,
+  "passable": 377,
   "payment": 3,
-  "item": 133,
+  "item": 140,
   "level": 24,
-  "quest": 66,
+  "quest": 68,
   "members": 17,
   "impassable": 18,
-  "unknown": 139,
-  "noHandler": 65
+  "unknown": 130,
+  "noHandler": 54
  },
  "nonBlockingLocIds": [
   6,
@@ -327,6 +327,10 @@
   4439,
   4488,
   4489,
+  4513,
+  4518,
+  4519,
+  4520,
   4550,
   4551,
   4552,
@@ -393,7 +397,18 @@
   5048,
   5055,
   5064,
-  5089
+  5089,
+  5114,
+  5115,
+  5122,
+  5123,
+  5124,
+  5125,
+  5129,
+  5159,
+  5160,
+  5184,
+  5185
  ],
  "entries": [
   {
@@ -1271,7 +1286,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_arthur/scripts/quest_arthur.rs2:210",
+     "source": "server/content/scripts/quests/quest_arthur/scripts/quest_arthur.rs2:209",
      "reqs": [
       {
        "kind": "puzzle",
@@ -1312,7 +1327,7 @@
      "cls": "unknown",
      "why": "puzzle-state",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_arthur/scripts/quest_arthur.rs2:225",
+     "source": "server/content/scripts/quests/quest_arthur/scripts/quest_arthur.rs2:224",
      "reqs": [
       {
        "kind": "puzzle",
@@ -1545,17 +1560,16 @@
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 2,
      "opText": "Close",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_arena/scripts/quest_arena.rs2:276",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc2] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -6569,14 +6583,6 @@
        "reqs": []
       },
       {
-       "coord": "0_49_52_52_61",
-       "level": 0,
-       "x": 3188,
-       "z": 3389,
-       "cls": "passable",
-       "reqs": []
-      },
-      {
        "coord": "0_49_52_52_27",
        "level": 0,
        "x": 3188,
@@ -6645,9 +6651,9 @@
       "cls": "unknown",
       "why": "unhandled-coord",
       "reqs": [],
-      "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 37 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
+      "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 36 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
      },
-     "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 37 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
+     "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 36 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
     }
    ]
   },
@@ -6669,7 +6675,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:45",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:44",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -6906,14 +6912,6 @@
        "reqs": []
       },
       {
-       "coord": "1_49_52_52_62",
-       "level": 1,
-       "x": 3188,
-       "z": 3390,
-       "cls": "passable",
-       "reqs": []
-      },
-      {
        "coord": "1_49_52_52_27",
        "level": 1,
        "x": 3188,
@@ -6982,9 +6980,9 @@
       "cls": "unknown",
       "why": "unhandled-coord",
       "reqs": [],
-      "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 38 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
+      "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 37 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
      },
-     "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 38 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
+     "note": "this handler is a WHITELIST: `switch_coord (loc_coord)` enumerates 37 coord(s) and its default arm is the content authors' own @unhandled_stairs/@unhandled_ladder sentinel, which only prints a debug line. At any placement NOT in coordCases the click does NOTHING, silently."
     }
    ]
   },
@@ -7030,7 +7028,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:427",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:425",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7135,7 +7133,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:442",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:440",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7264,7 +7262,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:90",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:88",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7305,7 +7303,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:98",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:96",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7370,7 +7368,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:127",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:125",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7451,7 +7449,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:140",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:138",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7532,7 +7530,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:153",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:151",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7621,7 +7619,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:167",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:165",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -7710,7 +7708,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:181",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:179",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -8159,7 +8157,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:239",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:237",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -8258,7 +8256,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:255",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:253",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -8357,7 +8355,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:271",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:269",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -8470,7 +8468,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:287",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:285",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -8942,7 +8940,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:345",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:343",
      "reqs": [],
      "note": ""
     }
@@ -8966,7 +8964,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:365",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:363",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -9017,7 +9015,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:375",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:373",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -9068,7 +9066,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:386",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:384",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -9132,7 +9130,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:355",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:353",
      "reqs": [],
      "note": ""
     }
@@ -10346,7 +10344,7 @@
      "opText": "Board",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:154",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:156",
      "reqs": [],
      "note": ""
     }
@@ -10369,7 +10367,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:331",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:333",
      "reqs": [
       {
        "kind": "item",
@@ -10400,7 +10398,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:351",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:353",
      "reqs": [
       {
        "kind": "item",
@@ -10438,7 +10436,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:140",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:142",
      "reqs": [],
      "note": ""
     }
@@ -10461,7 +10459,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:287",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:289",
      "reqs": [],
      "note": ""
     }
@@ -10484,7 +10482,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:380",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:382",
      "reqs": [],
      "note": ""
     },
@@ -10494,7 +10492,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:392",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:394",
      "reqs": [
       {
        "kind": "item",
@@ -10532,7 +10530,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:264",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:266",
      "reqs": [
       {
        "kind": "item",
@@ -10628,7 +10626,7 @@
      "opText": "Climb",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:244",
+     "source": "server/content/scripts/quests/quest_waterfall/scripts/quest_waterfall.rs2:246",
      "reqs": [
       {
        "kind": "members",
@@ -12925,7 +12923,7 @@
      "opText": "Climb",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:519",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:524",
      "reqs": [
       {
        "kind": "level",
@@ -12969,7 +12967,7 @@
      "opText": "Climb",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1313",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1323",
      "reqs": [
       {
        "kind": "members",
@@ -13007,7 +13005,7 @@
      "opText": "Enter",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:177",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:182",
      "reqs": [
       {
        "kind": "quest",
@@ -13044,7 +13042,7 @@
      "opText": "Enter",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:177",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:182",
      "reqs": [
       {
        "kind": "quest",
@@ -13081,7 +13079,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:155",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:160",
      "reqs": [
       {
        "kind": "quest",
@@ -13105,7 +13103,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:168",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:173",
      "reqs": [
       {
        "kind": "item",
@@ -13169,7 +13167,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:155",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:160",
      "reqs": [
       {
        "kind": "quest",
@@ -13193,7 +13191,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:168",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:173",
      "reqs": [
       {
        "kind": "item",
@@ -13257,7 +13255,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:201",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:206",
      "reqs": [
       {
        "kind": "quest",
@@ -13301,7 +13299,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:207",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:212",
      "reqs": [
       {
        "kind": "quest",
@@ -13385,7 +13383,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:202",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:207",
      "reqs": [
       {
        "kind": "quest",
@@ -13429,7 +13427,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:208",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:213",
      "reqs": [
       {
        "kind": "quest",
@@ -13513,7 +13511,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1351",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1361",
      "reqs": [
       {
        "kind": "quest",
@@ -13537,7 +13535,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1399",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1409",
      "reqs": [
       {
        "kind": "quest",
@@ -13607,7 +13605,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1351",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1361",
      "reqs": [
       {
        "kind": "quest",
@@ -13631,7 +13629,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1399",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1409",
      "reqs": [
       {
        "kind": "quest",
@@ -13701,7 +13699,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1351",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1361",
      "reqs": [
       {
        "kind": "quest",
@@ -13725,7 +13723,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1399",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1409",
      "reqs": [
       {
        "kind": "quest",
@@ -13795,7 +13793,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1351",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1361",
      "reqs": [
       {
        "kind": "quest",
@@ -13819,7 +13817,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1399",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1409",
      "reqs": [
       {
        "kind": "quest",
@@ -13889,7 +13887,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1351",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1361",
      "reqs": [
       {
        "kind": "quest",
@@ -13913,7 +13911,7 @@
      "useItem": true,
      "cls": "item",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1399",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1409",
      "reqs": [
       {
        "kind": "quest",
@@ -14031,7 +14029,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:246",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:251",
      "reqs": [
       {
        "kind": "item",
@@ -14104,7 +14102,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:247",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:252",
      "reqs": [
       {
        "kind": "item",
@@ -14177,7 +14175,7 @@
      "opText": "Climb",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1457",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:1467",
      "reqs": [
       {
        "kind": "quest",
@@ -14252,7 +14250,7 @@
      "cls": "unknown",
      "why": "unreadable-gate",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:29",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:31",
      "reqs": [
       {
        "kind": "quest",
@@ -14290,7 +14288,7 @@
      "cls": "unknown",
      "why": "unreadable-gate",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:29",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:31",
      "reqs": [
       {
        "kind": "quest",
@@ -14327,7 +14325,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:101",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:103",
      "reqs": [
       {
        "kind": "quest",
@@ -14364,7 +14362,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "category",
-     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:101",
+     "source": "server/content/scripts/quests/quest_zombiequeen/scripts/quest_zombiequeen.rs2:103",
      "reqs": [
       {
        "kind": "quest",
@@ -14394,15 +14392,29 @@
    "active": -1,
    "width": 2,
    "length": 3,
-   "cls": "passable",
+   "cls": "quest",
    "ops": [
     {
      "op": 2,
      "opText": "Board",
-     "cls": "passable",
+     "cls": "quest",
      "via": "name",
      "source": "server/content/scripts/areas/area_shilo/scripts/vigroy.rs2:3",
-     "reqs": [],
+     "reqs": [
+      {
+       "kind": "quest",
+       "key": "zombiequeen",
+       "varp": "zombiequeen",
+       "quest": "zombiequeen",
+       "op": ">=",
+       "rawOp": "<",
+       "polarity": "negated",
+       "strength": "required",
+       "shape": "refuse:sole",
+       "stage": "zombiequeen_complete",
+       "stageValue": 15
+      }
+     ],
      "note": ""
     }
    ]
@@ -14424,7 +14436,7 @@
      "opText": "Open",
      "cls": "payment",
      "via": "name",
-     "source": "server/content/scripts/areas/area_shilo/scripts/yohnus.rs2:38",
+     "source": "server/content/scripts/areas/area_shilo/scripts/yohnus.rs2:39",
      "reqs": [
       {
        "kind": "payment",
@@ -15344,7 +15356,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:397",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:395",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -15842,7 +15854,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:693",
+     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:701",
      "reqs": [],
      "note": ""
     }
@@ -15865,7 +15877,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:702",
+     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:710",
      "reqs": [],
      "note": ""
     }
@@ -15889,7 +15901,7 @@
      "cls": "unknown",
      "why": "unrecognised-handler",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:801",
+     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:813",
      "reqs": [],
      "note": "handler found but it matched no requirement marker AND no pass primitive — READ IT"
     }
@@ -15905,17 +15917,16 @@
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 2,
      "opText": "Close",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:914",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc2] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -15936,7 +15947,7 @@
      "opText": "Open",
      "cls": "impassable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:776",
+     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:788",
      "reqs": [],
      "note": "handler only prints a locked message; no pass primitive"
     },
@@ -15946,7 +15957,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:780",
+     "source": "server/content/scripts/quests/quest_itexam/scripts/area_digsite.rs2:792",
      "reqs": [
       {
        "kind": "item",
@@ -18424,6 +18435,12 @@
       {
        "kind": "members",
        "key": "members"
+      },
+      {
+       "kind": "level",
+       "key": "thieving",
+       "skill": "thieving",
+       "level": 82
       }
      ],
      "note": ""
@@ -18691,7 +18708,7 @@
      "cls": "unknown",
      "why": "unrecognised-handler",
      "via": "name",
-     "source": "server/content/scripts/skill_thieving/scripts/chest/trapped_chest.rs2:110",
+     "source": "server/content/scripts/skill_thieving/scripts/chest/trapped_chest.rs2:116",
      "reqs": [],
      "note": "handler found but it matched no requirement marker AND no pass primitive — READ IT"
     }
@@ -20406,17 +20423,16 @@
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 2,
      "opText": "Close",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_hero/scripts/locs/brimhaven_scarface_mansion.rs2:95",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc2] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -21189,7 +21205,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:402",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:406",
      "reqs": [
       {
        "kind": "item",
@@ -21349,7 +21365,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:403",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:407",
      "reqs": [
       {
        "kind": "item",
@@ -21509,7 +21525,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:308",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:312",
      "reqs": [
       {
        "kind": "puzzle",
@@ -21595,7 +21611,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:324",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:328",
      "reqs": [
       {
        "kind": "item",
@@ -21685,7 +21701,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:674",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:677",
      "reqs": [
       {
        "kind": "item",
@@ -21719,7 +21735,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:675",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:678",
      "reqs": [
       {
        "kind": "item",
@@ -21753,7 +21769,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:852",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:855",
      "reqs": [
       {
        "kind": "item",
@@ -21774,7 +21790,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:855",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:858",
      "reqs": [
       {
        "kind": "item",
@@ -21812,7 +21828,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:853",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:856",
      "reqs": [
       {
        "kind": "item",
@@ -21833,7 +21849,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:856",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:859",
      "reqs": [
       {
        "kind": "item",
@@ -21871,7 +21887,7 @@
      "opText": "Open",
      "cls": "impassable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:276",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:280",
      "reqs": [],
      "note": "handler only prints a locked message; no pass primitive"
     },
@@ -21881,7 +21897,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:280",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:284",
      "reqs": [
       {
        "kind": "item",
@@ -21919,7 +21935,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:408",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:412",
      "reqs": [
       {
        "kind": "item",
@@ -22079,7 +22095,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:409",
+     "source": "server/content/scripts/quests/quest_desertrescue/scripts/quest_desertrescue.rs2:413",
      "reqs": [
       {
        "kind": "item",
@@ -24209,7 +24225,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_ball/scripts/quest_ball.rs2:119",
+     "source": "server/content/scripts/quests/quest_ball/scripts/quest_ball.rs2:118",
      "reqs": [
       {
        "kind": "quest",
@@ -24246,7 +24262,7 @@
      "opText": "Open",
      "cls": "quest",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_ball/scripts/quest_ball.rs2:127",
+     "source": "server/content/scripts/quests/quest_ball/scripts/quest_ball.rs2:126",
      "reqs": [
       {
        "kind": "quest",
@@ -24270,7 +24286,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_ball/scripts/quest_ball.rs2:134",
+     "source": "server/content/scripts/quests/quest_ball/scripts/quest_ball.rs2:133",
      "reqs": [
       {
        "kind": "item",
@@ -24672,8 +24688,8 @@
        "op": ">=",
        "rawOp": ">=",
        "polarity": "satisfy",
-       "strength": "exact",
-       "shape": "pass:sole:chain2",
+       "strength": "sufficient",
+       "shape": "pass:or:chain2",
        "stage": "legends_returned_to_radimus",
        "stageValue": 50
       }
@@ -24709,8 +24725,8 @@
        "op": ">=",
        "rawOp": ">=",
        "polarity": "satisfy",
-       "strength": "exact",
-       "shape": "pass:sole:chain2",
+       "strength": "sufficient",
+       "shape": "pass:or:chain2",
        "stage": "legends_returned_to_radimus",
        "stageValue": 50
       }
@@ -26352,7 +26368,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/minigames/game_duelarena/scripts/misc_locs.rs2:7",
+     "source": "server/content/scripts/minigames/game_duelarena/scripts/misc_locs.rs2:10",
      "reqs": [],
      "note": ""
     }
@@ -26375,7 +26391,7 @@
      "opText": "Open",
      "cls": "members",
      "via": "name",
-     "source": "server/content/scripts/minigames/game_duelarena/scripts/misc_locs.rs2:19",
+     "source": "server/content/scripts/minigames/game_duelarena/scripts/misc_locs.rs2:22",
      "reqs": [
       {
        "kind": "members",
@@ -26403,7 +26419,7 @@
      "opText": "Open",
      "cls": "members",
      "via": "name",
-     "source": "server/content/scripts/minigames/game_duelarena/scripts/misc_locs.rs2:26",
+     "source": "server/content/scripts/minigames/game_duelarena/scripts/misc_locs.rs2:29",
      "reqs": [
       {
        "kind": "members",
@@ -26572,17 +26588,16 @@
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Enter",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:808",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -26603,7 +26618,7 @@
      "opText": "Pass-through",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:315",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:316",
      "reqs": [],
      "note": ""
     }
@@ -26626,7 +26641,7 @@
      "opText": "Pass-through",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:316",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:317",
      "reqs": [],
      "note": ""
     }
@@ -26650,7 +26665,7 @@
      "cls": "unknown",
      "why": "puzzle-state",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:390",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:391",
      "reqs": [
       {
        "kind": "puzzle",
@@ -26694,7 +26709,7 @@
      "cls": "unknown",
      "why": "puzzle-state",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:391",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:392",
      "reqs": [
       {
        "kind": "puzzle",
@@ -26737,7 +26752,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:701",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:702",
      "reqs": [],
      "note": ""
     }
@@ -26806,7 +26821,7 @@
      "opText": "Squeeze-through",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:330",
+     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:331",
      "reqs": [],
      "note": ""
     }
@@ -26890,7 +26905,7 @@
      "opText": "Cross",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:368",
+     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:369",
      "reqs": [
       {
        "kind": "members",
@@ -26934,7 +26949,7 @@
      "opText": "Cross",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:369",
+     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:370",
      "reqs": [
       {
        "kind": "members",
@@ -27016,7 +27031,7 @@
      "opText": "Climb-down",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:119",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:120",
      "reqs": [
       {
        "kind": "quest",
@@ -27054,7 +27069,7 @@
      "useItem": true,
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:139",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:140",
      "reqs": [
       {
        "kind": "members",
@@ -27243,7 +27258,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:524",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:525",
      "reqs": [
       {
        "kind": "item",
@@ -27307,7 +27322,7 @@
      "opText": "Cross",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:295",
+     "source": "server/content/scripts/quests/quest_upass/scripts/upass_obstacles.rs2:296",
      "reqs": [
       {
        "kind": "members",
@@ -27345,7 +27360,7 @@
      "opText": "Climb",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:149",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:150",
      "reqs": [],
      "note": ""
     }
@@ -27406,7 +27421,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:571",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:572",
      "reqs": [
       {
        "kind": "item",
@@ -27499,7 +27514,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:572",
+     "source": "server/content/scripts/quests/quest_upass/scripts/quest_upass.rs2:573",
      "reqs": [
       {
        "kind": "item",
@@ -32910,7 +32925,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_viking/scripts/viking_olaf.rs2:492",
+     "source": "server/content/scripts/quests/quest_viking/scripts/viking_olaf.rs2:496",
      "reqs": [
       {
        "kind": "item",
@@ -33482,7 +33497,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_viking/scripts/viking_thorvald.rs2:429",
+     "source": "server/content/scripts/quests/quest_viking/scripts/viking_thorvald.rs2:438",
      "reqs": [],
      "note": ""
     }
@@ -33528,7 +33543,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_viking/scripts/viking_thorvald.rs2:432",
+     "source": "server/content/scripts/quests/quest_viking/scripts/viking_thorvald.rs2:441",
      "reqs": [],
      "note": ""
     }
@@ -34036,7 +34051,7 @@
      "opText": "Leave",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/minigames/game_castlewars/scripts/castlewars_locs.rs2:34",
+     "source": "server/content/scripts/minigames/game_castlewars/scripts/castlewars_locs.rs2:35",
      "reqs": [
       {
        "kind": "item",
@@ -34197,7 +34212,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:549",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:547",
      "reqs": [
       {
        "kind": "item",
@@ -34365,7 +34380,7 @@
      "cls": "unknown",
      "why": "unrecognised-handler",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:561",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:559",
      "reqs": [],
      "note": "handler found but it matched no requirement marker AND no pass primitive — READ IT"
     }
@@ -34389,7 +34404,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:565",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:563",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -34446,7 +34461,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:574",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:572",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -34503,7 +34518,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:583",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:581",
      "reqs": [
       {
        "kind": "item",
@@ -34566,7 +34581,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:602",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:600",
      "reqs": [
       {
        "kind": "item",
@@ -34927,7 +34942,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/minigames/game_castlewars/scripts/castlewars_locs.rs2:56",
+     "source": "server/content/scripts/minigames/game_castlewars/scripts/castlewars_locs.rs2:58",
      "reqs": [],
      "note": ""
     }
@@ -34950,7 +34965,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/minigames/game_castlewars/scripts/castlewars_locs.rs2:43",
+     "source": "server/content/scripts/minigames/game_castlewars/scripts/castlewars_locs.rs2:45",
      "reqs": [],
      "note": ""
     }
@@ -34982,35 +34997,34 @@
   {
    "locId": 4487,
    "internal": "slayertower_door",
-   "name": "slayertower_door",
-   "category": "",
+   "name": "Door",
+   "category": "door_left_closed",
    "barrier": true,
    "blockwalk": true,
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Open",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:2",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
   {
    "locId": 4488,
    "internal": "slayertower_door_arch",
-   "name": "slayertower_door_arch",
+   "name": "",
    "category": "",
-   "barrier": true,
+   "barrier": false,
    "blockwalk": false,
-   "active": -1,
+   "active": 0,
    "width": 1,
    "length": 1,
    "cls": "unknown",
@@ -35030,11 +35044,11 @@
   {
    "locId": 4489,
    "internal": "slayertower_door_arch_mirror",
-   "name": "slayertower_door_arch_mirror",
+   "name": "",
    "category": "",
-   "barrier": true,
+   "barrier": false,
    "blockwalk": false,
-   "active": -1,
+   "active": 0,
    "width": 1,
    "length": 1,
    "cls": "unknown",
@@ -35054,72 +35068,69 @@
   {
    "locId": 4490,
    "internal": "slayertower_door_mirror",
-   "name": "slayertower_door_mirror",
-   "category": "",
+   "name": "Door",
+   "category": "door_right_closed",
    "barrier": true,
    "blockwalk": true,
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Open",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:6",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
   {
    "locId": 4491,
    "internal": "slayertower_door_open",
-   "name": "slayertower_door_open",
-   "category": "",
+   "name": "Door",
+   "category": "door_left_opened",
    "barrier": true,
    "blockwalk": true,
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Close",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:10",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
   {
    "locId": 4492,
    "internal": "slayertower_door_open_mirror",
-   "name": "slayertower_door_open_mirror",
-   "category": "",
+   "name": "Door",
+   "category": "door_right_opened",
    "barrier": true,
    "blockwalk": true,
    "active": -1,
    "width": 1,
    "length": 1,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Close",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:14",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35133,17 +35144,16 @@
    "active": -1,
    "width": 2,
    "length": 4,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Climb-up",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:29",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35157,17 +35167,16 @@
    "active": -1,
    "width": 2,
    "length": 2,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Climb-down",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:33",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35181,17 +35190,16 @@
    "active": -1,
    "width": 2,
    "length": 4,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Climb-up",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:37",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35205,17 +35213,16 @@
    "active": -1,
    "width": 2,
    "length": 2,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Climb-down",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_tower.rs2:41",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35277,17 +35284,16 @@
    "active": -1,
    "width": 3,
    "length": 2,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Enter",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_dungeon.rs2:1",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35301,17 +35307,16 @@
    "active": -1,
    "width": 3,
    "length": 2,
-   "cls": "unknown",
+   "cls": "passable",
    "ops": [
     {
      "op": 1,
      "opText": "Enter",
-     "cls": "unknown",
-     "why": "no-handler",
-     "via": null,
-     "source": null,
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/areas/area_slayer/scripts/slayer_dungeon.rs2:5",
      "reqs": [],
-     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+     "note": ""
     }
    ]
   },
@@ -35922,7 +35927,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:457",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:455",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -35971,7 +35976,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:465",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:463",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [],
@@ -36003,7 +36008,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:471",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:469",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -36052,7 +36057,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:479",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:477",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [],
@@ -36084,7 +36089,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:485",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:483",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -36125,7 +36130,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:495",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:493",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -36166,7 +36171,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:502",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:500",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -36207,7 +36212,7 @@
      "cls": "unknown",
      "why": "unhandled-coord",
      "via": "name",
-     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:509",
+     "source": "server/content/scripts/ladders+stairs/scripts/stairs.rs2:507",
      "reqs": [],
      "coordScoped": true,
      "coordCases": [
@@ -36709,7 +36714,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:831",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:842",
      "reqs": [],
      "note": ""
     }
@@ -36733,7 +36738,7 @@
      "cls": "unknown",
      "why": "unrecognised-handler",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1007",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1018",
      "reqs": [],
      "note": "handler found but it matched no requirement marker AND no pass primitive — READ IT"
     }
@@ -36790,7 +36795,7 @@
      "opText": "Climb",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1000",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1011",
      "reqs": [],
      "note": ""
     }
@@ -36813,7 +36818,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:419",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:420",
      "reqs": [],
      "note": ""
     }
@@ -36836,7 +36841,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:423",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:424",
      "reqs": [],
      "note": ""
     }
@@ -36859,7 +36864,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:427",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:428",
      "reqs": [],
      "note": ""
     }
@@ -36882,7 +36887,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:431",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:432",
      "reqs": [],
      "note": ""
     }
@@ -36905,7 +36910,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:435",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:436",
      "reqs": [],
      "note": ""
     }
@@ -36928,7 +36933,7 @@
      "opText": "Enter",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:439",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:440",
      "reqs": [],
      "note": ""
     }
@@ -36951,7 +36956,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:443",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:444",
      "reqs": [],
      "note": ""
     }
@@ -36974,7 +36979,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:444",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:445",
      "reqs": [],
      "note": ""
     }
@@ -36997,7 +37002,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:445",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:446",
      "reqs": [],
      "note": ""
     }
@@ -37020,7 +37025,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:446",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:447",
      "reqs": [],
      "note": ""
     }
@@ -37043,7 +37048,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:448",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:449",
      "reqs": [],
      "note": ""
     }
@@ -37066,7 +37071,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:452",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:453",
      "reqs": [],
      "note": ""
     }
@@ -37089,7 +37094,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:456",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:457",
      "reqs": [],
      "note": ""
     }
@@ -37112,7 +37117,7 @@
      "opText": "Open",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:460",
+     "source": "server/content/scripts/quests/quest_mm/scripts/mm_demon.rs2:461",
      "reqs": [],
      "note": ""
     }
@@ -37135,7 +37140,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1022",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1033",
      "reqs": [],
      "note": ""
     }
@@ -37158,7 +37163,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1029",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1040",
      "reqs": [],
      "note": ""
     }
@@ -37181,7 +37186,7 @@
      "opText": "Jump off",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1036",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1047",
      "reqs": [],
      "note": ""
     }
@@ -37204,7 +37209,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1095",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1106",
      "reqs": [],
      "note": ""
     }
@@ -37227,7 +37232,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1091",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1102",
      "reqs": [],
      "note": ""
     }
@@ -37250,7 +37255,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:759",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:770",
      "reqs": [],
      "note": ""
     }
@@ -37273,7 +37278,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:788",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:799",
      "reqs": [],
      "note": ""
     }
@@ -37296,7 +37301,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:817",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:828",
      "reqs": [],
      "note": ""
     }
@@ -37319,7 +37324,7 @@
      "opText": "Climb-up",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:803",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:814",
      "reqs": [],
      "note": ""
     }
@@ -37342,7 +37347,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:824",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:835",
      "reqs": [],
      "note": ""
     }
@@ -37365,7 +37370,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:810",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:821",
      "reqs": [],
      "note": ""
     }
@@ -37388,7 +37393,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:766",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:777",
      "reqs": [],
      "note": ""
     }
@@ -37411,7 +37416,7 @@
      "opText": "Climb-down",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:773",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:784",
      "reqs": [],
      "note": ""
     }
@@ -37480,7 +37485,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1110",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1121",
      "reqs": [
       {
        "kind": "item",
@@ -37514,7 +37519,7 @@
      "opText": "Open",
      "cls": "item",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1111",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1122",
      "reqs": [
       {
        "kind": "item",
@@ -37548,7 +37553,7 @@
      "opText": "Open",
      "cls": "impassable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1019",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1030",
      "reqs": [],
      "note": "handler only prints a locked message; no pass primitive"
     }
@@ -37673,7 +37678,7 @@
      "opText": "Climb",
      "cls": "passable",
      "via": "name",
-     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1012",
+     "source": "server/content/scripts/quests/quest_mm/scripts/quest_mm.rs2:1023",
      "reqs": [],
      "note": ""
     }
@@ -38483,6 +38488,30 @@
        "key": "dueloptions",
        "varp": "dueloptions",
        "probe": "read bit state of %dueloptions (lever/latch puzzle)"
+      },
+      {
+       "kind": "item",
+       "key": "ikov_bootsoflightness",
+       "objIds": [
+        88
+       ],
+       "objName": "ikov_bootsoflightness",
+       "worn": true,
+       "count": 1
+      },
+      {
+       "kind": "members",
+       "key": "members"
+      },
+      {
+       "kind": "item",
+       "key": "ikov_bootsoflightnessworn",
+       "objIds": [
+        89
+       ],
+       "objName": "ikov_bootsoflightnessworn",
+       "worn": true,
+       "count": 1
       }
      ],
      "note": ""
@@ -38570,6 +38599,30 @@
        "key": "dueloptions",
        "varp": "dueloptions",
        "probe": "read bit state of %dueloptions (lever/latch puzzle)"
+      },
+      {
+       "kind": "item",
+       "key": "ikov_bootsoflightness",
+       "objIds": [
+        88
+       ],
+       "objName": "ikov_bootsoflightness",
+       "worn": true,
+       "count": 1
+      },
+      {
+       "kind": "members",
+       "key": "members"
+      },
+      {
+       "kind": "item",
+       "key": "ikov_bootsoflightnessworn",
+       "objIds": [
+        89
+       ],
+       "objName": "ikov_bootsoflightnessworn",
+       "worn": true,
+       "count": 1
       }
      ],
      "note": ""
@@ -38781,12 +38834,12 @@
    "active": -1,
    "width": 3,
    "length": 3,
-   "cls": "quest",
+   "cls": "payment",
    "ops": [
     {
      "op": 1,
      "opText": "Board",
-     "cls": "quest",
+     "cls": "payment",
      "via": "name",
      "source": "server/content/scripts/quests/quest_routequest/scripts/routequest_morton.rs2:1",
      "reqs": [
@@ -38815,6 +38868,13 @@
        "shape": "refuse:sole",
        "stage": "routequest_boatman_repaired",
        "stageValue": 20
+      },
+      {
+       "kind": "payment",
+       "key": "coins",
+       "amount": 10,
+       "objId": 995,
+       "objName": "coins"
       }
      ],
      "note": ""
@@ -39062,7 +39122,7 @@
    "ops": [
     {
      "op": 1,
-     "opText": "leave",
+     "opText": "Leave",
      "cls": "passable",
      "via": "name",
      "source": "server/content/scripts/areas/area_karamja/scripts/karam_dungeon.rs2:76",
@@ -39234,6 +39294,926 @@
      "source": "server/content/scripts/areas/area_karamja/scripts/karam_dungeon.rs2:203",
      "reqs": [],
      "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5126,
+   "internal": "loc_5126",
+   "name": "Door",
+   "category": "door_closed",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "passable",
+     "via": "category",
+     "source": "server/content/scripts/doors/scripts/doors.rs2:1",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5128,
+   "internal": "loc_5128",
+   "name": "Door",
+   "category": "door_opened",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Close",
+     "cls": "passable",
+     "via": "category",
+     "source": "server/content/scripts/doors/scripts/doors.rs2:2",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5130,
+   "internal": "waa_ladder",
+   "name": "ladder",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Climb-up",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:56",
+     "reqs": [
+      {
+       "kind": "item",
+       "key": "waa_stick",
+       "objIds": [
+        4179
+       ],
+       "objName": "waa_stick",
+       "worn": false,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5131,
+   "internal": "waa_trapdoor",
+   "name": "Trapdoor",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:31",
+     "reqs": [
+      {
+       "kind": "item",
+       "key": "ring_of_charos",
+       "objIds": [
+        4202
+       ],
+       "objName": "ring_of_charos",
+       "worn": true,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5132,
+   "internal": "waa_trapdoor_open",
+   "name": "Trapdoor",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Climb-down",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:41",
+     "reqs": [
+      {
+       "kind": "item",
+       "key": "ring_of_charos",
+       "objIds": [
+        4202
+       ],
+       "objName": "ring_of_charos",
+       "worn": true,
+       "count": 1
+      }
+     ],
+     "note": ""
+    },
+    {
+     "op": 2,
+     "opText": "Close",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:48",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5133,
+   "internal": "werewolf_hurdle_mid",
+   "name": "Hurdle",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 3,
+   "length": 1,
+   "cls": "level",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Jump",
+     "cls": "level",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:232",
+     "reqs": [
+      {
+       "kind": "level",
+       "key": "agility",
+       "skill": "agility",
+       "level": 60
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5134,
+   "internal": "werewolf_hurdle_end",
+   "name": "Hurdle",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 2,
+   "length": 1,
+   "cls": "level",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Jump",
+     "cls": "level",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:233",
+     "reqs": [
+      {
+       "kind": "level",
+       "key": "agility",
+       "skill": "agility",
+       "level": 60
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5135,
+   "internal": "werewolf_hurdle_end_mirror",
+   "name": "Hurdle",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 2,
+   "length": 1,
+   "cls": "level",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Jump",
+     "cls": "level",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:234",
+     "reqs": [
+      {
+       "kind": "level",
+       "key": "agility",
+       "skill": "agility",
+       "level": 60
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5136,
+   "internal": "werewolf_skull_climb_1",
+   "name": "Skull slope",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Climb-up",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:268",
+     "reqs": [
+      {
+       "kind": "level",
+       "key": "agility",
+       "skill": "agility",
+       "level": 60
+      },
+      {
+       "kind": "item",
+       "key": "waa_stick",
+       "objIds": [
+        4179
+       ],
+       "objName": "waa_stick",
+       "worn": false,
+       "count": 1
+      },
+      {
+       "kind": "item",
+       "key": "ring_of_charos",
+       "objIds": [
+        4202
+       ],
+       "objName": "ring_of_charos",
+       "worn": true,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5138,
+   "internal": "loc_5138",
+   "name": "Stepping stone",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Jump-to",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:157",
+     "reqs": [
+      {
+       "kind": "level",
+       "key": "agility",
+       "skill": "agility",
+       "level": 60
+      },
+      {
+       "kind": "item",
+       "key": "waa_stick",
+       "objIds": [
+        4179
+       ],
+       "objName": "waa_stick",
+       "worn": false,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5152,
+   "internal": "waa_pipe",
+   "name": "Pipe",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": 1,
+   "width": 2,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Squeeze-through",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/skill_agility/scripts/werewolf_course.rs2:250",
+     "reqs": [
+      {
+       "kind": "level",
+       "key": "agility",
+       "skill": "agility",
+       "level": 60
+      },
+      {
+       "kind": "item",
+       "key": "ring_of_charos",
+       "objIds": [
+        4202
+       ],
+       "objName": "ring_of_charos",
+       "worn": true,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5156,
+   "internal": "fenk_broomcupboard",
+   "name": "Cupboard",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 2,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:243",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5159,
+   "internal": "fenk_bridgesurface",
+   "name": "Bridge",
+   "category": "",
+   "barrier": true,
+   "blockwalk": false,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "unknown",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Cross",
+     "cls": "unknown",
+     "why": "unrecognised-handler",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:126",
+     "reqs": [],
+     "note": "handler found but it matched no requirement marker AND no pass primitive — READ IT"
+    }
+   ]
+  },
+  {
+   "locId": 5160,
+   "internal": "fenk_bridgebroken",
+   "name": "Bridge",
+   "category": "",
+   "barrier": true,
+   "blockwalk": false,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "unknown",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Cross",
+     "cls": "unknown",
+     "why": "unrecognised-handler",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:125",
+     "reqs": [],
+     "note": "handler found but it matched no requirement marker AND no pass primitive — READ IT"
+    }
+   ]
+  },
+  {
+   "locId": 5162,
+   "internal": "fenk_chest_closed",
+   "name": "Chest",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_graves.rs2:186",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5163,
+   "internal": "fenk_chest_open",
+   "name": "Chest",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 2,
+     "opText": "Close",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_graves.rs2:179",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5167,
+   "internal": "fenk_coffin",
+   "name": "Memorial",
+   "category": "",
+   "barrier": false,
+   "blockwalk": true,
+   "active": -1,
+   "width": 2,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Push",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_graves.rs2:96",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5170,
+   "internal": "fenk_mausoleum_door",
+   "name": "Door",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_graves.rs2:159",
+     "reqs": [
+      {
+       "kind": "item",
+       "key": "fenk_mausoleum_key",
+       "objIds": [
+        4184
+       ],
+       "objName": "fenk_mausoleum_key",
+       "worn": false,
+       "count": 1
+      },
+      {
+       "kind": "quest",
+       "key": "fenk_quest",
+       "varp": "fenk_quest",
+       "quest": "fenk",
+       "op": ">=",
+       "rawOp": "<",
+       "polarity": "negated",
+       "strength": "sufficient",
+       "shape": "pass:and",
+       "stage": "fenk_complete",
+       "stageValue": 8
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5172,
+   "internal": "fenk_tower_door",
+   "name": "Door",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:64",
+     "reqs": [
+      {
+       "kind": "quest",
+       "key": "fenk_quest",
+       "varp": "fenk_quest",
+       "quest": "fenk",
+       "op": ">=",
+       "rawOp": "<",
+       "polarity": "negated",
+       "strength": "sufficient",
+       "shape": "pass:and",
+       "stage": "fenk_complete",
+       "stageValue": 8
+      },
+      {
+       "kind": "item",
+       "key": "fenk_tower_key",
+       "objIds": [
+        4185
+       ],
+       "objName": "fenk_tower_key",
+       "worn": false,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5174,
+   "internal": "fenk_shed_door",
+   "name": "Door",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "item",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "item",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:52",
+     "reqs": [
+      {
+       "kind": "quest",
+       "key": "fenk_quest",
+       "varp": "fenk_quest",
+       "quest": "fenk",
+       "op": ">=",
+       "rawOp": "<",
+       "polarity": "negated",
+       "strength": "sufficient",
+       "shape": "pass:and",
+       "stage": "fenk_complete",
+       "stageValue": 8
+      },
+      {
+       "kind": "item",
+       "key": "fenk_shed_key",
+       "objIds": [
+        4186
+       ],
+       "objName": "fenk_shed_key",
+       "worn": false,
+       "count": 1
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5183,
+   "internal": "fenk_door",
+   "name": "Door",
+   "category": "door_left_closed",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "quest",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "quest",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:77",
+     "reqs": [
+      {
+       "kind": "quest",
+       "key": "fenk_quest",
+       "varp": "fenk_quest",
+       "quest": "fenk",
+       "op": "<",
+       "rawOp": ">=",
+       "polarity": "negated",
+       "strength": "required",
+       "shape": "refuse:sole",
+       "stage": "fenk_fix_conductor",
+       "stageValue": null
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5184,
+   "internal": "fenk_door_arch",
+   "name": "",
+   "category": "",
+   "barrier": false,
+   "blockwalk": false,
+   "active": 0,
+   "width": 1,
+   "length": 1,
+   "cls": "unknown",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "unknown",
+     "why": "no-handler",
+     "via": null,
+     "source": null,
+     "reqs": [],
+     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+    }
+   ]
+  },
+  {
+   "locId": 5185,
+   "internal": "fenk_door_arch_mirror",
+   "name": "",
+   "category": "",
+   "barrier": false,
+   "blockwalk": false,
+   "active": 0,
+   "width": 1,
+   "length": 1,
+   "cls": "unknown",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "unknown",
+     "why": "no-handler",
+     "via": null,
+     "source": null,
+     "reqs": [],
+     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+    }
+   ]
+  },
+  {
+   "locId": 5186,
+   "internal": "fenk_door_mirror",
+   "name": "Door",
+   "category": "door_right_closed",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "quest",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "quest",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:86",
+     "reqs": [
+      {
+       "kind": "quest",
+       "key": "fenk_quest",
+       "varp": "fenk_quest",
+       "quest": "fenk",
+       "op": "<",
+       "rawOp": ">=",
+       "polarity": "negated",
+       "strength": "required",
+       "shape": "refuse:sole",
+       "stage": "fenk_fix_conductor",
+       "stageValue": null
+      }
+     ],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5187,
+   "internal": "fenk_door_open",
+   "name": "Door",
+   "category": "door_left_opened",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Close",
+     "cls": "passable",
+     "via": "category",
+     "source": "server/content/scripts/doors/scripts/doubledoors.rs2:7",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5188,
+   "internal": "fenk_door_open_mirror",
+   "name": "Door",
+   "category": "door_right_opened",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 1,
+   "length": 1,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Close",
+     "cls": "passable",
+     "via": "category",
+     "source": "server/content/scripts/doors/scripts/doubledoors.rs2:10",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5206,
+   "internal": "fenk_stairs_lv1",
+   "name": "Staircase",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 2,
+   "length": 3,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Climb-up",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:115",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5207,
+   "internal": "fenk_stairs_lv1_top",
+   "name": "Staircase",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": -1,
+   "width": 2,
+   "length": 2,
+   "cls": "passable",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Climb-down",
+     "cls": "passable",
+     "via": "name",
+     "source": "server/content/scripts/quests/quest_fenk/scripts/fenk_castle.rs2:119",
+     "reqs": [],
+     "note": ""
+    }
+   ]
+  },
+  {
+   "locId": 5244,
+   "internal": "ahoy_harbour_door",
+   "name": "Door",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "unknown",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Open",
+     "cls": "unknown",
+     "why": "no-handler",
+     "via": null,
+     "source": null,
+     "reqs": [],
+     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
+    }
+   ]
+  },
+  {
+   "locId": 5245,
+   "internal": "ahoy_harbour_door_open",
+   "name": "Door",
+   "category": "",
+   "barrier": true,
+   "blockwalk": true,
+   "active": 1,
+   "width": 1,
+   "length": 1,
+   "cls": "unknown",
+   "ops": [
+    {
+     "op": 1,
+     "opText": "Close",
+     "cls": "unknown",
+     "why": "no-handler",
+     "via": null,
+     "source": null,
+     "reqs": [],
+     "note": "loc advertises this option but no [oploc1] handler binds it (by name or by category)"
     }
    ]
   }

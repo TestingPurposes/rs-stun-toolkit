@@ -358,7 +358,7 @@ describe('no guessing: the no-progress guard', () => {
     });
     test('a full pack is cleared of supply leftovers before an NPC hands over an item; ids match obj.pack', () => {
         const o = packIds('obj.pack');
-        expect(DP_JUNK).toEqual([o.get('burntfish2'), o.get('raw_salmon'), o.get('raw_trout'), o.get('fly_fishing_rod'), o.get('feather')]);
+        expect(DP_JUNK as readonly (number | undefined)[]).toEqual([o.get('burntfish2'), o.get('raw_salmon'), o.get('raw_trout'), o.get('fly_fishing_rod'), o.get('feather')]);
         for (const keep of [DP_OBJ.COINS, DP_OBJ.BREAD, DP_OBJ.TROUT, DP_OBJ.IRON_BAR, DP_OBJ.SHARK]) expect(DP_JUNK).not.toContain(keep);
         // the overflow rule this guards against: inv_add on a full pack drops the obj on the floor
         expect(readFileSync(join(CONTENT, '..', 'engine', 'src', 'engine', 'script', 'handlers', 'InvOps.ts'), 'utf8')).toMatch(/const overflow = count - player\.invAdd[\s\S]*?World\.addObj/);

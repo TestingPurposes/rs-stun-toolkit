@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { SpeedBot } from '../core.js';
+import { SpeedBot, armDropGuard } from '../core.js';
 
 export interface LiveCreds { user: string; pass: string; server?: string }
 /** Read <tree>/bots/<acct>/bot.env (BOT_USERNAME / PASSWORD / SERVER). RUN_BOTS_DIR set (run-route --live, remote-host mode):
@@ -14,8 +14,9 @@ export function readBotEnv(acct: string): LiveCreds {
 }
 let chain: Promise<unknown> = Promise.resolve();
 /** SpeedBot.create with a real password. Serialised so two concurrent creates never see each other's patch. */
-export async function createLive(c: LiveCreds, opts: { nav?: boolean; timeoutMs?: number } = {}): Promise<SpeedBot> {
+export async function createLive(c: LiveCreds, opts: { nav?: boolean | 'lazy'; timeoutMs?: number } = {}): Promise<SpeedBot> {
     const run = async () => {
+        await armDropGuard();   // before the shim below: it must wrap the client's own login()
         // login() lives on LeanClient.prototype; shadow it with an own property on SpeedBot.prototype for one call
         const sp: any = SpeedBot.prototype, inherited = sp.login;
         sp.login = function (this: unknown, u: string, _p: string, ...rest: unknown[]) { delete sp.login; return inherited.call(this, u, c.pass, ...rest); };

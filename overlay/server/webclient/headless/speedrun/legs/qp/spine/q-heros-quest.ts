@@ -67,7 +67,7 @@ const COMMON: Item[] = [
     { name: 'amulet_of_glory_4', n: 1 },                                                                    // Draynor (-> Port Sarim)
     // runes: Varrock tele x2 (law 1, air 3, fire 1), Ardougne tele (law 2, water 2), Falador tele x2 (law 1, air 3, water 1),
     // fire blast (death 1, fire 5, air 4) x55 (sim sph12: the Black Arm Ice Queen fight alone took ~38): Ice Queen (104 hp), Jailer, Grip (25 hp), the firebird (5 hp)
-    // fix 188 (route qt21hp: the Black Arm Ice Queen fight took 51 casts, death runes 55 -> 4; charger cgw1 ran OUT): 100 casts
+    // (route a sim run: the Black Arm Ice Queen fight took 51 casts, death runes 55 -> 4; charger cgw1 ran OUT): 100 casts
     // (runes stack: no slot). HQ_RUNES=55 = the old amounts.
     { name: 'lawrune', n: 6 }, { name: 'waterrune', n: 4 }, { name: 'deathrune', n: process.env.HQ_RUNES === '55' ? 55 : 100 }, { name: 'firerune', n: process.env.HQ_RUNES === '55' ? 277 : 520 },
     { name: 'airrune', n: process.env.HQ_RUNES === '55' ? 232 : 450 },
@@ -79,10 +79,10 @@ export const SUPPLY: Record<Gang, Item[]> = {
     // + Camelot teleport (law 1, air 5) to the rockslide after the armband, + a third Falador teleport (eel first)
     blackarm: [...COMMON.map(i => i.name === 'lawrune' ? { ...i, n: i.n + 2 } : i.name === 'airrune' ? { ...i, n: i.n + 8 } : i.name === 'waterrune' ? { ...i, n: i.n + 1 } : i),
         { name: 'black_full_helm', n: 1 }, { name: 'black_platebody', n: 1 }, { name: 'black_platelegs', n: 1 }]
-        // fix 270b (qyf02/qx08p: the Black Arm member's prayer hit 0 during the ~50-cast fight, Protect from Melee off, the
+        // (the Black Arm member's prayer hit 0 during the ~50-cast fight, Protect from Melee off, the
         // ice warriors hit through): a 3rd prayer potion. HQ_BA_PRAY=0 reverts.
         .map(i => i.name === '4doseprayerrestore' && process.env.HQ_BA_PRAY !== '0' ? { ...i, n: i.n + 1 } : i)
-        // session 11 fix 377a (qx268p 'ice queen: out of blast runes', deathrune 0: 100 = 13 on the way + 38 on ice warriors in
+        // ('ice queen: out of blast runes', deathrune 0: 100 = 13 on the way + 38 on ice warriors in
         // two fix-270 recoveries + 49 on her, still alive; the in-place retries then had 0): fire blast x150, +50 death,
         // +250 fire, +200 air (runes stack: no slot; the charger's Math.max keeps it). HQ_BA_RUNES=0 reverts.
         .map(i => process.env.HQ_BA_RUNES === '0' ? i : i.name === 'deathrune' ? { ...i, n: i.n + 50 } : i.name === 'firerune' ? { ...i, n: i.n + 250 } : i.name === 'airrune' ? { ...i, n: i.n + 200 } : i),
@@ -149,10 +149,22 @@ async function doorFrom(bot: SpeedBot, door: { id: number; x: number; z: number 
     if (!through()) fail(bot, `${label}: not through`);
 }
 
+/** out of the mansion pocket a Phoenix member ends in (side room x2780-2782 z3197-3198 / Olbors' garden / the kitchen) to the street */
+async function phoenixPocketOut(bot: SpeedBot, log: Log): Promise<void> {
+    const t = () => bot.tile();
+    const inSide = () => t().z >= 3197 && t().z <= 3198 && t().x >= 2780 && t().x <= 2782;
+    const inGarden = () => !inSide() && t().x <= 2786 && t().x >= 2775 && t().z >= 3188 && t().z <= 3199;
+    const inKitchen = () => t().z >= 3190 && t().x >= 2787 && t().x <= 2799;
+    if (inSide()) await doorFrom(bot, T.sideDoor, { x: 2781, z: 3197 }, () => t().z <= 3196, 'side door out (helper)');
+    if (inGarden()) await doorFrom(bot, T.panel, { x: 2786, z: 3190 }, inKitchen, 'panel out (helper)');
+    if (inKitchen()) await doorFrom(bot, T.kitchenDoor, { x: 2788, z: 3190 }, () => t().z <= 3189, 'kitchen door out (helper)');
+    log.split('helper-out');
+}
+
 /** Hand `n` of one obj from `a` to `b` (both bots in this process): `a` steps next to `b`, then both trade screens. */
 async function tradeOne(a: SpeedBot, b: SpeedBot, obj: number, n: number, label: string): Promise<void> {
     const want = b.count(obj) + n;
-    // session 8 (allchaos qt34: 3 x both-sides 'timeout' with the pair DIAGONAL (3213,3425)/(3212,3426), no trade screen ever
+    // (a chaos run: 3 x both-sides 'timeout' with the pair DIAGONAL (3213,3425)/(3212,3426), no trade screen ever
     // opened): a cardinal neighbour only, and after a failed try the receiver steps to a fresh tile (up to 6 tries).
     // HQ_TRADE_CARDINAL=0 reverts.
     const card = process.env.HQ_TRADE_CARDINAL !== '0';
@@ -212,9 +224,9 @@ async function start(bot: SpeedBot, log: Log): Promise<void> {
  * tiles below are the ones the probe linked.
  */
 /**
- * session 11 fix 259a (from-zero qx04p 'ice queen: spell kill not done', fork qyf01 with SP_CASTLOG: the Black Arm member
+ * (from-zero a sim run 'ice queen: spell kill not done', a sim run with SP_CASTLOG: the Black Arm member
  * (magic ~65-70, cb 106) needs ~55 Fire Blasts against her (defence 95, 104 hp: most casts splash) where the Phoenix
- * member (cb 120) needed 13; one castKill of 400 t at a 7 t cast rhythm ran out with her still alive, qyf01 made it at 396 t):
+ * member (cb 120) needed 13; one castKill of 400 t at a 7 t cast rhythm ran out with her still alive, a sim run made it at 396 t):
  * the kill in 60 t segments up to HQ_ICE_TICKS (default 1100) total, casting every 5 t (every:4; an early click is re-queued
  * by the server, player_magic.rs2 action_delay), each segment with the strongest blast the runes still allow, and an ice
  * warrior/giant/spider that holds us in combat ('I'm already under attack!', single-way lair) killed first. Waits out her
@@ -222,7 +234,7 @@ async function start(bot: SpeedBot, log: Log): Promise<void> {
  */
 async function iceQueenKill(bot: SpeedBot, g: ReturnType<typeof guard>, gang: Gang): Promise<void> {
     const got = () => bot.findGroundItem(O.gloves, 12) !== undefined || bot.count(O.gloves) > 0;
-    // TEST mark (session 11 proof): the Black Arm member's fight, before the first cast
+    // TEST mark (proof): the Black Arm member's fight, before the first cast
     if (gang === 'blackarm') failHook('hb-ice-queen');
     if (process.env.HQ_ICE_SEG === '0') {
         await castKill(bot, [N.iceQueen], 'fire_blast', 'ice queen', { done: got, dead: () => g.dead, maxTicks: 400, anchor: T.iceQueen });
@@ -235,13 +247,13 @@ async function iceQueenKill(bot: SpeedBot, g: ReturnType<typeof guard>, gang: Ga
     const every = Number(process.env.HQ_ICE_EVERY ?? 4);
     let seg = 0, stalls = 0;
     const fix270 = process.env.HQ_ICE_STALL !== '0';
-    // session 11 fix 377a TEST: HQ_ICE_DRAIN_TEST=<n> counts n death runes as already spent on the Black Arm side (qx268p lost 51)
+    // TEST: HQ_ICE_DRAIN_TEST=<n> counts n death runes as already spent on the Black Arm side (a sim run lost 51)
     const drain = gang === 'blackarm' ? Number(process.env.HQ_ICE_DRAIN_TEST ?? 0) : 0;
     while (!got() && bot.tickCount < tEnd && !g.dead) {
         const sp = BLASTS.find(([, need]) => Object.entries(need).every(([r, n]) => bot.count(r) - (r === 'deathrune' ? drain : 0) >= n));
         if (!sp) fail(bot, `ice queen: out of blast runes (${['firerune', 'earthrune', 'waterrune', 'airrune', 'deathrune'].map(r => `${r} ${bot.count(r)}`).join(', ')})`);
         const since = bot.tickCount, d0 = bot.count('deathrune');
-        // fix 270: a segment in which the queen is in view but no cast lands for 20 t ends early (see iceStall)
+        // a segment in which the queen is in view but no cast lands for 20 t ends early (see iceStall)
         const stalled = () => fix270 && bot.tickCount - since >= 20 && bot.count('deathrune') === d0 && npcsOf(bot, [N.iceQueen]).length > 0;
         await castKill(bot, [N.iceQueen], sp[0], 'ice queen', { done: () => got() || hasMsg(bot, since, /already under attack/i) || stalled(), dead: () => g.dead, maxTicks: 60, anchor: T.iceQueen, every }).catch(() => undefined);
         seg++;
@@ -264,7 +276,7 @@ async function iceQueenKill(bot: SpeedBot, g: ReturnType<typeof guard>, gang: Ga
 }
 
 /**
- * session 11 fix 270 HQ_ICE_STALL (from-zero qx08p: the Black Arm member stood at (2870,9956) with the queen 'in view' at
+ * HQ_ICE_STALL (from-zero a sim run: the Black Arm member stood at (2870,9956) with the queen 'in view' at
  * (2870,9959) d3 for 2,500 t: 1 cast landed, then every OPNPCT (npc slot 4123, com 1181) was DISCARDED by the server (the
  * ack detector: no message, no rune/xp/modal change), the queen never moved or hit back, an Ice warrior beat us from hp 74
  * to 0 through 3 attempts. OpNpcTHandler drops a cast silently only when the npc slot is gone / not in our server-side npc
@@ -277,7 +289,7 @@ async function iceQueenKill(bot: SpeedBot, g: ReturnType<typeof guard>, gang: Ga
 async function iceStall(bot: SpeedBot, g: ReturnType<typeof guard>, n: number, spell: string, ADDS: number[], every: number): Promise<void> {
     const q = npcsOf(bot, [N.iceQueen])[0];
     const adds = npcsOf(bot, ADDS).sort((a, b) => a.d - b.d);
-    console.log(`[hero] fix 270 ice stall #${n}: no cast landed; queen ${q ? `#${q.idx}@${q.x},${q.z} d${q.d}` : '-'}, me ${JSON.stringify(bot.pos())} hp ${bot.stat('hitpoints').cur} pr ${bot.stat('prayer').cur}, modal ${bot.chatModalId}/${bot.mainModalId}, adds ${adds.slice(0, 4).map(a => `${a.type}#${a.idx}@${a.x},${a.z} d${a.d}`).join(' ') || 'none'}, msgs ${JSON.stringify(msgsSince(bot, bot.tickCount - 25).slice(-3))}`);
+    console.log(`[hero] ice stall #${n}: no cast landed; queen ${q ? `#${q.idx}@${q.x},${q.z} d${q.d}` : '-'}, me ${JSON.stringify(bot.pos())} hp ${bot.stat('hitpoints').cur} pr ${bot.stat('prayer').cur}, modal ${bot.chatModalId}/${bot.mainModalId}, adds ${adds.slice(0, 4).map(a => `${a.type}#${a.idx}@${a.x},${a.z} d${a.d}`).join(' ') || 'none'}, msgs ${JSON.stringify(msgsSince(bot, bot.tickCount - 25).slice(-3))}`);
     if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); bot.queueFlush(); await bot.tick(1); }
     // 1) the adds that beat on us (single-way lair: an add in combat with us can also block the queen)
     for (let k = 0; k < 3 && !g.dead; k++) {
@@ -285,7 +297,7 @@ async function iceStall(bot: SpeedBot, g: ReturnType<typeof guard>, n: number, s
         if (!add || add.d > 8) break;
         const d0 = bot.count('deathrune');
         await castKill(bot, [add.type], spell, 'ice add', { done: () => !npcsOf(bot, ADDS).some(a => a.idx === add.idx), dead: () => g.dead, maxTicks: 40, range: 5, every }).catch(() => undefined);
-        console.log(`[hero] fix 270 ice add ${add.type}#${add.idx}: casts ${d0 - bot.count('deathrune')}, ${npcsOf(bot, ADDS).some(a => a.idx === add.idx) ? 'still there' : 'gone'}`);
+        console.log(`[hero] ice add ${add.type}#${add.idx}: casts ${d0 - bot.count('deathrune')}, ${npcsOf(bot, ADDS).some(a => a.idx === add.idx) ? 'still there' : 'gone'}`);
         if (d0 === bot.count('deathrune')) break;   // the adds refuse casts too: the view resync below
     }
     if (g.dead) return;
@@ -296,17 +308,17 @@ async function iceStall(bot: SpeedBot, g: ReturnType<typeof guard>, n: number, s
         const away = { x: 2860, z: 9921 };
         await go(bot, away, 1, 'ice resync away', 120).catch(() => undefined);
         await bot.tick(3);
-        console.log(`[hero] fix 270 resync: at ${JSON.stringify(bot.pos())}, queen ${npcsOf(bot, [N.iceQueen]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || 'out of view'}`);
+        console.log(`[hero] resync: at ${JSON.stringify(bot.pos())}, queen ${npcsOf(bot, [N.iceQueen]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || 'out of view'}`);
         await go(bot, T.iceQueen, 3, 'ice resync back', 120).catch(() => undefined);
-        console.log(`[hero] fix 270 back: queen ${npcsOf(bot, [N.iceQueen]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || 'not in view'} (was #${q2.idx}@${q2.x},${q2.z}), casts meanwhile ${d0 - bot.count('deathrune')}`);
+        console.log(`[hero] back: queen ${npcsOf(bot, [N.iceQueen]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || 'not in view'} (was #${q2.idx}@${q2.x},${q2.z}), casts meanwhile ${d0 - bot.count('deathrune')}`);
     }
 }
 
-/** session 11: in the Ice Queen's lair (underground x2850-2880 z9915-9965): a retry starts the fight in place */
+/** in the Ice Queen's lair (underground x2850-2880 z9915-9965): a retry starts the fight in place */
 const inIceLair = (bot: SpeedBot) => { const t = bot.tile(); return t.x >= 2850 && t.x <= 2880 && t.z >= 9915 && t.z <= 9965; };
 async function iceQueen(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>, gang: Gang = 'phoenix'): Promise<void> {
     await clearModals(bot);
-    // session 11 fix 259c: a retry that already stands in the lair skips the rockslide + ladder maze (HQ_ICE_RESUME=0 reverts)
+    // a retry that already stands in the lair skips the rockslide + ladder maze (HQ_ICE_RESUME=0 reverts)
     if (!bot.isWorn(O.gloves) && bot.count(O.gloves) === 0 && process.env.HQ_ICE_RESUME !== '0' && inIceLair(bot)) {
         console.log(`[hero] ice queen (${gang}): already in the lair at ${JSON.stringify(bot.pos())}: fight in place`);
         pray(bot, 'protectfrommelee', true);
@@ -404,11 +416,11 @@ async function armband(bot: SpeedBot, gang: Gang, log: Log): Promise<void> {
 }
 
 /**
- * session 11 fix 272a HQ_BIRD_SEG (from-zero qx23m 'phoenix firebird: spell kill not done' at (2861,3376): the Entrana Fire
+ * HQ_BIRD_SEG (from-zero a sim run 'phoenix firebird: spell kill not done' at (2861,3376): the Entrana Fire
  * Bird (npc slot 2147) was in view, but every OPNPCT fire_blast was DISCARDED by the server for 570 t (6 x ACK-NOACK-CAST-SPELL,
  * no message, death runes 86 -> 86, no move), then the single 600 t castKill ran out, heros is NO_RETRY and both accounts
- * stopped. Same signature as the Ice Queen stall of fix 270 (INFERRED: a stale client npc entry, OpNpcTHandler's silent
- * drops); fork qyn01 (seed 9423) did not reproduce it): the kill in 60 t segments up to HQ_BIRD_TICKS (default 900), each with
+ * stopped. Same signature as the Ice Queen stall of an earlier fix (INFERRED: a stale client npc entry, OpNpcTHandler's silent
+ * drops); a sim run (seed 9423) did not reproduce it): the kill in 60 t segments up to HQ_BIRD_TICKS (default 900), each with
  * the strongest blast the runes allow (the bird has 5 hp: any blast kills), and when no cast lands for 20 t with the bird in
  * view: close modals, walk out of view (the Entrana landing, ~50 tiles) and back, which rebuilds the npc list on both sides;
  * 3 fruitless recoveries -> fail (the in-module retry, 272b). HQ_BIRD_SEG=0 reverts to the one 600 t castKill.
@@ -416,9 +428,9 @@ async function armband(bot: SpeedBot, gang: Gang, log: Log): Promise<void> {
  */
 async function firebirdKill(bot: SpeedBot, g: ReturnType<typeof guard>): Promise<void> {
     const got = () => bot.findGroundItem(O.feather, 14) !== undefined || bot.count(O.feather) > 0;
-    failHook('h-firebird');   // TEST mark (session 11 proof): before the first cast
+    failHook('h-firebird');   // TEST mark (proof): before the first cast
     if (process.env.HQ_BIRD_SEG === '0') {
-        await castKill(bot, [N.firebird], 'fire_blast', 'firebird', { done: got, dead: () => g.dead, maxTicks: 600, anchor: T.firebird, range: 6 });   // route runner (fix 102): 200 -> 600 t (chaos qrk1p 'firebird: spell kill not done'; both sides hunt the one firebird, a kill by the other side drops nothing for us and the bird must respawn)
+        await castKill(bot, [N.firebird], 'fire_blast', 'firebird', { done: got, dead: () => g.dead, maxTicks: 600, anchor: T.firebird, range: 6 });   // route runner: 200 -> 600 t (chaos a sim run 'firebird: spell kill not done'; both sides hunt the one firebird, a kill by the other side drops nothing for us and the bird must respawn)
         return;
     }
     const BLASTS: Array<[string, Record<string, number>]> = [['fire_blast', { firerune: 5, airrune: 4, deathrune: 1 }], ['earth_blast', { earthrune: 4, airrune: 3, deathrune: 1 }],
@@ -446,20 +458,20 @@ async function firebirdKill(bot: SpeedBot, g: ReturnType<typeof guard>): Promise
     if (g.dead) fail(bot, 'firebird: died');
     if (!got()) fail(bot, `firebird: spell kill not done in ${bot.tickCount - t0} t (${seg} segments)`);
 }
-/** fix 272a recovery: close modals, out of the bird's view (the landing, ~50 tiles south of its spot) and back */
+/** recovery: close modals, out of the bird's view (the landing, ~50 tiles south of its spot) and back */
 async function birdResync(bot: SpeedBot, n: number): Promise<void> {
-    console.log(`[hero] fix 272 firebird stall #${n}${n === 0 ? ' (HQ_BIRD_STALL_TEST)' : ''}: no cast landed; bird ${npcsOf(bot, [N.firebird]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || '-'}, modal ${bot.chatModalId}/${bot.mainModalId}, msgs ${JSON.stringify(msgsSince(bot, bot.tickCount - 25).slice(-3))}`);
+    console.log(`[hero] firebird stall #${n}${n === 0 ? ' (HQ_BIRD_STALL_TEST)' : ''}: no cast landed; bird ${npcsOf(bot, [N.firebird]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || '-'}, modal ${bot.chatModalId}/${bot.mainModalId}, msgs ${JSON.stringify(msgsSince(bot, bot.tickCount - 25).slice(-3))}`);
     if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); bot.queueFlush(); await bot.tick(1); }
     await go(bot, { x: 2834, z: 3338 }, 2, 'firebird resync away', 150).catch(() => undefined);
     await bot.tick(3);
-    console.log(`[hero] fix 272 resync: at ${JSON.stringify(bot.pos())}, bird ${npcsOf(bot, [N.firebird]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || 'out of view'}`);
+    console.log(`[hero] resync: at ${JSON.stringify(bot.pos())}, bird ${npcsOf(bot, [N.firebird]).map(x => `#${x.idx}@${x.x},${x.z} d${x.d}`).join(' ') || 'out of view'}`);
     await go(bot, T.firebird, 4, 'firebird resync back', 150).catch(() => undefined);
 }
-/** session 11 fix 272c: on Entrana's ground floor (off the ship) a retry starts at the bird */
+/** on Entrana's ground floor (off the ship) a retry starts at the bird */
 const onEntrana = (bot: SpeedBot) => { const t = bot.tile(); return (bot.minusedlevel ?? 0) === 0 && t.x >= 2795 && t.x <= 2880 && t.z >= 3325 && t.z <= 3400; };
 async function entrana(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Promise<void> {
     await clearModals(bot);
-    // session 11 fix 272c HQ_BIRD_RESUME: a retry already on Entrana skips the drop/teleport/ship; one with the feather already
+    // HQ_BIRD_RESUME: a retry already on Entrana skips the drop/teleport/ship; one with the feather already
     // held and off the island has nothing left to do here. HQ_BIRD_RESUME=0 reverts.
     if (process.env.HQ_BIRD_RESUME !== '0' && bot.count(O.feather) > 0 && !onEntrana(bot) && (bot.minusedlevel ?? 0) === 0) { console.log(`[hero] entrana: feather held at ${JSON.stringify(bot.pos())}: done`); return; }
     if (process.env.HQ_BIRD_RESUME !== '0' && onEntrana(bot)) {
@@ -478,11 +490,11 @@ async function entrana(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Pr
     const held = BLACK.filter(b => bot.count(b) > 0).map(b => objId(b));
     held.push(...bot.inv().filter(x => /pickaxe/.test(objDebugName(x.obj))).map(x => x.obj));   // weapon_pickaxe is banned too
     if (held.length) await bot.dropAll([...new Set(held)]);
-    // session 11 fix 313 TEST (HQ_GLORY_TEST=1): in the Ice Queen lair wait (<= 60 t) until an npc stands next to us swinging
-    // (lockAttackers) before the rub, = qx69p's state (sp-lib glory 313b SR_GLORY_HIT handles the rub; =0 is the control).
+    // TEST (HQ_GLORY_TEST=1): in the Ice Queen lair wait (<= 60 t) until an npc stands next to us swinging
+    // (lockAttackers) before the rub, = a sim run's state (sp-lib glory 313b SR_GLORY_HIT handles the rub; =0 is the control).
     if (process.env.HQ_GLORY_TEST === '1' && inIceLair(bot)) {
         const tw = bot.tickCount; await bot.until(() => lockAttackers(bot).length > 0, 60);
-        console.log(`[hero] 313 TEST: rub with swingers ${lockAttackers(bot).map(a => `${a.type}@${a.x},${a.z}`).join(' ') || 'none'} after ${bot.tickCount - tw} t, hp ${bot.stat('hitpoints').cur}`);
+        console.log(`[hero] TEST: rub with swingers ${lockAttackers(bot).map(a => `${a.type}@${a.x},${a.z}`).join(' ') || 'none'} after ${bot.tickCount - tw} t, hp ${bot.stat('hitpoints').cur}`);
     }
     await glory(bot, 3, 'glory draynor');
     log.split('tele-draynor');
@@ -492,7 +504,7 @@ async function entrana(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Pr
     await opLocUntil(bot, locHere(T.entranaPlank.id, T.entranaPlank.x, T.entranaPlank.z, 1), 1, () => bot.minusedlevel === 0, 'entrana plank', { maxTicks: 30, every: 5 });
     log.split('entrana');
     await go(bot, T.firebird, 4, 'firebird', 300);
-    await firebirdKill(bot, g);   // fix 272a (was one 600 t castKill, fix 102)
+    await firebirdKill(bot, g);   // (was one 600 t castKill)
     if (bot.count(O.feather) === 0) await pickup(bot, O.feather, 'hot feather', { radius: 14 });
     log.split('feather');
     await entranaBack(bot, log);
@@ -509,7 +521,7 @@ async function gerrant(bot: SpeedBot, log: Log): Promise<void> {
     await clearModals(bot);
     if (bot.count(O.eel) > 0 || bot.count(O.oilyRod) > 0) return;
     if (cheb(bot.tile(), T.gerrant) > 60 || bot.tile().z > 6400) { await glory(bot, 3, 'glory draynor (gerrant)'); log.split('tele-draynor-g'); }
-    // fix 182 (allchaos qt21hm 'phoenix gerrant: chat not done' with free=0: Gerrant's slime needs a free slot,
+    // (a chaos run 'phoenix gerrant: chat not done' with free=0: Gerrant's slime needs a free slot,
     // gerrant.rs2:20-35): make one by eating a shark (else a herring / any food). HQ_GERRANT_SLOT=0 reverts.
     if (process.env.HQ_GERRANT_SLOT !== '0' && bot.free() === 0 && bot.count(O.slime) === 0 && bot.count(O.oil) === 0) {
         const food = ['shark', 'swordfish', 'lobster', 'herring', 'trout', 'salmon'].map(n => objId(n)).find(id => bot.count(id) > 0);
@@ -567,7 +579,7 @@ async function eel(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Promis
         await doorFrom(bot, { id: 2631, x: 2931, z: 9690 }, { x: 2931, z: 9690 }, inCell, 'jail door', JAILKEY);
         if (bot.free() < 1) { const sh = objId('shark'); if (bot.count(sh) > 0) { bot.dropItem(sh, bot.slot(sh)); bot.queueFlush(); await bot.tick(1); } }   // room for the key
         let yes = false;
-        // session 9 (allchaos qu06p: 'velrak: chat not done (options [])' right after the jailer kill, one shot, the pair then
+        // (a chaos run: 'velrak: chat not done (options [])' right after the jailer kill, one shot, the pair then
         // aborted Hero's for both): up to 4 talks, every blocking page (the kill's level-ups) paged first. HQ_VELRAK_RETRY=0 reverts.
         const velrakTalk = () => converse(bot, VELRAK, { x: 2931, z: 9685 }, (o) => {
             const a = o.findIndex(t => /^Yes please/i.test(t)); if (a >= 0) { yes = true; return a; }
@@ -597,16 +609,16 @@ async function eel(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Promis
     if (junk.length) await bot.dropAll(junk);
     if (bot.free() < 1) { const sh = objId('shark'); if (bot.count(sh) > 0) { bot.dropItem(sh, bot.slot(sh)); bot.queueFlush(); await bot.tick(1); } }
     let last = -100; const t0 = bot.tickCount;
-    // session 11 fix 405a (qx479m 'no eel' at 2891,9767: 346 t at the lava, 40 fire blasts at baby blue dragons, bait never used,
-    // then the 300 t cap; heros is NO_RETRY -> ROUTE STOPPED qp 95; r-qx305-484 eels: median 37 t, max 247): 600 t.
-    // HQ_EEL405=0 reverts; HQ_EEL405_TEST=1 logs each dragon round.
-    const EEL405 = process.env.HQ_EEL405 !== '0', EEL405_TEST = process.env.HQ_EEL405_TEST === '1';
+    // ('no eel' at 2891,9767: 346 t at the lava, 40 fire blasts at baby blue dragons, bait never used,
+    // then the 300 t cap; heros is NO_RETRY -> ROUTE STOPPED qp 95; r-a sim run eels: median 37 t, max 247): 600 t.
+    // HQ_EEL_ROUNDS=0 reverts; HQ_EEL_ROUNDS_TEST=1 logs each dragon round.
+    const EEL405 = process.env.HQ_EEL_ROUNDS !== '0', EEL405_TEST = process.env.HQ_EEL_ROUNDS_TEST === '1';
     while (bot.count(O.rawEel) === 0 && !g.dead) {
         // baby blue dragons attack at the spot and every hit restarts the 5-tick fishing roll (lavafish.rs2:46-67): in
         // sims sph(c1,c2) the bait was never used with one standing next to us. Kill any within 3 tiles first.
         const bb = npcsOf(bot, [52]).filter(q => q.d <= 3);
         if (bb.length) {
-            if (EEL405_TEST) console.log(`[hero] 405a TEST eel +${bot.tickCount - t0}: dragons ${bb.map(q => `${q.x},${q.z} d${q.d}`).join(' ')}, death ${bot.count('deathrune')}`);
+            if (EEL405_TEST) console.log(`[hero] TEST eel +${bot.tickCount - t0}: dragons ${bb.map(q => `${q.x},${q.z} d${q.d}`).join(' ')}, death ${bot.count('deathrune')}`);
             await castKill(bot, [52], 'fire_blast', 'baby blue dragon', { done: () => !npcsOf(bot, [52]).some(q => q.d <= 3), dead: () => g.dead, maxTicks: 120, range: 6 }).catch(() => undefined);
             await go(bot, T.lavaStand, 1, 'lava', 60).catch(() => undefined); last = -100; continue;
         }
@@ -617,7 +629,7 @@ async function eel(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Promis
             opNpcReach(bot, f, 1); last = bot.tickCount;
         }
         await bot.tick(1);
-        if (bot.tickCount - t0 > (EEL405 ? 600 : 300)) fail(bot, 'no eel');   // session 11 fix 405a
+        if (bot.tickCount - t0 > (EEL405 ? 600 : 300)) fail(bot, 'no eel');
     }
     log.split('raw-eel');
     pray(bot, 'protectfrommelee', false);
@@ -636,7 +648,7 @@ async function eel(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Promis
         if (!lit) {
             console.log(`[hero] fire not lit at (${fireAt.x},${fireAt.z}): ${msgsSince(bot, since).slice(-3).join(' | ')}`);
             if (process.env.HQ_EEL_FIRE !== '0') {
-                // session 11 fix 367 (HQ_EEL_FIRE; qx198m/qx199m 'phoenix eel not cooked at (2967,3376)'): the first log caught
+                // (HQ_EEL_FIRE; sim runs 'phoenix eel not cooked at (2967,3376)'): the first log caught
                 // after the 20 t wait and the only recovery step was x+1 = (2968,3376), a diagonal fence (loc 980 shape 9,
                 // m46_52) -> never moved, and 3 more tinderbox uses got "You can't light a fire here." (firemaking.rs2:88-90:
                 // a loc on our tile) while a fire may already burn there. Cook on any fire within 1 tile first; else step to
@@ -745,7 +757,7 @@ async function pairPhoenix(bot: SpeedBot, pair: Pair, log: Log, g: ReturnType<ty
     log.split('grip');
 }
 
-async function pairBlackArm(bot: SpeedBot, pair: Pair, log: Log, helper = false, side = false): Promise<void> {
+async function pairBlackArm(bot: SpeedBot, pair: Pair, log: Log, helper = false, side = false, serving = false): Promise<void> {
     await clearModals(bot);
     // helper (a Black Arm member that FINISHED Hero's serves a Phoenix member): Garv's door opens at >= mansion_unlocked
     // & blackarmgang complete (brimhaven_scarface_mansion.rs2:1-7), Grip skips the papers at >= id_papers_given and hands the
@@ -777,7 +789,9 @@ async function pairBlackArm(bot: SpeedBot, pair: Pair, log: Log, helper = false,
         await go(bot, { x: 2811, z: 3170 }, 0, 'grubor door (inside)', 100);
         await doorFrom(bot, T.gruborDoor, { x: 2811, z: 3170 }, () => !inHq(), 'grubor door out');
     }
-    const inMansion = () => bot.tile().z >= 3188 && bot.tile().x >= 2759 && bot.tile().x <= 2781;
+    // bounded north: the open box held the Brimhaven landing (2772,3234), so a HELPER (no Garv
+    // talk) passed 'garv door' in 0 t from the dock and looped outside the shut door -> 'grip: npc 792 not opened'. HQ_MANSION_Z=0 reverts.
+    const inMansion = () => bot.tile().z >= 3188 && (process.env.HQ_MANSION_Z === '0' || bot.tile().z <= 3201) && bot.tile().x >= 2759 && bot.tile().x <= 2781;
     if (!helper) {
     await wieldAll(bot, BLACK);
     if (!BLACK.every(b => bot.isWorn(objId(b)))) fail(bot, 'black armour not worn');
@@ -836,13 +850,18 @@ async function pairBlackArm(bot: SpeedBot, pair: Pair, log: Log, helper = false,
     const inTreasure = () => bot.tile().x >= 2764 && bot.tile().x <= 2772 && bot.tile().z >= 3196;
     await go(bot, { x: 2763, z: 3197 }, 0, 'treasure door', 100);
     await doorFrom(bot, T.treasureDoor, { x: 2763, z: 3197 }, inTreasure, 'treasure door', O.gripKeys);
-    for (let k = 0; k < 6 && bot.count(O.candle) < 2; k++) {
+    // HELPER CANDLE (LIVE: a Hero's-done Black Arm helper: the resume pulled its old petecandlestick back from the bank,
+    // and brimhaven_scarface_mansion.rs2 [oploc1,opencandlechest] gives the two candlesticks only when obj_gettotal(petecandlestick) = 0: 'The chest
+    // is empty' -> 'candlesticks 1/2', no trade): a helper that already holds one needs just that one (it goes to the Phoenix side). HERO_HELPER_CANDLE=0 reverts.
+    const candleNeed = serving && bot.count(O.candle) >= 1 && process.env.HERO_HELPER_CANDLE !== '0' ? 1 : 2;
+    if (candleNeed === 1) console.log(`[hero] ${bot.loginUser}: helper holds a candlestick already: the chest stays shut (it would be empty), 1 is traded`);
+    for (let k = 0; k < 6 && bot.count(O.candle) < candleNeed; k++) {
         const live = bot.liveLocs.get(`0,${T.chest.x},${T.chest.z}`);
         const loc = { ...locHere(T.chest.id, T.chest.x, T.chest.z, 0), id: live === 2633 ? 2633 : 2632 };
         await opLocUntil(bot, loc, 1, () => bot.count(O.candle) >= 2 || bot.chatModalId !== -1 || (loc.id === 2632 && bot.liveLocs.get(`0,${T.chest.x},${T.chest.z}`) === 2633), 'candle chest', { maxTicks: 12, every: 4 }).catch(() => undefined);
         if (bot.chatModalId !== -1) await untilChat(bot, () => bot.count(O.candle) >= 2, 6);
     }
-    if (bot.count(O.candle) < 2) fail(bot, `candlesticks ${bot.count(O.candle)}/2`);
+    if (bot.count(O.candle) < candleNeed) fail(bot, `candlesticks ${bot.count(O.candle)}/${candleNeed}`);
     await clearModals(bot);
     log.split('candlesticks');
     pair.set('b-candles');
@@ -910,7 +929,7 @@ async function runOne(bot: SpeedBot, gang: Gang, pair: Pair, o: { log?: boolean;
             const fastPair = asHelper || (ph === 'pair' && !!side?.pairFast);
             if (ph === 'start') await start(bot, log);
             else if (ph === 'icequeen' || ph === 'icequeen2') {
-                // session 11 fix 259b (qx04p: one failed Ice Queen fight ended the Black Arm side and the partner's route,
+                // (one failed Ice Queen fight ended the Black Arm side and the partner's route,
                 // heros is NO_RETRY): the ice phase retries in-module up to HQ_ICE_RETRIES (default 2) times, unless dead.
                 // The retry fights in place when still in the lair (259c), walks on from the mountain, else teleports again
                 // (the Black Arm kit carries +2 law). HQ_ICE_RETRIES=0 = the old single attempt.
@@ -941,9 +960,13 @@ async function runOne(bot: SpeedBot, gang: Gang, pair: Pair, o: { log?: boolean;
                 await toBrimhaven(bot, log);
             }
             else if (ph === 'pair') {
-                if (gang === 'phoenix') await pairPhoenix(bot, pair, log, g, fastPair); else await pairBlackArm(bot, pair, log, fastPair, !!side);
+                if (gang === 'phoenix') await pairPhoenix(bot, pair, log, g, fastPair); else await pairBlackArm(bot, pair, log, fastPair, !!side, asHelper);
                 if (asHelper && gang === 'phoenix') {
                     // F2: a finished Phoenix helper needs no candlestick (the Black Arm member keeps both)
+                    // (after helping: the pack ended with the helper in Olbors' garden (2782,3196) and its
+                    // have no navgrid exit. Walk back out the way in: side door from its own row (no key) -> garden -> the kitchen panel
+                    // -> the kitchen door (both open both ways for a finished Phoenix member, brimhaven_restaurant.rs2). HQ_HELPER_OUT=0 = off.
+                    if (process.env.HQ_HELPER_OUT !== '0') await phoenixPocketOut(bot, log);
                     log.split('helper-done');
                 } else {
                 // both: Varrock (armband); the candlestick changes hands there
@@ -961,7 +984,7 @@ async function runOne(bot: SpeedBot, gang: Gang, pair: Pair, o: { log?: boolean;
             }
             else if (ph === 'armband') await armband(bot, gang, log);
             else if (ph === 'entrana') {
-                // session 11 fix 272b (qx23m: one failed firebird fight stopped both accounts, heros is NO_RETRY): the Entrana
+                // (one failed firebird fight stopped both accounts, heros is NO_RETRY): the Entrana
                 // phase retries in-module up to HQ_BIRD_RETRIES (default 2) times unless dead, in place on the island (272c).
                 // HQ_BIRD_RETRIES=0 = the old single attempt.
                 const tries = 1 + Number(process.env.HQ_BIRD_RETRIES ?? 2);

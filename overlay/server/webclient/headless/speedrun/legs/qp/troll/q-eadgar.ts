@@ -31,7 +31,7 @@ import { SpeedBot, objId, objDebugName, cheb, densify } from '../../../core.js';
 import { npc, npcsOf, inDialog, sendToks, locAt, opLocGo, opNpcGo, useOnLocGo, dismiss, tele, qp, navSync, msgsSince, R, M2, M3, type FTok, type Tile } from '../../q-lib.js';
 import { Ctx, QuestFail, go, walk, converse, sawMsg, dead, eatIfLow, nav, packStr, obstacle, locAny, talkTo, FOODS, type Item } from './lib-troll.js';
 import { area, goto, necklaceToBurthorpe, pray, prayOff } from './troll-area.js';
-import { isResuming, journalStage, failHook } from '../journal.js';
+import { isResuming, journalStage, readJournal, failHook } from '../journal.js';
 
 export const QUEST = { name: "Eadgar's Ruse", dir: 'quest_eadgar', qp: 1 };
 export const REQUIREMENTS = {
@@ -64,7 +64,7 @@ const PARROT = 'eadgar_drunk_parrot';
 /** Dialog pages wrap a line over several text components: test the regex against all of them joined with spaces. */
 const anyText = (bot: SpeedBot, re: RegExp) => re.test([...bot.ifText.values()].join(' ').replace(/\s+/g, ' '));
 
-/** eadgar_journal.rs2: each stage's open (unstruck) text is unique -> [stage, resume step] (session 10) */
+/** eadgar_journal.rs2: each stage's open (unstruck) text is unique -> [stage, resume step] */
 const EADGAR_STAGES: Array<[RegExp, [number, string]]> = [
     [/QUEST COMPLETE/i, [110, 'done']], [/bring this to\s+Sanfew/i, [100, 'finish']], [/sneak in and get some\s+goutweed/i, [100, 'cook2']],
     [/get the\s+key to the storeroom/i, [90, 'cook2']], [/give the fake man to the\s+Troll cook/i, [87, 'cook2']],
@@ -84,7 +84,8 @@ export async function run(bot: SpeedBot, o: EadgarOpts = {}): Promise<{ ok: bool
     bot.holdDialogs = true;
     const qp0 = qp(bot);
     RS = -1;
-    // session 10 (the runner retries from the top: 'zoo' again with the parrot hidden): on a retry / resume, the step the quest
+    let lockedUp = false;
+    // (the runner retries from the top: 'zoo' again with the parrot hidden): on a retry / resume, the step the quest
     // JOURNAL shows. EADGAR_RESUME=0 reverts.
     if (!o.from && isResuming(bot) && process.env.EADGAR_RESUME !== '0') {
         if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); }
@@ -96,12 +97,15 @@ export async function run(bot: SpeedBot, o: EadgarOpts = {}): Promise<{ ok: bool
         if (from === 'eadgar1' && bot.count(PARROT) === 0) from = 'zoo';
         RS = st;
         c.log(`resume: journal stage ${st} -> step '${from}'`);
+        // eadgar-free: a stage past the prison does not prove that Eadgar got out (an older attempt may have skipped him)
+        if (st >= 15) lockedUp = (await eadgarFreed(c)) === false;
         o = { ...o, from };
     }
     c.startEater();
     try {
         const from = STAGES.indexOf((o.from ?? 'zoo') as typeof STAGES[number]);
         if (from < 0) c.fail(`unknown stage ${o.from}`);
+        if (lockedUp && from > STAGES.indexOf('prison')) await STEP.prison(c);
         for (const st of STAGES.slice(from)) {
             if (dead(bot)) c.fail('died');
             await STEP[st](c);
@@ -190,26 +194,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
             if (bot.minusedlevel === 1) await toTaverley(c, false);
             await necklaceToBurthorpe(c);
         }
-        await goto(c, 'prison');
-        // free Eadgar if Troll Stronghold left him locked up: the guard's pocket holds his key only while he is jailed
-        const KEY = 'troll_key_eadgar';
-        const since = bot.tickCount;
-        const answered = () => bot.count(KEY) > 0 || sawMsg(bot, /find nothing|fail to pick/, since);
-        for (let k = 0; k < 4 && !answered(); k++) {
-            const g = npc(bot, GUARD2) ?? (await go(c, { x: 2834, z: 10083 }, 'prison guard 2', { near: 2 }), npc(bot, GUARD2));
-            if (!g) c.fail('prison guard 2 not visible');
-            opNpcGo(bot, g!, 3);
-            await bot.until(answered, 6);
-        }
-        if (bot.count(KEY) > 0) {
-            const cell = locAt(3765, 2832, 10082, 0);
-            const s2 = bot.tickCount;
-            for (let k = 0; k < 4 && bot.count(KEY) > 0; k++) { useOnLocGo(bot, KEY, cell); await bot.until(() => bot.count(KEY) === 0, 6); }
-            if (bot.count(KEY) > 0) c.fail('Eadgar\'s cell door');
-            await bot.until(() => sawMsg(bot, /unlock the cell door/, s2), 3);
-            dismiss(bot);
-            c.mark('freed-eadgar');
-        } else c.log(`Eadgar already free (${sawMsg(bot, /find nothing/, since) ? 'pocket empty' : 'no answer'})`);
+        await freeEadgar(c);
     },
     cook1: async c => {
         const bot = c.bot;
@@ -267,7 +252,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         // food held is short of what the rest takes (one shelf crossing + Trollheim + the storeroom knock-out: <= ~45 hp in
         // the sim). EADGAR_BANK=1 forces it (A/B), =0 skips it.
         const heal = FOODS.reduce((a, f) => { try { return a + bot.count(f); } catch { return a; } }, 0) * 20, hp = bot.stat('hitpoints').cur;
-        const bank = process.env.EADGAR_BANK === '1' || (process.env.EADGAR_BANK !== '0' && hp + heal < 90);
+        const bank = process.env.EADGAR_BANK === '1' || (process.env.EADGAR_BANK !== '0' && hp + heal < (process.env.TROLL_READY === '0' ? 90 : 200));   // troll-ready: a proper food load once the grain is gone
         c.log(`robe: hp ${hp} + food ${heal} -> ${bank ? 'bank' : 'no bank'}`);
         if (bank) try {
             await walk(bot, { x: 2946, z: 3370 }, null, () => cheb(bot.tile(), { x: 2946, z: 3370 }) <= 2, { near: 2, maxTicks: 80 });
@@ -341,7 +326,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         await obstacle(c, { id: 3810, x: 2869, z: 10085 }, null, () => bot.count(KEY) === 0 || sawMsg(bot, /You unlock the door/, since), 'storeroom door');
         } else if (bot.count('eadgar_goutweed_herb') === 0) {
             // 100: into the unlocked storeroom (the door 3810 just opens now)
-            // session 11 fix 391 (qx317/320/321/323 DIED: the storeroom door (2869,10085) walls its SOUTH edge, so its own tile is
+            // (a sim run DIED: the storeroom door (2869,10085) walls its SOUTH edge, so its own tile is
             // still inside; with x<=2868 'door (out)' was done on arrival, before the server ran the door op). EADGAR_DOORTILE=0 reverts.
             const inStore0 = () => { const t = bot.tile(); return bot.minusedlevel === 0 && ((t.x >= 2850 && t.x <= 2868 && t.z >= 10073 && t.z <= 10093) || (process.env.EADGAR_DOORTILE !== '0' && t.x === 2869 && t.z === 10085)); };
             if (!inStore0()) { await goto(c, 'l0east'); await obstacle(c, { id: 3810, x: 2869, z: 10085 }, null, inStore0, 'storeroom door (resume)', 1, 60); }
@@ -373,7 +358,7 @@ const STEP: Record<typeof STAGES[number], (c: Ctx) => Promise<void>> = {
         await bot.tick(3);
         // out of the storeroom (its door closes itself behind you: open_and_close_door2, quest_eadgar.rs2:504-505), then up to L1
         // away from the patrols before teleporting (a knock-out interrupted the Falador cast, seed 6312)
-        // session 11 fix 391 (qx317/320/321/323 DIED: the storeroom door (2869,10085) walls its SOUTH edge, so its own tile is
+        // (a sim run DIED: the storeroom door (2869,10085) walls its SOUTH edge, so its own tile is
         // still inside; with x<=2868 'door (out)' was done on arrival, before the server ran the door op). EADGAR_DOORTILE=0 reverts.
         const inStore = () => { const t = bot.tile(); return bot.minusedlevel === 0 && ((t.x >= 2850 && t.x <= 2868 && t.z >= 10073 && t.z <= 10093) || (process.env.EADGAR_DOORTILE !== '0' && t.x === 2869 && t.z === 10085)); };
         if (inStore()) await obstacle(c, { id: 3810, x: 2869, z: 10085 }, null, () => !inStore(), 'storeroom door (out)', 1, 40).catch(() => undefined);
@@ -585,10 +570,63 @@ async function shortcut(c: Ctx): Promise<void> {
     try { await obstacle(c, { id: 3803, x: 2885, z: 3683 }, { x: 2884, z: 3683 }, () => bot.tile().x >= 2886, 'mountain shortcut rocks', 1, 200); }
     finally { prayOff(bot); }
 }
+/** eadgar-free: is Mad Eadgar out of his cell? Read from the Troll Stronghold journal ("I've rescued Godric and Mad Eadgar"; the varbit itself
+ *  is not transmitted). null = the journal could not be read, or shows neither: then only the game's own answers count. */
+async function eadgarFreed(c: Ctx): Promise<boolean | null> {
+    if (process.env.SR_JOURNAL === '0') return null;
+    if (c.bot.chatModalId !== -1 || c.bot.mainModalId !== -1) { dismiss(c.bot); await c.bot.tick(1); }
+    const j = await readJournal(c.bot, 'troll');
+    const v = !j.ok ? null : /rescued\s+(Godric\s+and\s+)?Mad\s+Eadgar/i.test(j.text) ? true : /rescued\s+Godric/i.test(j.text) ? false : null;
+    c.log(`[eadgar-free] Troll Stronghold journal: ${v === null ? 'UNREADABLE' : v ? 'Eadgar is free' : 'Eadgar is still LOCKED UP'} (${j.ticks} t)`);
+    return v;
+}
+/** eadgar-free: get Eadgar out if Troll Stronghold left him locked up: his key from the sleeping guard's pocket, then his cell door. Never
+ *  "free" without the game saying so (sim one failed pick was taken for "already free", the quest stood still for good).
+ *  A failed pick (~8% at thieving 73) wakes the guard for a fight: leave by the stairs, he sleeps again ~11 ticks after the last blow. */
+async function freeEadgar(c: Ctx): Promise<void> {
+    const bot = c.bot, KEY = 'troll_key_eadgar', cell = locAt(3765, 2832, 10082, 0);
+    let freed = await eadgarFreed(c);
+    if (freed) return;
+    await goto(c, 'prison');
+    for (let k = 1; k <= 8; k++) {
+        if (bot.count(KEY) === 0) {
+            const hp = bot.stat('hitpoints'), food = FOODS.some(f => { try { return bot.count(f) > 0; } catch { return false; } });
+            if (hp.cur < hp.level * 0.3 && !food) c.fail(`Eadgar's key: hp ${hp.cur}/${hp.level} and no food after ${k - 1} tries`);
+            eatIfLow(bot, 0.5);
+            let g = npc(bot, GUARD2);   // the SLEEPING guard (awake he has another id and no pocket to pick)
+            if (!g) { await go(c, { x: 2834, z: 10083 }, 'prison guard 2', { near: 2 }); await bot.until(() => !!npc(bot, GUARD2), 40); g = npc(bot, GUARD2); }
+            const since = bot.tickCount, failed = () => sawMsg(bot, /fail to pick|can't pickpocket during combat|Too late/, since), empty = () => sawMsg(bot, /find nothing/, since);
+            if (g) { opNpcGo(bot, g, 3); await bot.until(() => bot.count(KEY) > 0 || failed() || empty(), 8); }
+            if (bot.count(KEY) === 0) {
+                c.log(`[eadgar-free] pick ${k}: ${empty() ? 'pocket empty' : failed() ? 'FAILED, the guard wakes' : g ? 'no answer' : 'guard awake or not in sight'} (hp ${bot.stat('hitpoints').cur})`);
+                if (empty() && freed !== false) return;   // the game's own "he is free already" (or the key is held)
+                if (g && !failed()) continue;             // no answer (a lost click): just again
+                await goto(c, 'l1e'); eatIfLow(bot, 0.6); await bot.tick(20); await goto(c, 'prison');
+                continue;
+            }
+        }
+        const s2 = bot.tickCount;
+        for (let i = 0; i < 4 && bot.count(KEY) > 0; i++) { useOnLocGo(bot, KEY, cell); await bot.until(() => bot.count(KEY) === 0, 6); }
+        if (bot.count(KEY) > 0) c.fail('Eadgar\'s cell door');
+        await bot.until(() => sawMsg(bot, /unlock the cell door/, s2), 3);
+        dismiss(bot);
+        freed = await eadgarFreed(c);
+        if (freed === false) continue;
+        c.mark('freed-eadgar');
+        return;
+    }
+    c.fail('Eadgar is still locked up (8 tries at the guard\'s key)');
+}
 /** Anywhere in the troll area -> Eadgar's home (L2), over the mountain shortcut when coming from the stronghold. */
 async function toEadgar(c: Ctx): Promise<void> {
-    if (area(c.bot) !== 'eadgar') { await goto(c, 'surface'); await shortcut(c); }
-    await goto(c, 'eadgar');
+    for (let k = 0; ; k++) {
+        if (area(c.bot) !== 'eadgar') { await goto(c, 'surface'); await shortcut(c); }
+        try { await goto(c, 'eadgar'); return; } catch (e) {
+            // eadgar-free: his cave without him = he is still in his cell, whatever was believed before
+            if (k > 0 || !(e instanceof QuestFail) || area(c.bot) !== 'eadgarL0') throw e;
+            c.log('[eadgar-free] Eadgar is not home: back to the prison for him'); await freeEadgar(c);
+        }
+    }
 }
 
 /** Burthorpe / Death Plateau -> Eadgar's cave through the ARENA and the troll pass (the Troll Stronghold quest route, Dad

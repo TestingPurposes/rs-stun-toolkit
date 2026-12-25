@@ -8,9 +8,11 @@
 // queued stats/invs/messages) -> push -> brain runs inside the real run() loop
 // -> its flush() bytes are parsed back into structured actions for assertions.
 import Isaac from '#/io/Isaac.js';
+import { afsSettle, afsTrackPolls, asyncFsOn } from '../async-fs.ts';
 import { ServerPacketStream, ClientActionParser, dirCode, type ClientAction, type NpcTickUpdate, type NpcHitsplat } from './protocol.ts';
 import { SimWorld, type SimEvent } from './world.ts';
 import { STYLE_BUTTON_LOOKUP, VARP } from '../capability-tables.js';
+afsTrackPolls();   // ASYNC FS: every reader's poll is re-run at the end of each lockstep tick (afsSettle refresh)
 
 const IN_SEED = [11, 22, 33, 44];   // server->client cipher (client inIsaac)
 const OUT_SEED = [55, 66, 77, 88];  // client->server cipher (client outIsaac)
@@ -132,6 +134,8 @@ export class SimHarness {
     queueOpenChat(com: number) { this.pre.push(() => this.enc.ifOpenChat(com)); }
     queueSetText(com: number, text: string) { this.pre.push(() => this.enc.ifSetText(com, text)); }
     queueIfClose() { this.pre.push(() => this.enc.ifClose()); }
+    /** IF_OPENMAIN_SIDE (bank_main 5292 + bank_side 2005, shop, trade): the engine's ModalState.SIDE */
+    queueOpenMainSide(main: number, side: number) { this.pre.push(() => this.enc.ifOpenMainSide(main, side)); }
     queueStat(stat: number, xp: number, level: number) { this.post.push(() => this.enc.updateStat(stat, xp, level)); }
     // VARPS. Queued PRE (before PLAYER_INFO) so the brain sees the new value on the SAME tick the server
     // sent it — which is what the engine does: a varp write inside a script lands in the outbound buffer
@@ -207,6 +211,9 @@ export class SimHarness {
         const actions = this.parser.parse(this.stream.takeWritten());
         this.pendingActions = actions;
         this.answerStyleClick(actions);
+        // ASYNC FS (MC_ASYNC_FS, ../async-fs.ts): the lockstep tick ends with every file op of this tick landed and every reader
+        // re-polled, so the next tick reads the disk as this tick left it (deterministic; a gated "disk hang" is not waited for)
+        if (asyncFsOn()) await afsSettle({ refresh: true });
         return { tick: this.ticks, actions, events, player: { x: this.world.player.x, z: this.world.player.z } };
     }
 

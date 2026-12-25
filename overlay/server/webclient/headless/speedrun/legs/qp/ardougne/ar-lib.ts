@@ -51,7 +51,7 @@ export async function talkTo(c: Ctx, type: number | number[], at: Tile | null, a
             if (!ok && (npc(bot, type)?.d ?? 99) > 10) { await bot.tick(1); opens++; }
             continue;
         }
-        // route session 5 (allchaos qsjm Hazeel 'ceril-start': we stood on the open leaf 1534 of a mansion door (2565,3271) and
+        // route (a chaos run qsjm Hazeel 'ceril-start': we stood on the open leaf 1534 of a mansion door (2565,3271) and
         // every OPNPC was discarded for 108 t): from the 3rd op, with a changed loc (an opened door leaf) on/next to our tile,
         // walk up to the npc with core walkTo (door-aware; the npc's tile is walkable)
         if (opens >= 2 && [...bot.liveLocs.keys()].some(k => { const [l, x, z] = k.split(',').map(Number); const me = bot.tile(); return l === bot.minusedlevel && Math.max(Math.abs(x! - me.x), Math.abs(z! - me.z)) <= 1; })) {
@@ -326,12 +326,12 @@ export async function opLocUntil(c: Ctx, loc: { id: number; x: number; z: number
     for (let k = 0; k < (o.tries ?? 4) && !done(); k++) {
         if (inDialog(bot)) { await finishDialog(bot, o.answers ?? [/.*/], 20, done); if (done()) break; }
         dismiss(bot);
-        // route runner (fix 106, chaos qrk2m Hazeel 'mansion-up' with a door in a random state on the way): from the 2nd try,
+        // route runner (chaos a sim run Hazeel 'mansion-up' with a door in a random state on the way): from the 2nd try,
         // walk up with core walkTo first (it opens closed doors and closes an opened leaf that walls the route)
-        // (chaos qrk4m: we stood ON the opened leaf 1534 of door 1533 at (2568,3271), whose wall blocks the step south to the
+        // (chaos a sim run: we stood ON the opened leaf 1534 of door 1533 at (2568,3271), whose wall blocks the step south to the
         // stairs: close an open leaf on/next to our tile first)
         if (k > 0) { try { if (await bot.closeBlockingDoor()) await bot.tick(2); } catch { /* none */ } }
-        // route session 5 (allchaos qsbm Hazeel 'mansion-up': every OPLOC discarded for 356 t, ACK-NOACK, modals -1/-1 client
+        // route (a chaos run qsbm Hazeel 'mansion-up': every OPLOC discarded for 356 t, ACK-NOACK, modals -1/-1 client
         // side): from the 3rd try close any server-side modal before the op
         // (no blind 1-tile walkTo: a wedged walkTo falls back to the LeanBot traveller, whose planner can spin: qsfp watchdog kill)
         if (k > 1) { try { (bot as any).closeModal?.(); await bot.tick(1); } catch { /* best effort */ } }

@@ -82,7 +82,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
     } finally { dw.stop(); bot.holdDialogs = false; }
 }
 
-/** session 10 resume: the quest JOURNAL (quest_elena/scripts/elena_journal.rs2) -> %elenaquest stage, first match wins (latest
+/** resume: the quest JOURNAL (quest_elena/scripts/elena_journal.rs2) -> %elenaquest stage, first match wins (latest
  *  stage first). 20/21 and 24/25 read the same; the blocks below handle both. */
 const PL_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 99], [/talk to\s+Edmond\s+again/i, 28], [/Plague House\s+and find\s+Elena/i, 27],
@@ -103,7 +103,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
     // route runner: a retry after only the last step failed (Elena freed: warrant + key held, back in
     // East Ardougne) resumes at Edmond. The inputs are spent, so the full start failed 'missing dwellberries'.
     if (bot.count('warrant') && bot.count('elenakey') && !inSewer(bot) && bot.tile().x > 2557 && bot.tile().z > 3300) return finishEdmond(c, need);
-    // session 10: on a retry, resume at the stage the journal shows (PL_RESUME=0 = always from the top)
+    // on a retry, resume at the stage the journal shows (PL_RESUME=0 = always from the top)
     let st = 0;
     if (isResuming(bot) && process.env.PL_RESUME !== '0') {
         dismiss(bot);
@@ -168,7 +168,7 @@ async function body(c: Ctx, qp0: number, dead: () => boolean): Promise<void> {
         await bot.until(() => bot.count('bucket_water') < n0 || inDialog(bot), Math.ceil(tiles / 2) + 6);
         if (bot.count('bucket_water') === n0 && inDialog(bot)) { await finishDialog(bot); }
         // route runner: with the house doors in a non-default state the bare use-on-loc route never reaches the
-        // garden (sims qrd2m/qrd4m: 'buckets not poured'); core walkTo opens/closes doors on the way (probe-mud: 9 t)
+        // garden (sims sim runs: 'buckets not poured'); core walkTo opens/closes doors on the way (probe-mud: 9 t)
         else if (bot.count('bucket_water') === n0) await bot.walkTo(MUD.x + 1, MUD.z, { near: 1, closeDoors: true, maxTicks: 80, log: false });
     }
     if (bot.count('bucket_water') > 0 && !soft()) fail(c, 'buckets not poured (stage not mud patch?)');
@@ -297,7 +297,7 @@ async function finishEdmond(c: Ctx, need: (ok: boolean, label: string) => void):
     // completion observable: the reward mining xp (quest_elena.rs2:12)
     const min0 = bot.stat('mining').xp;
     // route runner: Edmond's open door leaf (1531 @ 2571,3333) left talkTo stuck on the leaf tile (partner sim
-    // qrh7p 'edmond-complete'): walk in with door handling first, and retry once
+    // a sim run 'edmond-complete'): walk in with door handling first, and retry once
     await bot.walkTo(EDMOND_AT.x, EDMOND_AT.z, { near: 1, closeDoors: true, maxTicks: 80, log: false });
     if (!(await talkTo(c, EDMOND, EDMOND_AT, [/.*/], () => bot.stat('mining').xp > min0, { label: 'edmond-complete' }))) {
         await bot.walkTo(EDMOND_AT.x, EDMOND_AT.z, { near: 0, closeDoors: true, maxTicks: 80, log: false });

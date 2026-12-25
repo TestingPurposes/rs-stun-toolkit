@@ -96,6 +96,9 @@ export async function loginAndRun(bot: any, mode: Mode, tag: string): Promise<vo
     if (mode.kind === 'supply') throw new Error('loginAndRun in --supply mode');
     if (mode.kind === 'live') bot.sendCheat = (cmd: string) => { throw new Error(`[${tag}] --live: staff command refused (${cmd})`); };
     const user = mode.kind === 'live' ? liveCreds!.user : mode.name, pass = mode.kind === 'live' ? liveCreds!.pass : 'x';
+    // a closed socket or a server restart logs the same bot in again (speedrun/legs/qp/route/drops.ts); ROUTE_RECONNECT=0 = off
+    const { installDropGuard, guardBot } = await import('../speedrun/legs/qp/route/drops.js');
+    installDropGuard();
     let ok = false;
     for (let attempt = 1; attempt <= 6 && !ok; attempt++) {
         ok = await bot.login(user, pass);
@@ -103,6 +106,7 @@ export async function loginAndRun(bot: any, mode: Mode, tag: string): Promise<vo
     }
     if (!ok) { console.error(`[${tag}] login failed`); process.exit(1); }
     bot.run(Number.MAX_SAFE_INTEGER).catch((e: any) => console.error(`[${tag}] run ended: ${e?.message}`));
+    guardBot(bot);
     const t0 = Date.now();
     while (Date.now() - t0 < 5 * 60_000 && (!bot.backpack() || (bot.tile().x === 0 && bot.tile().z === 0) || TUTORIAL(bot.tile()))) await sleep(300);
     if (TUTORIAL(bot.tile())) { console.error(`[${tag}] still on tutorial island after 5 min`); process.exit(1); }

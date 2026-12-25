@@ -22,7 +22,7 @@ import { objId } from '../../../core.js';
 import { R, M2, M3, npc, npcsOf, tele, msgsSince, inDialog, type FTok } from '../../q-lib.js';
 import { isTileWalkable } from '../../../../../../../sdk/pathfinding';
 import { isResuming, journalStage, failHook } from '../journal.js';
-/** session 10 resume: the quest JOURNAL (quest_fluffs/scripts/fluffs_journal.rs2) -> %fluffs, first match wins (latest first) */
+/** resume: the quest JOURNAL (quest_fluffs/scripts/fluffs_journal.rs2) -> %fluffs, first match wins (latest first) */
 const GC_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 6], [/She ran off home/i, 5], [/gave the cat milk and sardines/i, 4], [/found the lost cat but it won't come back/i, 3],
     [/go to their play area/i, 2], [/speak to Shilop and Wilough/i, 1],
@@ -61,7 +61,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
 async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: number): Promise<RunResult> {
     const L = (s: string) => { L0(s); failHook(`gertrude:${s}`); };
     const st = () => qStatus(bot, 'fluffs');
-    // session 10: on a retry, the journal stage gates the boys / milk / sardine / kitten steps (GC_RESUME=0 = as before)
+    // on a retry, the journal stage gates the boys / milk / sardine / kitten steps (GC_RESUME=0 = as before)
     let fs = -1;
     if (isResuming(bot) && process.env.GC_RESUME !== '0') {
         closeChat(bot);
@@ -90,7 +90,7 @@ async function body(bot: SpeedBot, L0: (s: string) => void, t0: number, qp0: num
     if (at(1) && bot.count('bucket_milk') > 0 && bot.count('seasoned_sardine') > 0 && bot.count(KITTEN) === 0) {
         const c0 = bot.count('coins'), snap = snapText(bot);
         let fenceSeen = false;
-        // session 11 fix 260 (GC_BOYS_ROUNDS): qx02m 'boys: not paid' — 5 ops in 30 t, no choice ever shown, no message,
+        // (GC_BOYS_ROUNDS): a sim run 'boys: not paid' — 5 ops in 30 t, no choice ever shown, no message,
         // both boys within 1 tile in the fail snapshot; the retry paid on its first op. The two-boy check runs at the script's
         // 4th page (npc_find from the TALKING boy, 3 tiles + line of sight) after our pick() saw them together, so a wander in
         // between drops into the choice-less single branch; and an op on a boy who steps the same tick starts nothing. Both

@@ -104,7 +104,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<{ o
 async function body(c: Ctx, dead: () => boolean): Promise<void> {
     const bot = c.bot;
     const need = (ok: boolean, label: string) => { if (dead()) fail(c, `${label} (DIED)`); if (!ok) fail(c, label); failHook(`sheepherder:${label}`); };
-    // session 10: on a retry, the journal (quest_sheepherder/scripts/sheepherder_journal.rs2) shows each sheep: incinerated
+    // on a retry, the journal (quest_sheepherder/scripts/sheepherder_journal.rs2) shows each sheep: incinerated
     // (struck), killed (bones held), herded (in the pen), or not yet (SH_RESUME=0 = always from the top)
     type SheepSt = 'none' | 'herded' | 'killed' | 'burned';
     let js: { stage: number; sheep: Record<string, SheepSt> } | null = null;
@@ -136,6 +136,16 @@ async function body(c: Ctx, dead: () => boolean): Promise<void> {
     need(await talkTo(c, HALGRIVE, HALGRIVE_AT, [/^What's wrong\?$/, /^I can do that for you\.$/], () => bot.count('poisoned_feed') > 0, { label: 'halgrive-start' }), 'halgrive-start');
     dismiss(bot);
     }
+    // fix sheep-a (kill-293 failed: a retry's prep bank visit made room for prefetched kit and deposited
+    // the poisoned feed + held bones (not in a keep list); every later resume skipped Halgrive (R) and fed the sheep with no feed:
+    // useItemOnNpc(slot -1) did nothing). Halgrive hands out a new feed whenever none is held (councillor_halgrive.rs2:50-53,
+    // 70-72,80-84, stages 1 and 2); bones left in the bank are no loss: a sheep with no bones held can be killed again
+    // (diseased_sheep.rs2:155-157) and the journal reads it 'herded' (sheepherder_journal.rs2). SH_FEED=0 reverts.
+    if (R && process.env.SH_FEED !== '0' && bot.count('poisoned_feed') === 0 && Object.values(js!.sheep).some(v => v === 'none' || v === 'herded')) {
+        console.log('[sheepherder] resume: no poisoned feed held: asking Halgrive for a new one');
+        need(await talkTo(c, HALGRIVE, HALGRIVE_AT, [/.*/], () => bot.count('poisoned_feed') > 0, { label: 'halgrive-feed' }), 'halgrive-feed');
+        dismiss(bot);
+    }
     if (!R || !suitHeld()) {
     need(await talkTo(c, ORBON, ORBON_AT, [/^Ok, I'll take it\.$/], () => bot.count('plague_jacket') > 0 && bot.count('plague_trousers') > 0, { label: 'orbon-suit' }), 'orbon-suit');
     dismiss(bot);
@@ -153,27 +163,35 @@ async function body(c: Ctx, dead: () => boolean): Promise<void> {
     if (!R || !bot.isWorn(objId('cattleprod'))) {
     await enterPen('pen-in');
     if (!bot.count('cattleprod') && !bot.isWorn(objId('cattleprod'))) need(await pickup(c, 'cattleprod', PROD_AT), 'prod');
-    need(await wear(bot, ['cattleprod']), 'wield-prod');
+    need(await wear(bot, ['cattleprod'], 6) || await wear(bot, ['cattleprod'], 8), 'wield-prod');   // fix sheep-d: one re-try (chaos latency)
     await leavePen('pen-out');
     }
     // 3. the four sheep: herd, kill, take the bones (burn all four at the end: the furnace is in the pen's far corner)
     // (resume: a burned sheep or one whose bones we hold is skipped; a herded one is only killed)
     const todo = SHEEP.filter(sh => !js || js.sheep[sh.bones] === 'none' || js.sheep[sh.bones] === 'herded');
     for (const sh of todo) {
-        // session 11 fix 396a (qx350: an engine restart right after the 294 kill lost the bones; the journal then reads the sheep as
+        // (an engine restart right after the 294 kill lost the bones; the journal then reads the sheep as
         // 'herded' (bits 2, no bones: sheepherder_journal.rs2:69-72), so each retry looked 6 t for a 294 in the pen: kill-294 at +59 t x2,
         // ROUTE STOPPED. A pen sheep is gone after the kill (npc_del) and 150 t after the jump (npc_add ..., 150, diseased_sheep.rs2:95):
-        // none in the pen = herd a fresh copy (the feed works while bits != 6 and no bones are held). SH_396A=0 = old
+        // none in the pen = herd a fresh copy (the feed works while bits != 6 and no bones are held). SH_JOURNAL_STAGE=0 = old
         let reherd = !js || js.sheep[sh.bones] !== 'herded';
-        if (!reherd && process.env.SH_396A !== '0') {
+        if (!reherd && process.env.SH_JOURNAL_STAGE !== '0') {
             await enterPen(`pen-in-${sh.type}`);
-            if (!(await bot.until(() => npcsOf(bot, sh.type).some(q => inPen(q)), 8))) { console.log(`[ar] 396a: journal says ${sh.bones} herded but no ${sh.type} is in the pen; herding a fresh copy`); reherd = true; }
+            if (!(await bot.until(() => npcsOf(bot, sh.type).some(q => inPen(q)), 8))) { console.log(`[ar] journal says ${sh.bones} herded but no ${sh.type} is in the pen; herding a fresh copy`); reherd = true; }
         }
         if (reherd) { await leavePen(`pen-out-pre-${sh.type}`); need(await herd(c, sh.type, sh.spawn, field, fieldAt, dead), `herd-${sh.type}`); }
         await enterPen(`pen-in-${sh.type}`);
         // the kill mesbox has the same text every time (textWatch sees no change), and CLOSING it kills the script before
         // npc_del + the bones drop (diseased_sheep.rs2:155-164): watch for the box to open, then CONTINUE it
         let at: Tile | null = null, fed = false;
+        if (bot.count('poisoned_feed') === 0) {   // fix sheep-a: never feed with no feed (a silent no-op x6 = 'kill-<type> failed')
+            if (process.env.SH_FEED === '0') fail(c, `kill-${sh.type}: no poisoned_feed held`);
+            console.log(`[sheepherder] no poisoned feed held at the ${sh.type} kill: back to Halgrive`);
+            await leavePen(`pen-out-feed-${sh.type}`);
+            need(await talkTo(c, HALGRIVE, HALGRIVE_AT, [/.*/], () => bot.count('poisoned_feed') > 0, { label: 'halgrive-feed' }), 'halgrive-feed');
+            dismiss(bot);
+            await enterPen(`pen-in-feed-${sh.type}`);
+        }
         for (let k = 0; k < 6 && !fed; k++) {
             if (inDialog(bot)) { await finishDialog(bot, [/.*/], 6); }
             const s = npcsOf(bot, sh.type).find(q => inPen(q));
@@ -187,7 +205,14 @@ async function body(c: Ctx, dead: () => boolean): Promise<void> {
         need(fed, `kill-${sh.type}`);
         await finishDialog(bot, [/.*/], 6);
         await bot.until(() => !npcsOf(bot, sh.type).some(q => inPen(q)), 6);   // p_delay(0)+p_delay(2), npc_del, obj_add
-        need(!!at && await pickup(c, sh.bones, at), `bones-${sh.type}`);
+        // fix sheep-b (LIVE: 'bones-294 failed' after 1763 t: fed and dead, pickup at the feed-time tile found nothing): the bones
+        // drop on npc_coord AFTER p_delay(0)+p_delay(2) (diseased_sheep.rs2:160-164), so a sheep that stepped meanwhile drops
+        // them on another tile: take them where they are seen. SH_BONES_SEEN=0 reverts.
+        await bot.until(() => !!bot.findGroundItem(objId(sh.bones), 8), 4);
+        const seen = process.env.SH_BONES_SEEN !== '0' ? bot.findGroundItem(objId(sh.bones), 8) : undefined;
+        const bAt = seen ? { x: seen.x, z: seen.z } : at;
+        if (seen && at && (seen.x !== at.x || seen.z !== at.z)) console.log(`[sheepherder] ${sh.bones} lie at ${seen.x},${seen.z} (fed at ${at.x},${at.z})`);
+        need(!!bAt && await pickup(c, sh.bones, bAt), `bones-${sh.type}`);
         if (sh !== todo[todo.length - 1]) await leavePen(`pen-out-${sh.type}`);
     }
     // 4. burn the bones
@@ -211,7 +236,7 @@ async function herd(c: Ctx, type: number, spawn: Tile, field: Field, fieldAt: (t
     let idx = -1, pushes = 0, stuck = 0, bestCost = Infinity, lastImprove = bot.tickCount;
     const avoid = new Set<number>();
     const blockedPush = new Set<string>();
-    let test381 = false;   // session 11 fix 381a TEST: once per herd() call (a re-fire after an avoid.clear() would spin without a tick)
+    let test381 = false;   // TEST: once per herd() call (a re-fire after an avoid.clear() would spin without a tick)
     const find = () => {
         const all = npcsOf(bot, type);
         return all.find(q => q.idx === idx) ?? all.filter(q => !inPen(q) && !avoid.has(q.idx)).sort((a, b) => (fieldAt(a)?.cost ?? 999) - (fieldAt(b)?.cost ?? 999))[0] ?? null;
@@ -220,11 +245,11 @@ async function herd(c: Ctx, type: number, spawn: Tile, field: Field, fieldAt: (t
         if (dead()) fail(c, `herd ${type} (DIED)`);
         if (inDialog(bot)) { await finishDialog(bot, [/.*/], 4); continue; }
         let s = find();
-        // session 11 fix 381a TEST: SH_381A_TEST=1 treats the first copy picked per type as dead (exercises walk-to-spawn + switching)
-        if (s && process.env.SH_381A_TEST === '1' && !test381 && !avoid.size && pushes === 0) { test381 = true; avoid.add(s.idx); console.log(`[ar] 381a TEST: avoiding copy ${s.idx} at ${s.x},${s.z}`); continue; }
-        // session 11 fix 381a (qx282: the only visible copy was trapped at 2589,3374 (cost 999); clearing `avoid` re-picked it
-        // 5x for 700 t; the other two copies were ~28 t away near the spawn): look near the spawn before re-trying avoided copies. SH_381A=0 = old
-        if (!s) { if (avoid.size && npcsOf(bot, type).length && (process.env.SH_381A === '0' || cheb(bot.tile(), spawn) <= 8)) { avoid.clear(); continue; } await walkLive(bot, spawn, { near: 6, maxTicks: 200, done: () => !!find() }); continue; }
+        // TEST: SH_AVOID_COPY_TEST=1 treats the first copy picked per type as dead (exercises walk-to-spawn + switching)
+        if (s && process.env.SH_AVOID_COPY_TEST === '1' && !test381 && !avoid.size && pushes === 0) { test381 = true; avoid.add(s.idx); console.log(`[ar] TEST: avoiding copy ${s.idx} at ${s.x},${s.z}`); continue; }
+        // (the only visible copy was trapped at 2589,3374 (cost 999); clearing `avoid` re-picked it
+        // 5x for 700 t; the other two copies were ~28 t away near the spawn): look near the spawn before re-trying avoided copies. SH_AVOID_COPY=0 = old
+        if (!s) { if (avoid.size && npcsOf(bot, type).length && (process.env.SH_AVOID_COPY === '0' || cheb(bot.tile(), spawn) <= 8)) { avoid.clear(); continue; } await walkLive(bot, spawn, { near: 6, maxTicks: 200, done: () => !!find() }); continue; }
         if (idx !== s.idx) { idx = s.idx; bestCost = Infinity; lastImprove = bot.tickCount; }
         // no progress for 80 t (a push loop the field did not foresee, CH arsh7 at 2609,3365): forget the failed pushes and
         // switch to another copy of this sheep type (3 copies, global npcs)
@@ -251,9 +276,9 @@ async function herd(c: Ctx, type: number, spawn: Tile, field: Field, fieldAt: (t
                     const cN = inPatch(N) ? 0 : (fieldAt(N)?.cost ?? 999);
                     if (cN < bc) { bc = cN; di = k; }
                 }
-                // session 11 fix 381a (a copy with no field entry and no legal push is dead: give it up now, not after 80 t;
+                // (a copy with no field entry and no legal push is dead: give it up now, not after 80 t;
                 // the tick keeps a dead copy re-picked near the spawn (avoid.clear) from spinning without one)
-                if (di < 0) { if (!f && process.env.SH_381A !== '0') { console.log(`[ar] herd ${type}: copy at ${S.x},${S.z} has no legal push (dead tile); switching copy`); avoid.add(s.idx); blockedPush.clear(); idx = -1; bestCost = Infinity; lastImprove = bot.tickCount; await bot.tick(1); continue; } await bot.tick(1); continue; }
+                if (di < 0) { if (!f && process.env.SH_AVOID_COPY !== '0') { console.log(`[ar] herd ${type}: copy at ${S.x},${S.z} has no legal push (dead tile); switching copy`); avoid.add(s.idx); blockedPush.clear(); idx = -1; bestCost = Infinity; lastImprove = bot.tickCount; await bot.tick(1); continue; } await bot.tick(1); continue; }
             }
         }
         const d = DIRS[di]!;

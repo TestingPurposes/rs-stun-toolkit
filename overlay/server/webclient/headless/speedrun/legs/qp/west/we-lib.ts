@@ -17,7 +17,7 @@ export interface Requirements {
     quests: string[]; qp: number; skills: Record<string, [number, string]>;
     start: { x: number; z: number; level: number }; end: { x: number; z: number; level: number };
 }
-export interface RunResult { ok: boolean; ticks: number; msg: string; splits?: Record<string, number> }
+export interface RunResult { ok: boolean; ticks: number; msg: string; splits?: Record<string, number>; /** the quest was already complete in the game (no qp gain) */ already?: boolean }
 
 export class QuestFail extends Error {}
 export const fail = (bot: SpeedBot, s: string): never => {
@@ -119,10 +119,13 @@ export const FOODS = ['shark', 'monkfish', 'swordfish', 'lobster', 'tuna', 'salm
     'cake', 'shrimp', 'cooked_meat', 'cooked_chicken'];
 let FOOD_IDS: number[] | null = null;
 export function foodIds(): number[] { return (FOOD_IDS ??= FOODS.map(f => { try { return objId(f); } catch { return -1; } }).filter(i => i > 0)); }
+/** a food reserve no eater touches while set (q-regicide's camp fight keeps 2 for the walk out; 0 = off). */
+export const EAT_HOLD = { reserve: 0 };
 /** Eat one food now (best-known first) if hp < pct of the level; returns true if a bite was sent. */
 export function eatNow(bot: SpeedBot, pct = 0.5): boolean {
     const hp = bot.stat('hitpoints');
     if (hp.cur <= 0 || hp.cur >= hp.level * pct) return false;
+    if (EAT_HOLD.reserve > 0 && foodCount(bot) <= EAT_HOLD.reserve) return false;
     const ids = foodIds();
     const s = bot.inv().filter(x => ids.includes(x.obj)).sort((a, b) => ids.indexOf(b.obj) - ids.indexOf(a.obj))[0];   // eat the cheapest first
     if (!s) return false;
@@ -140,6 +143,18 @@ export function eatWatch(bot: SpeedBot, pct = 0.5): () => void {
     })();
     return () => { stop = true; };
 }
+export type FloorProfile = { low: number; minFood: number; crit: number; maxAdjacent: number };
+export const DEFAULT_FLOOR: FloorProfile = { low: 0.5, minFood: 4, crit: 0.25, maxAdjacent: 1 };
+export function retreatReason(s: { hp: number; level: number; food: number; adjacent: number; melee?: boolean }, p: FloorProfile = DEFAULT_FLOOR): string {
+    if (s.hp < s.level * p.crit) return `hp ${s.hp}/${s.level} critical`;
+    if (s.hp < s.level * p.low && s.food < p.minFood) return `hp ${s.hp}/${s.level} with ${s.food} food`;
+    if (s.melee !== false && s.adjacent > p.maxAdjacent) return `${s.adjacent} attackers on us`;
+    return '';
+}
+/**
+ *  'retreat: <why>' instead of fighting on (the leg fails, the pack parks at a bank, the next try's pre-flight restocks).
+ *  null (default) = off: the standalone runners are unchanged. */
+export const FIGHT_FLOOR: { check: ((bot: SpeedBot) => string) | null } = { check: null };
 export function dead(bot: SpeedBot): boolean { const h = bot.stat('hitpoints'); return h.level > 0 && h.cur === 0; }
 export function foodCount(bot: SpeedBot): number { const ids = foodIds(); return bot.inv().filter(s => ids.includes(s.obj)).reduce((a, s) => a + s.count, 0); }
 
@@ -240,6 +255,7 @@ export async function fight(bot: SpeedBot, type: number | number[], o: { done?: 
             lastOp = -100;
         }
         if (eatNow(bot, o.eatPct ?? 0.5)) { await bot.tick(1); continue; }
+        { const why = FIGHT_FLOOR.check?.(bot); if (why) throw new Error(`retreat: ${why} (fight ${o.label ?? types.join('/')})`); }
         // melee: re-issue the attack when no xp for a while (not engaged). Spells: one OPNPCT per cast (no autocast), every
         // 5 ticks (the spell attack delay; an early OPNPCT just re-targets)
         if (o.spell ? bot.tickCount - lastOp >= 5 : (bot.tickCount - lastOp >= (o.reissue ?? 8) && bot.tickCount - lastHit >= Math.min(6, o.reissue ?? 6))) {
@@ -266,8 +282,8 @@ export interface SimSetup {
     stats?: Record<string, number>;
     varps?: string[];
     items?: Item[]; wield?: string[];
-    /** relog after the sim setup (login-armed timers) */
-    relog?: boolean;
+    /** relogin after the sim setup (login-armed timers) */
+    relogin?: boolean;
     /** debug entry points: --from <seg> applies these (cheats, sim only) instead of the start setup */
     segs?: Record<string, { varps?: string[]; items?: Item[]; wield?: string[]; drop?: string[]; tele: { x: number; z: number; level?: number } }>;
 }
@@ -292,7 +308,7 @@ export async function launch(m: QuestModule, tag: string, sim0: SimSetup = {}): 
     await bot.tick(3);
     const fin = async (code: number, s: string): Promise<never> => { console.log(s); try { await bot.logout(); } catch { /* gone */ } process.exit(code); };
     if (sim) {
-        dropAllOf(bot, [...KIT_JUNK, 'airrune', 'waterrune']); await bot.tick(3);   // the 18-slot tutorial kit
+        for (let k = 0; k < 5 && (k === 0 || [...KIT_JUNK, 'airrune', 'waterrune'].some(n => bot.count(objId(n)) > 0)); k++) { dropAllOf(bot, [...KIT_JUNK, 'airrune', 'waterrune']); await bot.tick(3); }   // the 18-slot tutorial kit
         for (const v of sim0.varps ?? []) { await bot.cheat(v); await bot.tick(1); }
         await localSetup(bot, { stats: sim0.stats, items: sim0.items });
         for (const w of sim0.wield ?? []) await wear(bot, w);
@@ -308,9 +324,9 @@ export async function launch(m: QuestModule, tag: string, sim0: SimSetup = {}): 
         await localSetup(bot, { tele: { x: s.x, z: s.z, level: s.level ?? 0 } });
         await bot.tick(2);
     }
-    // a relog (Regicide: the King's messenger timer is armed only at login, login.rs2:74); live only when asked by --relog
-    if ((sim0.relog && sim && !from) || process.argv.includes('--relog')) {
-        console.log(`[${tag}] relog (arms login timers)`);
+    // a relogin (Regicide: the King's messenger timer is armed only at login, login.rs2:74); live only when asked by --relogin
+    if ((sim0.relogin && sim && !from) || process.argv.includes('--relogin')) {
+        console.log(`[${tag}] relogin (arms login timers), pack before ${bot.inv().map(x => `${objDebugName(x.obj)} x${x.count}`).join(', ')}`);
         bot = live ? await (async () => { await bot.logout(); return createLive(readBotEnv(live)); })() : await bot.relogin();
         await bot.tick(3);
     }

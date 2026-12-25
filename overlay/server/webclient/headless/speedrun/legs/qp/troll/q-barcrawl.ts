@@ -108,7 +108,7 @@ async function gateTalk(c: Ctx, done: () => boolean, plan: FTok[], answers: RegE
 
 /** Use the card on a bartender (walk next to him first: the walker opens closed doors on its route, useOnNpcGo does not),
  *  send the page plan, wait for the "signs your card" message. */
-/** session 8 (allchaos qt52m: 'dragoninn: not signed', and every retry restarted at the Rising Sun, signed already: its barmaid
+/** (a chaos run: 'dragoninn: not signed', and every retry restarted at the Rising Sun, signed already: its barmaid
  *  only offers the drinks menu then -> 'risingsun: not signed' x2): the bars each account had signed in this process survive a
  *  retry. BC_SIGNED_MEMO=0 reverts. */
 const SIGNED = new Map<string, Set<string>>();
@@ -120,7 +120,7 @@ export async function drink(c: Ctx, b: Bar): Promise<void> {
     if (bot.count(CARD) === 0) c.fail(`${b.key}: no barcrawl card`);
     if (inDialog(bot) || bot.mainModalId !== -1) { dismiss(bot); await bot.tick(1); }   // the last bar's closing chatplayer page
     const since = bot.tickCount, coins0 = bot.count('coins');
-    // session 9 (allchaos qu04m: a server drop during the Rising Sun cocktail: 70 coins paid, the 'signs your card' message never
+    // (a chaos run: a server drop during the Rising Sun cocktail: 70 coins paid, the 'signs your card' message never
     // reached us, the server finished the script (every retry then got the plain drinks menu = bit set): 'not signed' x3,
     // STOPPED): the bartender's price paid with the card held counts as signed, and so does a talk that offers only the bar's
     // normal menu (the barcrawl dialogue is offered only while the bar is unsigned). BC_PAID_SIGNED=0 reverts.
@@ -132,7 +132,7 @@ export async function drink(c: Ctx, b: Bar): Promise<void> {
         if (sawMsg(bot, b.sign, since) || menuOnly) return true;
         if (PAID && bot.chatModalId !== -1 && bot.count(CARD) > 0 && bot.count('coins') === coins0) {
             const opts = bot.dialogOptions().map(o => o.text);
-            if (opts.length >= 2 && !opts.some(t => /Barcrawl/i.test(t)) && opts.some(t => /ale|beer|stout|bomb|drink|rum|cocktail|those/i.test(t))) {
+            if (opts.length >= 2 && !opts.some(t => /Barcrawl/i.test(t)) && opts.some(t => /\bale\b|beer|stout|bomb|drink|rum|cocktail|those/i.test(t) || b.key === 'zambo' && /^Yes please/i.test(t))) {   // max-qp-tail: a resume in a new process, Zambo signed already
                 menuOnly = true; c.log(`${b.key}: only the normal menu [${opts.join(' | ').slice(0, 100)}] with the card held: signed already`);
                 return true;
             }
@@ -156,7 +156,7 @@ export async function drink(c: Ctx, b: Bar): Promise<void> {
             // NOT `|| inDialog()`: a stray chat page (objbox1 seen after the Ardougne teleport on chaos seed 6102) ended the walk at once
             const w = await walk(bot, dest, null, () => near() || signed(), { near: 1, maxTicks: 900, level: b.level });
             n = npc(bot, b.npc);
-            // session 6 (allchaos qt13m: walkOp from inside the Blue Moon (3227,3402) to the Jolly Boar 'no route' at once, the
+            // (a chaos run: walkOp from inside the Blue Moon (3227,3402) to the Jolly Boar 'no route' at once, the
             // inn's door shut by the chaos doors): one door-aware core walkTo before giving up. BC_WALK_FALLBACK=0 reverts.
             if (!n && process.env.BC_WALK_FALLBACK !== '0') {
                 const r2 = await bot.walkTo(dest.x, dest.z, { near: 2, closeDoors: true, maxTicks: 600, log: false, level: b.level });
@@ -171,13 +171,13 @@ export async function drink(c: Ctx, b: Bar): Promise<void> {
         const viaTalk = k >= 3 || !!b.talk;
         if (inDialog(bot) && !sent) { dismiss(bot); await bot.tick(1); }   // a stray page, not this bartender's
         // route runner: from k >= 4 a bare OPNPC1 (the engine paths to a side it can reach): our own route to the
-        // adjacent tile ends across the Flying Horse counter when the barman stands behind it (sims qrc1m/qrh3m: 6 x no dialog)
+        // adjacent tile ends across the Flying Horse counter when the barman stands behind it (sims sim runs: 6 x no dialog)
         if (!inDialog(bot)) { if (k >= 4) { bot.opNpc(n!.idx, 1); bot.queueFlush(); } else if (viaTalk) opNpcGo(bot, n!, 1); else useOnNpcGo(bot, n!, CARD); }
         if (!(await bot.until(() => inDialog(bot) || signed(), 4))) {
             c.log(`${b.key}: no dialog (try ${k}, npc ${n!.x},${n!.z} d${n!.d}, me ${JSON.stringify(bot.tile())})`);
             if (k >= 1 && openDoorNear(bot, 2)) await bot.tick(2);   // a closed door between us (Flying Horse loc_1533 @ 2576,3320)
             // route runner: the bartender wanders behind the counter; from a tile next to the counter but off the
-            // stand tile no op reaches him (sim qrc1m: 6 x no dialog at 2575,3320, barman 2575,3321): go back to the stand
+            // stand tile no op reaches him (sim a sim run: 6 x no dialog at 2575,3320, barman 2575,3321): go back to the stand
             if (b.stand && cheb(bot.tile(), b.stand) > 0) await walk(bot, b.stand, null, () => cheb(bot.tile(), b.stand!) === 0, { near: 0, maxTicks: 20, level: b.level });
             continue;
         }

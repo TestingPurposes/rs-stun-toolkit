@@ -35,7 +35,7 @@ Launcher: `server/webclient/headless/speedrun/legs/run-druidic.ts`. The quest co
 The launcher checks the pack and Magic, then stops with a list of anything missing.
 
 ## Measured
-In the lockstep sim on a clean upstream checkout (rev 289, base 2012ab67f) plus this bundle, starting from Lumbridge, the quest completed in **248 and 247 ticks** (two runs; first run shown):
+In the lockstep sim on a clean upstream checkout (rev 289, the commit version 1 was built on) plus this bundle, starting from Lumbridge, the quest completed in **248 and 247 ticks** (two runs; first run shown):
 
 | tick | step |
 |---|---|

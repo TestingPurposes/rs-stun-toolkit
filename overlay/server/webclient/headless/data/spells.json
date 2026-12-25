@@ -795,7 +795,7 @@
    "freeze": false,
    "undeadOnly": true,
    "chargeGated": false,
-   "autocastable": false
+   "autocastable": true
   },
   {
    "name": "saradomin_strike",
@@ -1032,5 +1032,7 @@
   "soulrune": 566,
   "waterrune": 555
  },
- "warnings": []
+ "warnings": [
+  "no component id for magic:magic_dart"
+ ]
 }

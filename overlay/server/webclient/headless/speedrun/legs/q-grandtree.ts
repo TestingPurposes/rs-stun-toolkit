@@ -35,11 +35,34 @@ export const GRANDTREE_REQUIREMENTS = {
     start: 'inside Tree Gnome Village next to the spirit tree (2542,3170) -- where treeGnomeLeg ends',
 };
 import { isResuming, journalStage, failHook } from './qp/journal.js';
-import { reconnectsOf } from './qp/route/drops.js';   // session 11 fix 382 (b: a reconnect inside the release scene)
+import { reconnectsOf } from './qp/route/drops.js';   // (b: a reconnect inside the release scene)
 const ELKOY = 473, NARNODE = 670, GLOUGH = 671, ANITA = 672, CHARLIE = 673, FOREMAN = 674, PILOT = 170, HAZELMERE = 669, DEMON = 677;
 const VILLAGE_TREE = { x: 2543, z: 3168 }, STRONGHOLD_AT = { x: 2461, z: 3444 }, YOUNG_TREE = { x: 3177, z: 3506 };
 const NARNODE_AT = { x: 2466, z: 3496 }, HAZEL_AT = { x: 2678, z: 3087 }, GLOUGH_AT = { x: 2478, z: 3462 };
 const JAIL_OUT = { x: 2466, z: 3495 }, PILOT_AT = { x: 2465, z: 3501 }, GATE_W = { x: 2944, z: 3041 }, FOREMAN_AT = { x: 2998, z: 3043 };
+/** The resume reader's table (journalStage: first match on the WHOLE text, struck + open, wins). Exported for the tests. */
+export function gtJournalTable(split = true): Array<[RegExp, string]> {
+    return [
+        [/QUEST COMPLETE/i, 'done'], [/hidden amongst the\s+Grand Tree's roots/i, 'search'], [/He should be in these caves/i, 'roots'],
+        [/investigate what's behind the\s+trap door/i, 'demon'], [/gave me some\s+twigs|talk to the King and see what he says/i, 'twigs'],
+        [/ask\s+Anita\s+for the\s+keys/i, 'evidence'], [/foreman had\. I need to find\s+more proof of Glough's plans\.$/i, 'lumber'],
+        [/told me to use the\s+glider/i, 'glider'], [/found\s+Glough's journal\s+in his tree house/i, 'arrest'],
+        // gt-glough-stage (live spoken_prisoner read as 'relay' (the struck "Daconia rocks are killing"
+        // line stands in every journal from spoken_glough on) -> Narnode/Glough/Narnode/Charlie replayed, then the cupboard).
+        // The three stages between relay and found_journal by their OPEN lines (grandtree_journal.rs2:50-77); after every
+        // later stage's pattern (their struck text repeats "agreed to search Glough's house"). GT_STAGE_SPLIT=0 = as before.
+        ...(split ? GT_SPLIT_STAGES : []),
+        [/Daconia rocks are killing the Grand tree/i, 'relay'], [/translate|bark sample/i, 'hazel'],
+    ];
+}
+/** gt-glough-stage: the journal stages between 'relay' and 'arrest', by their OPEN lines (grandtree_journal.rs2:56-77). Exported
+ *  for cp-grandtree.test.ts; must stand AFTER every later stage's pattern (their struck text repeats these sentences). */
+export const GT_SPLIT_STAGES: Array<[RegExp, string]> = [
+    [/agreed to\s+search Glough's house/i, 'cupboard'],                       // ^grandtree_spoken_prisoner
+    [/said I can speak to\s+Charlie/i, 'charlie'],                            // ^grandtree_found_prisoner
+    [/Maybe I should have a\s+chat with\s+King Narnode/i, 'prisoner'],         // ^grandtree_spoken_glough
+    [/give the message to\s+King Narnode/i, 'relay'],                         // ^grandtree_spoken_hazelmere ('translate' said 'hazel')
+];
 const ANITA_AT = { x: 2390, z: 3513 }, CUPBOARD = { x: 2476, z: 3465 }, CHEST = { x: 2482, z: 3462 }, CLIMB = { x: 2484, z: 3464 };
 const PILLARS: [string, number, Tile][] = [['grandtree_twigt', 2440, { x: 2485, z: 3467 }], ['grandtree_twigu', 2441, { x: 2486, z: 3467 }], ['grandtree_twigz', 2442, { x: 2487, z: 3467 }], ['grandtree_twigo', 2443, { x: 2488, z: 3467 }]];
 const TRAPDOOR = { x: 2487, z: 3464 }, NARNODE_UNDER = { x: 2464, z: 9897 };
@@ -63,9 +86,9 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         const r = await bot.walkTo(to.x, to.z, { near, maxTicks: 900, level, log: !!process.env.GT_LOG });
         if (cheb(bot.tile(), to) > near + 2 || bot.minusedlevel !== level) fail(`walk ${label} ${JSON.stringify(r)}`);
     };
-    // 285a: a pack can arrive full (qx32m: a TGV retry re-supplied 6 logs, 5 stayed): the foreman's order, Anita's key and
+    // a pack can arrive full (a TGV retry re-supplied 6 logs, 5 stayed): the foreman's order, Anita's key and
     // Glough's invasion plans all say 'can't carry' / fail silently on a full pack. Free n slots: logs first (no use in this
-    // quest), then sharks over 6 / restores over 3, then sharks. Re-sent until it lands (qyt05: a drop the tick after the
+    // quest), then sharks over 6 / restores over 3, then sharks. Re-sent until it lands (a drop the tick after the
     // shipyard gate's script was discarded, the player still delayed).
     const slotFix = process.env.GT_FOREMAN_SLOT !== '0';
     const makeRoom = async (n: number, why: string, lastResort = true) => {
@@ -76,7 +99,7 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
             const pick = [...spare(LG, 0), ...spare(SH, 6), ...POTS.flatMap(p => bot.inv().filter(x => x.obj === p)).slice(3), ...(lastResort ? spare(SH, 0) : [])][0];
             if (!pick) return;
             const f0 = bot.free();
-            if (r === 0) log(bot, t0, `285a: pack ${28 - f0}/28 before ${why}: dropping ${pick.obj === LG ? 'logs' : pick.obj === SH ? 'shark' : 'a restore'}...`);
+            if (r === 0) log(bot, t0, `pack ${28 - f0}/28 before ${why}: dropping ${pick.obj === LG ? 'logs' : pick.obj === SH ? 'shark' : 'a restore'}...`);
             bot.dropItem(pick.obj, pick.slot); bot.queueFlush(); await bot.until(() => bot.free() > f0, 2);
         }
     };
@@ -89,12 +112,12 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
             const s = `pos ${bot.tile().x},${bot.tile().z} chat ${bot.chatModalId} main ${bot.mainModalId} opts [${bot.dialogOptions().map(x => x.text).join('|')}] npcs ${ns}`;
             if (s !== dbgSig) { dbgSig = s; log(bot, t0, `[gtdbg ${label}] ${s} | ${[...bot.ifText.values()].slice(-2).join(' / ').slice(0, 160)}`); }
         };
-        // TEST 298 (GT_DROP_TEST=<label>): close our socket once, 2 t after that talk's first page opened (the qx53 1012 drop)
+        // TEST 298 (GT_DROP_TEST=<label>): close our socket once, 2 t after that talk's first page opened (the sim run 1012 drop)
         let dropAt = -1;
         const dropTest = () => {
             if (process.env.GT_DROP_TEST !== label || (globalThis as any).__gtDropTest) return;
             if (dropAt < 0 && inDialog(bot)) dropAt = bot.tickCount;
-            if (dropAt >= 0 && bot.tickCount - dropAt >= 2) { (globalThis as any).__gtDropTest = 1; log(bot, t0, `TEST 298: closing the socket in '${label}'`); try { (bot as any).stream?.socket?.close?.(); } catch { /* gone */ } }
+            if (dropAt >= 0 && bot.tickCount - dropAt >= 2) { (globalThis as any).__gtDropTest = 1; log(bot, t0, `TEST: closing the socket in '${label}'`); try { (bot as any).stream?.socket?.close?.(); } catch { /* gone */ } }
         };
         const r = await talk(bot, type, [], { done: () => { dbg(); dropTest(); if (inDialog(bot)) opened = true; return opened && done(); }, answers, maxTicks, label });
         if (!r.ok) fail(`${label} dialog (npc ${type} ${npc(bot, type) ? 'visible' : 'NOT visible'}; near: ${Array.from(bot.npcIndices.slice(0, bot.npcCount), i => bot.npcs[i]).filter(Boolean).map(n => n!.typeId).slice(0, 12).join(',')})`);
@@ -115,7 +138,7 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         if (inTrunk() !== enter) fail(`tree door ${enter ? 'in' : 'out'}`);
     };
     const trunkTo = async (level: number) => {
-        // 285c (qyt05: the retry after 'invasion plans' resumed in Glough's house L1 and walked for the trunk ladder on L1: 'walk
+        // (the retry after 'invasion plans' resumed in Glough's house L1 and walked for the trunk ladder on L1: 'walk
         // trunk-ladder-L1', ROUTE STOPPED): down his ladder first. GT_GLOUGH_LEAVE=0 = as before.
         if (process.env.GT_GLOUGH_LEAVE !== '0' && bot.minusedlevel === 1 && cheb(bot.tile(), GLOUGH_AT) <= 8) await ladder(1746, { x: 2476, z: 3463 }, 1, 1, 0, 'glough-down');
         if (bot.minusedlevel === 0 && !inTrunk()) await trunkDoor(true);
@@ -167,25 +190,19 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         at(label);
     };
     const toStronghold = () => opTree(VILLAGE_TREE, [/^Where can I go\?$/, /^Gnome stronghold\.$/], STRONGHOLD_AT, 'tree-stronghold');
-    // session 11 (so the route may retry it): on a retry with no startAt, the stage the JOURNAL shows (grandtree_journal.rs2,
+    // (so the route may retry it): on a retry with no startAt, the stage the JOURNAL shows (grandtree_journal.rs2,
     // latest first). 'roots' with 'searching' = Narnode already sent us to the roots (skip his talk); 'arrest' = Glough's journal
     // found (in the jail: Charlie runs the release scene). GT_RESUME=0 = from the top as before.
     let searching = false, jStage: string | undefined;
     if (!o.startAt && isResuming(bot) && process.env.GT_RESUME !== '0') {
         if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
-        // session 11 fix 382c (qx295m attempt 3: the read came back UNREADABLE (9 t, inside a 223 s server stall) -> 'start' ->
+        // (a sim run attempt 3: the read came back UNREADABLE (9 t, inside a 223 s server stall) -> 'start' ->
         // toStronghold walked for the village tree from the trunk top L3: 0 tiles, ROUTE STOPPED): quest items held = a 'start'
         // is suspect: read once more. GT_JOURNAL_REREAD=0 = one read as before.
         const held382 = process.env.GT_JOURNAL_REREAD !== '0' && bot.count(o2('grandtree_translationbook')) + bot.count(o2('grandtree_journal')) > 0;
         for (let k = 0; k < (held382 ? 2 : 1) && (k === 0 || jStage === 'start'); k++) {
         if (k > 0) await bot.tick(2);
-        jStage = await journalStage<string>(bot, 'grandtree', [
-            [/QUEST COMPLETE/i, 'done'], [/hidden amongst the\s+Grand Tree's roots/i, 'search'], [/He should be in these caves/i, 'roots'],
-            [/investigate what's behind the\s+trap door/i, 'demon'], [/gave me some\s+twigs|talk to the King and see what he says/i, 'twigs'],
-            [/ask\s+Anita\s+for the\s+keys/i, 'evidence'], [/foreman had\. I need to find\s+more proof of Glough's plans\.$/i, 'lumber'],
-            [/told me to use the\s+glider/i, 'glider'], [/found\s+Glough's journal\s+in his tree house/i, 'arrest'],
-            [/Daconia rocks are killing the Grand tree/i, 'relay'], [/translate|bark sample/i, 'hazel'],
-        ], 'start', s2 => log(bot, t0, k ? `382c re-read: ${s2}` : s2));
+        jStage = await journalStage<string>(bot, 'grandtree', gtJournalTable(process.env.GT_STAGE_SPLIT !== '0'), 'start', s2 => log(bot, t0, k ? `re-read: ${s2}` : s2));
         }
         if (jStage === 'done') return { ...m, ok: true, resumed: true };
         if (jStage === 'search') { searching = true; jStage = 'roots'; }
@@ -194,7 +211,7 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         log(bot, t0, `resume at stage '${jStage}'${searching ? ' (searching the roots)' : ''}`);
     }
     const stage = o.startAt ?? jStage ?? 'start';
-    const order = ['start', 'hazel', 'relay', 'arrest', 'glider', 'return', 'evidence', 'twigs', 'demon', 'roots'];
+    const order = ['start', 'hazel', 'relay', 'prisoner', 'charlie', 'cupboard', 'arrest', 'glider', 'return', 'evidence', 'twigs', 'demon', 'roots'];
     const from = (s: string) => order.indexOf(stage) <= order.indexOf(s);
     if (from('start')) {
         await toStronghold();
@@ -222,11 +239,21 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         await talkTo(NARNODE, NARNODE_AT, 0, relay, () => !inDialog(bot), 'narnode-relay');
         await toGloughHouse();
         await talkTo(GLOUGH, GLOUGH_AT, 1, [], () => !inDialog(bot), 'glough-1');
+    }
+    if (from('prisoner')) {   // spoken_glough: Narnode sets found_prisoner (king_narnode.rs2:156-164)
         await toNarnode();
         await talkTo(NARNODE, NARNODE_AT, 0, [], () => !inDialog(bot), 'narnode-prisoner');
+    }
+    if (from('charlie')) {    // found_prisoner: Charlie at the trunk top sets spoken_prisoner (charlie.rs2:50)
         await trunkTo(3);
         await talkTo(CHARLIE, JAIL_OUT, 3, [], () => !inDialog(bot), 'charlie-1');
+    }
+    if (from('cupboard')) {   // spoken_prisoner: Glough's cupboard -> found_journal (quest_grandtree.rs2:96-107)
         await toGloughHouse();
+        // gt-glough-stage: the search needs a FREE slot (inv_freespace = 0: "You don't have enough space to hold the journal.",
+        // no item, no varp; quest_grandtree.rs2:100-102). A pack filled to 28 around Narnode's 2 (Hazelmere's scroll replaces
+        // the bark, the translation book stays) reaches the cupboard full: 4 searches, fail('journal'). Logs / sharks over 6 first.
+        if (!bot.count(o2('grandtree_journal'))) await makeRoom(1, 'the cupboard');
         // Glough's cupboard: open (2434) then search (2435, dynamic)
         await walk({ x: 2477, z: 3465 }, 'cupboard', 1, 1);
         for (let k = 0; k < 4 && !bot.count(o2('grandtree_journal')); k++) {
@@ -235,20 +262,20 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
             bot.queueFlush(); await bot.until(() => bot.count(o2('grandtree_journal')) > 0 || (!open && bot.liveLocs.get(`1,${CUPBOARD.x},${CUPBOARD.z}`) === 2435), 10);
             await drive(bot, () => !inDialog(bot), [/.*/], 6);
         }
-        if (!bot.count(o2('grandtree_journal'))) fail('journal');
+        if (!bot.count(o2('grandtree_journal'))) fail(`journal (cupboard; free ${bot.free()})`);
         at('journal');
     }
     if (from('arrest')) {
         // Glough: arrest -> jail -> Charlie -> Narnode frees you (scripted, ~20 ticks of cutscene)
         // a resume IN the jail (3_38_54_32_40 = 2464,3496 L3, the scene cut by a drop): Charlie's talk runs it (charlie.rs2:24-31,65-83)
         const inJail = () => bot.minusedlevel === 3 && bot.tile().x === 2464 && bot.tile().z === 3496;
-        // session 11 fix 382 (qx295m: a 1012 drop inside the release scene, after charlie.rs2:81 p_teleport(2465,3496) but before
+        // (a 1012 drop inside the release scene, after charlie.rs2:81 p_teleport(2465,3496) but before
         // king_narnode.rs2:423 %grandtree = released_prison, left the quest at found_journal OUTSIDE the cell: the pilot offered only
         // "What's Gnome Air?.." (160 t), then every retry walked cross-level from the trunk top (2465,3501 L3; trunk ladders/doors
         // are not in the planners, G2) = travel 0 tiles in 900 t, ROUTE STOPPED).
         // (a) out of the trunk + up Glough's ladder before his talk. GT_ARREST_TRUNK=0 = as before.
         // (b) a reconnect inside the scene: re-read the journal, still 'arrest' -> arrest once more. GT_ARREST_RECHECK=0 = as before.
-        // TEST 382 (GT_DROP_TEST_382=1): close our socket once on the first scene page after the cell-door teleport (the qx295 cut).
+        // TEST 382 (GT_DROP_TEST_SCENE=1): close our socket once on the first scene page after the cell-door teleport (the sim run cut).
         const acct382 = String((bot as any).loginUser ?? '').toLowerCase();
         const arrest = async (again: boolean): Promise<boolean> => {
             const rc0 = reconnectsOf(acct382);
@@ -263,8 +290,8 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
             while (quiet < 8 && bot.tickCount < end) {
                 if (inDialog(bot)) {
                     quiet = 0; bot.resumeDialogPage(); bot.queueFlush();
-                    if (process.env.GT_DROP_TEST_382 === '1' && !(globalThis as any).__gt382 && bot.minusedlevel === 3 && !inJail()) {
-                        (globalThis as any).__gt382 = 1; log(bot, t0, 'TEST 382: closing the socket in the release scene');
+                    if (process.env.GT_DROP_TEST_SCENE === '1' && !(globalThis as any).__gt382 && bot.minusedlevel === 3 && !inJail()) {
+                        (globalThis as any).__gt382 = 1; log(bot, t0, 'TEST: closing the socket in the release scene');
                         try { (bot as any).stream?.socket?.close?.(); } catch { /* gone */ }
                     }
                 } else quiet++;
@@ -273,17 +300,17 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
             return reconnectsOf(acct382) !== rc0;
         };
         if (await arrest(false) && process.env.GT_ARREST_RECHECK !== '0') {
-            const js = await journalStage<string>(bot, 'grandtree', [[/told me to use the\s+glider/i, 'glider'], [/found\s+Glough's journal\s+in his tree house/i, 'arrest']], 'glider', s2 => log(bot, t0, `382b: ${s2}`));
-            if (js === 'arrest') { log(bot, t0, `382b: release scene cut by a reconnect (found_journal at ${JSON.stringify(bot.tile())} L${bot.minusedlevel}): arrest again`); await arrest(true); }
+            const js = await journalStage<string>(bot, 'grandtree', [[/told me to use the\s+glider/i, 'glider'], [/found\s+Glough's journal\s+in his tree house/i, 'arrest']], 'glider', s2 => log(bot, t0, `${s2}`));
+            if (js === 'arrest') { log(bot, t0, `release scene cut by a reconnect (found_journal at ${JSON.stringify(bot.tile())} L${bot.minusedlevel}): arrest again`); await arrest(true); }
         }
         at('released');
     }
     if (from('glider')) {
-        // 285b (qx32m: the foreman failed in his office, the retry resumed at 'glider' and walked for the tree trunk from Karamja:
+        // (the foreman failed in his office, the retry resumed at 'glider' and walked for the tree trunk from Karamja:
         // 'no route (island)', ROUTE STOPPED): a 'glider' resume already on Karamja skips the trunk + glider and carries on at the
         // shipyard gate (skipped too once inside). GT_KARAMJA_RESUME=0 = as before.
         const onKaramja = bot.minusedlevel === 0 && bot.tile().x > 2800 && bot.tile().z < 3300;
-        if (stage === 'glider' && onKaramja && process.env.GT_KARAMJA_RESUME !== '0') log(bot, t0, `285b: resume on Karamja at ${JSON.stringify(bot.tile())}: no glider`);
+        if (stage === 'glider' && onKaramja && process.env.GT_KARAMJA_RESUME !== '0') log(bot, t0, `resume on Karamja at ${JSON.stringify(bot.tile())}: no glider`);
         else {
         await trunkTo(3);
         await talkTo(PILOT, PILOT_AT, 3, [/^Take me to Karamja please!$/], () => bot.tile().x > 2800 && !inDialog(bot), 'glider', 160);
@@ -298,7 +325,7 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         if (bot.tile().x < 2945) fail('shipyard gate');
         at('shipyard');
         }
-        // 285a (qx32m CONFIRMED by fork qyt02 + GT_DEBUG trace: the whole interrogation ran and was answered right, then the
+        // (a sim run CONFIRMED by a sim run + GT_DEBUG trace: the whole interrogation ran and was answered right, then the
         // dialog closed with no order: the pack was 28/28 (5 spare logs from a TGV retry's re-supply + the quest's scroll, book,
         // journal) and foreman.rs2 says "It seems you can't carry anymore" and returns): free a slot before the talk (logs have
         // no use here, then sharks over 6 / restores over 3, then a shark), and a 2nd round after a talk that ended orderless.
@@ -312,7 +339,7 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
             try {
                 await talkTo(FOREMAN, FOREMAN_AT, 0, [/^Sadly his wife is no longer with us!$/, /^He loves worm holes\.$/, /^Anita\.$/], () => (ORDER() && !inDialog(bot)) || roundOver(), 'foreman', 200);
                 if (!ORDER()) throw new Error('foreman: dialog over, no order');
-            } catch (e) { if (!slotFix || k === 1) throw e; log(bot, t0, `285a: foreman round ${k + 1} without the order (free ${bot.free()}): again`); }
+            } catch (e) { if (!slotFix || k === 1) throw e; log(bot, t0, `foreman round ${k + 1} without the order (free ${bot.free()}): again`); }
         }
     }
     if (from('return')) {
@@ -333,7 +360,7 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         await ladder(1744, { x: 2389, z: 3513 }, 1, 1, 0, 'anita-down');
         await toGloughHouse();
         await walk({ x: 2481, z: 3462 }, 'chest', 1, 1);
-        if (!bot.count(o2('grandtree_invasionplans'))) await makeRoom(1, 'the chest');   // 285a (qyt05/qyt06: 'invasion plans' on 28/28)
+        if (!bot.count(o2('grandtree_invasionplans'))) await makeRoom(1, 'the chest');   // ('invasion plans' on 28/28)
         for (let k = 0; k < 3 && !bot.count(o2('grandtree_invasionplans')); k++) {
             useOnLocGo(bot, 'grandtree_gloughskey', locAt(2436, CHEST.x, CHEST.z, 1)); bot.queueFlush();
             await bot.until(() => bot.count(o2('grandtree_invasionplans')) > 0, 10);
@@ -345,14 +372,14 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
     if (from('twigs')) {
         // Narnode hands over 4 twigs: a chained run (TGV food left over) can arrive with 1 free slot (TGd sim lane).
         // Make room from the surplus food, keeping 6 sharks + 3 restores for the demon.
-        await makeRoom(4, 'the twigs', false);   // 285a: logs first (the drop below never counted them); keeps 6 sharks
+        await makeRoom(4, 'the twigs', false);   // logs first (the drop below never counted them); keeps 6 sharks
         const SH = o2('shark');
         const spare = (o: number, keep: number) => bot.inv().filter(x => x.obj === o).slice(keep);
         const drop = [...spare(SH, 6), ...POTS.flatMap(p => bot.inv().filter(x => x.obj === p)).slice(3)].slice(0, Math.max(0, 4 - bot.free()));
         if (drop.length) { bot.burst(drop.map(x => () => bot.dropItem(x.obj, x.slot))); await bot.until(() => bot.free() >= 4, 6); }
         await toNarnode();
         await talkTo(NARNODE, NARNODE_AT, 0, [], () => bot.count(o2('grandtree_twigt')) > 0 && !inDialog(bot), 'narnode-twigs');
-        // session 11 fix 369b GT_AGI_FAST (qx202m: agility 1 after Tourist Trap's picks both went to Thieving; 3 refused
+        // GT_AGI_FAST (agility 1 after Tourist Trap's picks both went to Thieving; 3 refused
         // clicks + the mesbox per attempt (quest_grandtree.rs2:23-28), 2 attempts, STOP): below 25 the tree always refuses:
         // fail at once and say the level. GT_AGI_FAST=0 reverts.
         if (process.env.GT_AGI_FAST !== '0' && bot.stat('agility').level < 25) fail(`climb tree: agility ${bot.stat('agility').level} < 25 (Tourist Trap picks?)`);
@@ -367,79 +394,153 @@ export async function grandTreeLeg(bot: SpeedBot, o: { verbose?: boolean; startA
         await drive(bot, () => !inDialog(bot), [/.*/], 6);
         at('pillars');
     }
-    if (from('demon')) {
-        // 322 (qx91m: Glough's cutscene started (npc 671 came) but was cut before npc_add(blackdemon) (glough.rs2:92-119); no
+    // fix gt-resume (live: The Grand Tree try 2, a relaunch at 'demon' (journal: unlocked_trapdoor) stood at the
+    // Stronghold gate and op'd the L2 trapdoor from (2475,3452) L0: 'trapdoor' in 165 t). The top of Glough's tree (L2, the
+    // trapdoor) from anywhere: out of the roots cave by the cellar ladder, up his house ladder, then the tree (agility 25).
+    // A no-op right after the pillars (the fresh path). GT_TREETOP=0 = the trapdoor from wherever the bot stands, as before.
+    const toTreeTop = async (label: string) => {
+        if (process.env.GT_TREETOP === '0' || (bot.minusedlevel === 2 && cheb(bot.tile(), TRAPDOOR) <= 6)) return;
+        log(bot, t0, `gt-resume: to the trapdoor (${label}) from ${JSON.stringify(bot.tile())} L${bot.minusedlevel}`);
+        if (bot.tile().z > 6400) {
+            await walk({ x: 2463, z: 9896 }, 'cellar-ladder', 1);
+            for (let k = 0; k < 4 && bot.tile().z > 6400; k++) { opLocGo(bot, locAt(1755, 2463, 9897), 1); bot.queueFlush(); await bot.until(() => bot.tile().z < 6400, 12); dismiss(bot); }
+            if (bot.tile().z > 6400) fail(`cellar ladder (${label})`);
+        }
+        await toGloughHouse();
+        await walk({ x: 2483, z: 3464 }, 'climb', 1, 1);
+        for (let k = 0; k < 3 && bot.minusedlevel === 1; k++) { opLocGo(bot, locAt(2447, CLIMB.x, CLIMB.z, 1), 1); bot.queueFlush(); await bot.until(() => bot.minusedlevel === 2, 12); }
+        if (bot.minusedlevel !== 2) fail(`climb tree (agility 25, ${label})`);
+    };
+    const throughTrapdoor = async () => {
+        for (let k = 0; k < 3 && bot.tile().z < 6400; k++) { opLocGo(bot, locAt(2444, TRAPDOOR.x, TRAPDOOR.z, 2), 1); bot.queueFlush(); await bot.until(() => bot.tile().z > 6400, 12); }
+        if (bot.tile().z < 6400) fail('trapdoor');
+    };
+    // the journal says the demon is dead (defeated_black_demon / searching / complete) or still alive (unlocked_trapdoor)
+    const demonDeadByJournal = async (why: string): Promise<boolean | undefined> => {
+        const js = await journalStage<string>(bot, 'grandtree', [[/QUEST COMPLETE/i, 'dead'], [/hidden amongst the\s+Grand Tree's roots/i, 'dead'],
+            [/He should be in these caves/i, 'dead'], [/investigate what's behind the\s+trap door/i, 'alive']], 'unknown', s2 => log(bot, t0, `${why}: ${s2}`));
+        return js === 'dead' ? true : js === 'alive' ? false : undefined;
+    };
+    const COMBAT_SK = ['attack', 'strength', 'defence', 'hitpoints', 'ranged', 'magic'];
+    const combatXp = () => COMBAT_SK.reduce((a, s) => a + bot.stat(s).xp, 0);
+    const demonFight = async () => {
+        // 322 (Glough's cutscene started (npc 671 came) but was cut before npc_add(blackdemon) (glough.rs2:92-119); no
         // demon ever came, 1,500 t x2 (the retry resumed in the cave and waited again), STOPPED). The cutscene only plays from
         // the L2 trapdoor (quest_grandtree.rs2:53-62, %grandtree still unlocked_trapdoor): no demon 80 t after landing -> out
         // by the cellar ladder (1755 at 2463,9897), up to L2 again, trapdoor again (max 2 more). GT_DEMON_RETRIGGER=0 reverts.
+        // fix gt-foreign: two players in the cave = two cutscenes. Another player's demon answers 'It's not after you...'
+        // (grandtree_black_demon.rs2:1-11: %npc_aggressive_player is another player), and a prayer click aimed at it cuts our own
+        // cutscene's chat, so our demon never comes. When the other one left, the old loop counted 'demon gone' as a kill and
+        // %grandtree stayed unlocked_trapdoor (no guard scene, no daconia rock). Now: (a) a demon already in view in the first 10 t after
+        // landing is someone else's (ours comes after Glough's 17-tile walk + 5 chats), (b) one that answers 'not after you' is
+        // someone else's, (c) neither is prayed at or attacked, (d) 'demon gone' counts as a kill only with combat xp gained or the
+        // journal past the trap door, else the trapdoor again. GT_FOREIGN_DEMON=0 = as before.
+        const foreignOn = process.env.GT_FOREIGN_DEMON !== '0';
         let killed = false, demonTestDone = false;
         for (let attempt = 0; attempt < 3 && !killed; attempt++) {
-        if (attempt > 0) {
-            log(bot, t0, `322 demon: none came (attempt ${attempt}): out by the cellar ladder, trapdoor again`);
-            if (bot.tile().z > 6400) {
-                await walk({ x: 2463, z: 9896 }, 'cellar-ladder', 1);
-                for (let k = 0; k < 4 && bot.tile().z > 6400; k++) { opLocGo(bot, locAt(1755, 2463, 9897), 1); bot.queueFlush(); await bot.until(() => bot.tile().z < 6400, 12); dismiss(bot); }
-                if (bot.tile().z > 6400) fail('cellar ladder (demon retrigger)');
-            }
-            await toGloughHouse();
-            await walk({ x: 2483, z: 3464 }, 'climb', 1, 1);
-            for (let k = 0; k < 3 && bot.minusedlevel === 1; k++) { opLocGo(bot, locAt(2447, CLIMB.x, CLIMB.z, 1), 1); bot.queueFlush(); await bot.until(() => bot.minusedlevel === 2, 12); }
-            if (bot.minusedlevel !== 2) fail('climb tree (agility 25, demon retrigger)');
+        if (attempt > 0) log(bot, t0, `demon: none came / not ours (attempt ${attempt}): out by the cellar ladder, trapdoor again`);
+        if (attempt > 0 && bot.tile().z > 6400) {
+            await walk({ x: 2463, z: 9896 }, 'cellar-ladder', 1);
+            for (let k = 0; k < 4 && bot.tile().z > 6400; k++) { opLocGo(bot, locAt(1755, 2463, 9897), 1); bot.queueFlush(); await bot.until(() => bot.tile().z < 6400, 12); dismiss(bot); }
+            if (bot.tile().z > 6400) fail('cellar ladder (demon retrigger)');
         }
-        for (let k = 0; k < 3 && bot.tile().z < 6400; k++) { opLocGo(bot, locAt(2444, TRAPDOOR.x, TRAPDOOR.z, 2), 1); bot.queueFlush(); await bot.until(() => bot.tile().z > 6400, 12); }
-        if (bot.tile().z < 6400) fail('trapdoor');
+        await toTreeTop(attempt > 0 ? 'demon retrigger' : 'demon');
+        await throughTrapdoor();
         at('trapdoor');
         const stopEat = startEatWatch(bot, Math.max(12, Math.floor(bot.stat('hitpoints').level * 0.45)));
-        const landed = bot.tickCount, retrigger = process.env.GT_DEMON_RETRIGGER !== '0';
-        let lastOp = -99, lastPot = -99, firstSeen = -1, seenDemon = false; const end = bot.tickCount + 1500;
+        const landed = bot.tickCount, retrigger = process.env.GT_DEMON_RETRIGGER !== '0', xp0 = combatXp();
+        const foreign = new Set<number>();
+        const notAfter = () => bot.getChat({ types: [0], limit: 0, includeSelf: true }).filter((c: any) => c.tick >= landed && /not after you/i.test(c.text)).length;
+        let naf0 = foreignOn ? notAfter() : 0, lastTarget = -1;
+        let lastOp = -99, lastPot = -99, firstSeen = -1, seenDemon = false, gone = false; const end = bot.tickCount + 1500;
         try {
             while (bot.tickCount < end) {
                 if (retrigger && !seenDemon && bot.tickCount - landed >= 80 && !inDialog(bot)) break;
+                if (foreignOn) {
+                    const vis = npcsOf(bot, DEMON);
+                    if (bot.tickCount - landed <= 10) for (const n of vis) if (!foreign.has(n.idx)) { foreign.add(n.idx); log(bot, t0, `gt-foreign: demon idx ${n.idx} at ${n.x},${n.z} already here on landing: someone else's`); }
+                    const naf = notAfter();
+                    if (naf > naf0) {
+                        naf0 = naf;
+                        if (lastTarget >= 0) { foreign.add(lastTarget); log(bot, t0, `gt-foreign: demon idx ${lastTarget} says 'not after you': someone else's`); }
+                        lastTarget = -1; firstSeen = -1; seenDemon = false;
+                        if (bot.isPrayerActive('protectfrommelee')) { bot.deactivatePrayer('protectfrommelee'); bot.queueFlush(); }
+                    }
+                    for (const i of [...foreign]) if (!vis.some(n => n.idx === i)) foreign.delete(i);   // gone: the idx may be reused
+                }
                 // 322 TEST: GT_DEMON_TEST=1 closes Glough's first chat on the first landing (cuts the cutscene before the demon)
-                if (process.env.GT_DEMON_TEST === '1' && attempt === 0 && inDialog(bot) && !demonTestDone) { demonTestDone = true; log(bot, t0, '322 TEST: closing the cutscene chat'); bot.closeModal(); bot.activatePrayer('protectfrommelee'); bot.queueFlush(); await bot.tick(1); continue; }
+                if (process.env.GT_DEMON_TEST === '1' && attempt === 0 && inDialog(bot) && !demonTestDone) { demonTestDone = true; log(bot, t0, 'TEST: closing the cutscene chat'); bot.closeModal(); bot.activatePrayer('protectfrommelee'); bot.queueFlush(); await bot.tick(1); continue; }
                 if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); }
                 if (seenDemon && bot.stat('prayer').cur < 10 && bot.tickCount - lastPot > 3) {
                     const pot = bot.inv().find(x => POTS.includes(x.obj));
                     if (pot) { bot.opHeld1(pot.obj, pot.slot); bot.queueFlush(); lastPot = bot.tickCount; }
                 }
-                const d = npc(bot, DEMON);
+                const d = foreignOn ? (npcsOf(bot, DEMON).find(n => !foreign.has(n.idx)) ?? null) : npc(bot, DEMON);
                 // prayer clicks close the cutscene's chat and abort it before the demon spawns (G12-G14): pray only once it is here
                 // ...and the cutscene still has p_delays after the demon appears (npc_retaliate comes last): a click before that
                 // can cut it, leaving a demon that is 'not after you' and cannot be attacked (G20). Wait ~12 ticks after it shows.
                 if (d && firstSeen < 0) firstSeen = bot.tickCount;
                 const engaged = d !== null && bot.tickCount - firstSeen >= 12;
                 if (engaged && bot.stat('prayer').cur > 0 && !bot.isPrayerActive('protectfrommelee')) bot.activatePrayer('protectfrommelee');
-                if (o.verbose && (bot.tickCount - t0) % 25 === 0) log(bot, t0, `demon loop: demon ${d ? `${d.x},${d.z} d${d.d}` : 'none'} npcs ${npcsOf(bot, ALLNPC).map(n => `${n.type}@${n.x},${n.z}`).slice(0, 8).join(' ')} hp ${bot.stat('hitpoints').cur} pray ${bot.stat('prayer').cur}`);
-                if (d) { seenDemon = true; if (engaged && bot.tickCount - lastOp > 6) { bot.opNpc(d.idx, 2); bot.queueFlush(); lastOp = bot.tickCount; } }
-                else if (seenDemon) { killed = true; break; }
+                if (o.verbose && (bot.tickCount - t0) % 25 === 0) log(bot, t0, `demon loop: demon ${d ? `${d.x},${d.z} d${d.d}` : 'none'}${foreign.size ? ` (+${foreign.size} not ours)` : ''} npcs ${npcsOf(bot, ALLNPC).map(n => `${n.type}@${n.x},${n.z}`).slice(0, 8).join(' ')} hp ${bot.stat('hitpoints').cur} pray ${bot.stat('prayer').cur}`);
+                if (d) { seenDemon = true; if (engaged && bot.tickCount - lastOp > 6) { bot.opNpc(d.idx, 2); bot.queueFlush(); lastOp = bot.tickCount; lastTarget = d.idx; } }
+                else if (seenDemon) { gone = true; break; }
                 await bot.tick(1);
             }
         } finally { stopEat(); bot.deactivatePrayer('protectfrommelee'); bot.queueFlush(); }
+        if (gone) {
+            if (!foreignOn || combatXp() > xp0) killed = true;
+            else {
+                const dead = await demonDeadByJournal('gt-foreign: demon gone without our combat xp');
+                killed = dead === true;
+                if (!killed) log(bot, t0, `gt-foreign: the demon left but %grandtree is not past it (${dead === false ? 'journal: trap door' : 'journal unreadable'}): trapdoor again`);
+            }
+            if (!killed) continue;
+        }
         if (!killed && (seenDemon || !retrigger)) break;
         }
         if (!killed) fail('black demon');
         at('demon');
-    }
+    };
+    if (from('demon')) await demonFight();
     if (from('roots')) {
-        if (!searching) {
-        // session 11 fix 396b (qx348m: an engine restart mid-talk; after the reconnect talkTo saw no chat, the guard scene never came
+        // fix gt-resume: a 'roots' resume above ground (a relaunch from the Stronghold gate) goes down through Glough's trapdoor
+        // (past unlocked_trapdoor it only teleports: quest_grandtree.rs2:53-62); a walk to Narnode's cave tile has no route
+        if (bot.tile().z < 6400 && process.env.GT_TREETOP !== '0') { await toTreeTop('roots'); await throughTrapdoor(); }
+        // (an engine restart mid-talk; after the reconnect talkTo saw no chat, the guard scene never came
         // (guard +14 t; 22/22 other runs +2 t), %grandtree stayed 'demon defeated', 3 root tours found nothing: 'daconia rock' after
         // ~1000 t). No guard chat within 14 t = the scene did not run: talk to Narnode once more.
-        // GT_396B=0 = one talk as before; GT_396B_TEST=1 skips the first talk (= the qx348 state)
-        for (let k = 0; k < (process.env.GT_396B === '0' ? 1 : 2); k++) {
-        if (k === 0 && process.env.GT_396B_TEST === '1') log(bot, t0, '396b TEST: skipping the first Narnode talk');
-        else await talkTo(NARNODE, NARNODE_UNDER, 0, [], () => !inDialog(bot), 'narnode-roots', 160);
-        // king_narnode.rs2: if_close, p_delay(6), then the guard's two lines set %grandtree = searching + the random root.
-        // Walking away closes that chat and aborts it (G16: all 15 roots empty). Stand still until it has played out.
-        if (await bot.until(() => inDialog(bot), 14)) { await drive(bot, () => !inDialog(bot), [/.*/], 30); break; }
-        if (process.env.GT_396B !== '0') log(bot, t0, `396b: no guard scene within 14 t of the Narnode talk (try ${k + 1})`);
+        // GT_GUARD_SCENE=0 = one talk as before; GT_GUARD_SCENE_TEST=1 skips the first talk (= the sim run state)
+        const narnodeRoots = async (): Promise<boolean> => {
+            for (let k = 0; k < (process.env.GT_GUARD_SCENE === '0' ? 1 : 2); k++) {
+                if (k === 0 && process.env.GT_GUARD_SCENE_TEST === '1') log(bot, t0, 'TEST: skipping the first Narnode talk');
+                else await talkTo(NARNODE, NARNODE_UNDER, 0, [], () => !inDialog(bot), 'narnode-roots', 160);
+                // king_narnode.rs2: if_close, p_delay(6), then the guard's two lines set %grandtree = searching + the random root.
+                // Walking away closes that chat and aborts it (G16: all 15 roots empty). Stand still until it has played out.
+                if (await bot.until(() => inDialog(bot), 14)) { await drive(bot, () => !inDialog(bot), [/.*/], 30); return true; }
+                if (process.env.GT_GUARD_SCENE !== '0') log(bot, t0, `no guard scene within 14 t of the Narnode talk (try ${k + 1})`);
+            }
+            return false;
+        };
+        if (!searching) {
+        // fix gt-foreign (live: try 1): no guard scene twice = maybe the demon is NOT dead (%grandtree still unlocked_trapdoor:
+        // Narnode has nothing to say, no root holds a rock): ask the journal; trap door -> fight the demon, then Narnode again
+        if (!(await narnodeRoots()) && process.env.GT_FOREIGN_DEMON !== '0' && (await demonDeadByJournal('gt-foreign: no guard scene')) === false) {
+            log(bot, t0, 'gt-foreign: the journal still says trap door: the demon first');
+            await demonFight();
+            await narnodeRoots();
         }
         at('guard');
         }
         // nearest-first tour of the 15 roots until the Daconia rock turns up
-        // route runner: one 15-root tour came back empty (sim qre5m 'daconia rock'): up to 3 tours
+        // route runner: one 15-root tour came back empty (sim a sim run 'daconia rock'): up to 3 tours
         let left = [...ROOTS]; let tours = 1;
-        while (!bot.count(o2('grandtree_daconiarock')) && (left.length || (tours < 3 && (left = [...ROOTS], ++tours)))) {
+        while (!bot.count(o2('grandtree_daconiarock')) && (left.length || tours < 3)) {
+            if (!left.length) {   // all roots empty: a reconnect may have cut the guard scene that hides the rock, so talk to Narnode again
+                left = [...ROOTS]; tours++;
+                if (o.verbose) log(bot, t0, `no Daconia rock in any root: Narnode again, tour ${tours}`);
+                await narnodeRoots();
+            }
             left.sort((a, b) => cheb(a, bot.tile()) - cheb(b, bot.tile()));
             const r = left.shift()!;
             // roots are static locs largeroot_gnome (1985) / largeroot2_gnome (1986) (G15: liveLocs only holds changed locs)

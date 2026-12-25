@@ -58,7 +58,7 @@ export const SUPPLY: Item[] = [
 const ARTHUR = 251, GAWAIN = 240, LANCELOT = 239, MORDRED = 247, CANDLE = 562, LADY = 250;
 const ARTHUR_AT = { x: 2764, z: 3513 }, GAWAIN_AT = { x: 2763, z: 3506 }, LANCELOT_AT = { x: 2759, z: 3515 };
 const SYMBOL = { x: 2780, z: 3515 };
-/** session 10 resume: the quest JOURNAL (quest_arthur/scripts/arthur_journal.rs2) -> %arthur, first match wins (latest first) */
+/** resume: the quest JOURNAL (quest_arthur/scripts/arthur_journal.rs2) -> %arthur, first match wins (latest first) */
 const AR_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 7], [/speak to\s+King Arthur\s+to\s+claim/i, 6], [/free\s+Merlin\s+by using\s+Excalibur/i, 5],
     [/Morgan Le Faye told me/i, 4], [/delivery by sea/i, 3], [/Gawain\s+think/i, 2], [/ask the\s+other Knights/i, 1],
@@ -70,7 +70,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
     return runQuest(bot, QUEST, async st0 => {
         await nav();
         const st = { ...st0, at: (k: string) => { st0.at(k); failHook(`merlin:${k}`); } };
-        // session 10: on a retry, resume at the stage the journal shows (MER_RESUME=0 = always from the top); stage 4's
+        // on a retry, resume at the stage the journal shows (MER_RESUME=0 = always from the top); stage 4's
         // parts by observables: the altar words (journal line), the lit candle / Excalibur (held)
         let ms = 0, altarDone = false;
         if (isResuming(bot) && process.env.MER_RESUME !== '0') {
@@ -112,20 +112,20 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         if (!(await opLocUntil(bot, crate, 2, () => inDialog(bot), { maxTicks: 200, every: 8 }))) fail(bot, 'crate');
         if (!(await chat(bot, [/^Yes\.?$/], () => inKeep() && !inDialog(bot), { label: 'crate', maxTicks: 60 }))) fail(bot, 'crate ride');
         } else {
-        // fix 302 (CONFIRMED qx55m: ws 1006 drop 'connection lost ... at (2778,9839)' = the crate hold, mid-ride; the ride's
+        // (CONFIRMED a sim run: ws 1006 drop 'connection lost ... at (2778,9839)' = the crate hold, mid-ride; the ride's
         // mesbox script (quest_arthur.rs2:2-35) died with the session, the bot was re-attached in the hold, chat() saw no
         // dialog -> 'crate ride', the route retry teleported out and walked back to Catherby): the forward ride in rounds
         // like the return ride. Stranded in the hold (z > 6400) -> the wall's Climb-out (loc 65, :1,68-77) puts us at
         // %arhein_crate_coord: Catherby if the ride broke (set at :12, keep only at :33) -> crate again; keep -> done.
-        // Climb-out unanswered (sim qza10) -> Camelot teleport, walk to the crate again (6 rounds). MER_CRATE_ROUNDS=0 reverts. TEST MER_CRATE_TEST=1: close the ride's dialog once in the hold (kills its script).
+        // Climb-out unanswered (sim a sim run) -> Camelot teleport, walk to the crate again (6 rounds). MER_CRATE_ROUNDS=0 reverts. TEST MER_CRATE_TEST=1: close the ride's dialog once in the hold (kills its script).
         let tested = process.env.MER_CRATE_TEST !== '1';
         for (let k = 0; k < 6 && !(inKeep() && !inDialog(bot)); k++) {
-            if (k > 0) console.log(`[arthur] crate ride: round ${k + 1} from ${JSON.stringify(bot.pos())} (fix 302)`);
+            if (k > 0) console.log(`[arthur] crate ride: round ${k + 1} from ${JSON.stringify(bot.pos())}`);
             if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
             if (bot.tile().z > 6400) {
                 const wall = bot.nearestLoc(/^crate wall$/i, { radius: 4 });
-                // the Climb-out op went unanswered in the hold after a broken ride (qza10: 5 x 'dialog false', wall 65@2777,9838
-                // found); a Camelot teleport works there (the route retry in qx55m and qza08 did exactly that) -> crate again
+                // the Climb-out op went unanswered in the hold after a broken ride (5 x 'dialog false', wall 65@2777,9838
+                // found); a Camelot teleport works there (the route retry in sim runs did exactly that) -> crate again
                 const okW = wall ? await opLocUntil(bot, wall, 1, () => inDialog(bot), { maxTicks: 8 }) : false;
                 if (!okW) {
                     const tp = await tele(bot, 'camelot_teleport');
@@ -179,8 +179,9 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         // a knight's swing closes the crate dialog before the ride (probe-keepexit.ts: 3/10, we stay at (2778,3401)), so
         // retry. Inside the crate room (z > 6400) a broken ride is
         // left by the wall's Climb-out (loc 65 merlincrate_wall op1, quest_arthur.rs2:1,68-77).
-        // route runner: 4 tries all lost to knight swings (partner sim qre5p): 12
-        for (let k = 0; k < 12 && !(inCatherby() && !inDialog(bot)); k++) {
+        // route runner: 4 tries all lost to knight swings (partner sim a sim run): 12
+        for (let k = 0; k < 24 && !(inCatherby() && !inDialog(bot)); k++) {
+            if (k > 2) await bot.tick(k % 4);   // every try as long as the last = in step with his swing, every time: shift it
             if (k > 0) console.log(`[arthur] crate ride back: retry ${k} from ${JSON.stringify(bot.pos())}`);
             if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
             if (bot.tile().z > 6400) {
@@ -235,16 +236,21 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
         if (ms <= 4) {
         // 11. Camelot teleport -> magic symbol: drop the bat bones -> Thrantax
         bot.closeModal(); bot.queueFlush();
-        if (!(await tele(bot, 'camelot_teleport')).ok) fail(bot, 'camelot teleport');
+        if (cheb(bot.tile(), SYMBOL) > 120 && !(await tele(bot, 'camelot_teleport')).ok) fail(bot, 'camelot teleport');
+        // a reconnect cuts the talk with the spirit; the bones and the candle are still in the pack, so the drop starts it again
+        let bound = false;
+        t = bot.tickCount;
+        for (let round = 0; round < 3 && !bound; round++) {
         if (!(await walk(bot, SYMBOL, null, () => dead(bot), { near: 1, maxTicks: 120 }))) fail(bot, 'magic symbol');
         checkAlive(bot);
-        t = bot.tickCount;
         for (let k = 0; k < 4 && !inDialog(bot); k++) {
             const s = bot.slot('bat_bones'); if (s < 0) fail(bot, 'no bat bones');
             bot.dropItem(objId('bat_bones'), s); bot.queueFlush();
             await bot.until(() => inDialog(bot), 6);
         }
-        if (!(await chat(bot, [/^Snarthon Candtrick Termanto$/], () => heard(bot, /The deed is done/, t) && !inDialog(bot), { label: 'thrantax', maxTicks: 40 }))) fail(bot, 'Thrantax');
+        bound = await chat(bot, [/^Snarthon Candtrick Termanto$/], () => heard(bot, /The deed is done/, t) && !inDialog(bot), { label: 'thrantax', maxTicks: 40 });
+        }
+        if (!bound) fail(bot, 'Thrantax');
         st.at('bound');
         }
         if (ms <= 5) {

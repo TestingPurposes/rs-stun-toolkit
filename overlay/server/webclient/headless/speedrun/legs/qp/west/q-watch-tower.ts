@@ -147,8 +147,23 @@ async function toGround(bot: SpeedBot, log: (s: string) => void): Promise<void> 
     if (bot.minusedlevel === 2 && !(await opUntil(bot, 'ladder down', L.ladderDown2, 1, () => bot.minusedlevel === 1, { every: 5, max: 40 }))) fail(bot, 'watchtower ladder down');
     if (bot.minusedlevel === 1 && !(await opUntil(bot, 'ladder top', L.ladderTop1, 1, () => bot.minusedlevel === 0, { every: 5, max: 40 }))) fail(bot, 'watchtower ground ladder');
     // out of the tower's ground floor (its door is handled by walkTo)
+    const t1 = bot.tile();
     if (inBox(bot, 2538, 3105, 2556, 3118)) await bot.walkTo(2549, 3121, { maxTicks: 60, log: false });
-    log('down from the watchtower');
+    log(`down from the watchtower (ladder landing (${t1.x},${t1.z}) -> (${bot.tile().x},${bot.tile().z},L${bot.minusedlevel}))`);
+}
+/** WATCHTOWER-CRYSTALS (live handed back stuck at (2550,3112,L2)): the tower's upper floors, the real one
+ *  (L1/L2 in the tower box) or the completed copy (2_45_73, z 4600-4800). pocketOf only knows L0, so the pack's exits said 'out'. */
+export const towerUpper = (b: SpeedBot): boolean => b.minusedlevel >= 1 && (inTower(b) || (b.tile().z > 4600 && b.tile().z < 4800 && b.tile().x > 2880 && b.tile().x < 2990));
+/** down from any tower floor to the ground north of the rocks. Ladders (m39_48 / m45_73 loc scene, no quest gate going down):
+ *  copy L2 watchladderdown 2797 (2933,4711) and real L2 2797 (2549,3111) -> real L1 (2549,3112) (quest_itwatchtower.rs2:268-269);
+ *  real L1 laddertop 1746 (2544,3111) -> L0 on the climber's own tile (ladders.rs2:42-47); the ground floor's east wall gap
+ *  (2550,3114-3115) -> walk to (2549,3121). Throws on a failed op; true = on L0 out of the copy. (The copy's own L1 laddertop
+ *  (2928,4711) leads to the copy's sealed L0: never taken.) */
+export async function leaveTowerFloors(bot: SpeedBot, log: (s: string) => void): Promise<boolean> {
+    const inCopy = () => bot.tile().z > 4600 && bot.tile().z < 4800;
+    if (inCopy() && bot.minusedlevel === 2 && !(await opUntil(bot, 'copy ladder down', { id: 2797, x: 2933, z: 4711, level: 2 }, 1, () => bot.minusedlevel !== 2 || !inCopy(), { every: 5, max: 40 }))) fail(bot, 'tower copy: ladder down');
+    if (!inCopy()) await toGround(bot, log);
+    return bot.minusedlevel === 0 && !inCopy();
 }
 async function wizard(bot: SpeedBot, re: RegExp, answers: RegExp[], label: string, extra?: () => boolean): Promise<void> {
     if (!(await talkUntil(bot, N.wizard, re, answers, { maxTicks: 120, label, extra }))) fail(bot, `wizard: ${label}`);
@@ -187,6 +202,7 @@ const segStart: Seg = async (bot, log) => {
 const segNails: Seg = async (bot, log) => {
     if (has(bot, O.nails)) return;
     await toGround(bot, log);
+    if (bot.free() < 1) { const f = bot.inv().find(s => foodIds().includes(s.obj)); if (f) { bot.opHeld1(f.obj, f.slot); bot.queueFlush(); await bot.tick(2); } }   // newbot-main: a slot for the nails
     if (!(await opUntil(bot, 'nail bush', L.bush, 1, () => has(bot, O.nails), { every: 6, max: 120 }))) fail(bot, 'fingernails');
     log('fingernails');
 };
@@ -281,8 +297,25 @@ const segToban: Seg = async (bot, log) => {
         log(`rope spawn: ${bot.count('rope')}`);
     }
     if (!(await opUntil(bot, 'toban ladder', L.tobanLadder, 1, () => !onPlateau(bot), { every: 6, max: 60 }))) fail(bot, 'plateau ladder down');
-    if (!has(bot, 'deathrune')) await pickup(bot, 'deathrune', { x: 2500, z: 2967 }, 80);
+    // WATCHTOWER-LEG: the single spawn is shared by everybody; the old one-shot pickup failed silently and
+    // segMap failed on the ledge ('city guard map', live). runeSpawn waits for a respawn (WT_RUNE_WAIT=0: one try)
+    if (!has(bot, 'deathrune')) await runeSpawn(bot, log);
 };
+/** the death rune ground spawn below Toban's plateau: m39_46.jm2 OBJ "0 4 23: 560 1" = (2500,2967) (560 = deathrune). The city
+ *  guard takes ANY death rune (city_guard.rs2:47-57, %itwatchtower <= given_riddle). Walks there (outside Gu'Tanoth, on foot
+ *  from Yanille), waits up to WT_RUNE_WAIT tries x 15 t for a respawn. true = one held. */
+export const RUNE_SPAWN = { x: 2500, z: 2967 } as const;
+export async function runeSpawn(bot: SpeedBot, log: (s: string) => void): Promise<boolean> {
+    const id = objId('deathrune'), tries = Math.max(1, Number(process.env.WT_RUNE_WAIT ?? 8)), t0 = bot.tickCount;
+    for (let k = 0; k < tries && !has(bot, id); k++) {
+        if (cheb(bot.tile(), RUNE_SPAWN) > 1) await walk(bot, RUNE_SPAWN, 1, 'death rune spawn', 400);
+        const g = bot.findGroundItem(id, 6);
+        if (g) await pickup(bot, id, { x: g.x, z: g.z }, 40);
+        else if (k + 1 < tries) await bot.tick(15);
+    }
+    log(`death rune spawn: ${has(bot, id) ? 'picked up' : 'NONE'} (${bot.tickCount - t0} t)`);
+    return has(bot, id);
+}
 /** Og: the gold -> relic part 1 (automatic hand-in, og.rs2:44-54) */
 const segOg2: Seg = async (bot, log) => {
     if (has(bot, O.part1)) return;
@@ -329,6 +362,8 @@ const segGate2: Seg = async (bot, log) => {
 const segCake: Seg = async (bot, log) => {
     const east = () => inBox(bot, 2508, 3005, 2535, 3027);
     if (east()) return;
+    // WATCHTOWER-LEG: no rune = no map; never cross the battlement / chasm without one (fail in the west city, gate2 is free)
+    if (!has(bot, O.map) && !has(bot, 'deathrune') && process.env.WT_RUNE_GUARD !== '0') fail(bot, 'no death rune for the city guard: not crossing the battlement');
     if (!has(bot, O.cake)) {
         const counter = locAt(L.counter.id, L.counter.x, L.counter.z, 0);
         // the counter refuses (and the trader attacks) while trader2 is within 3 tiles of US (ogre_trader.rs2:26-30): steal
@@ -354,6 +389,7 @@ const segMap: Seg = async (bot, log) => {
     if (has(bot, O.map)) return;
     const ledge = () => inBox(bot, 2526, 3028, 2550, 3040);
     if (!ledge()) {
+        if (!has(bot, 'deathrune') && process.env.WT_RUNE_GUARD !== '0') fail(bot, 'no death rune for the city guard: not jumping the chasm');
         if (!(await opUntil(bot, 'chasm jump', L.jump1, 1, ledge, { stand: { x: 2531, z: 3026 }, answers: [/Okay, I'll pay it/i], every: 8, max: 80 }))) fail(bot, 'chasm jump');
         log('over the chasm');
     }
@@ -362,7 +398,7 @@ const segMap: Seg = async (bot, log) => {
 };
 /** back: jump2 -> battlement west -> gate2 out */
 const segBack: Seg = async (bot, log) => {
-    // fix 180 (allchaos qt21fm 'cave5: enter' 270 t at (2545,3032), "I can't reach that!"): the death-rune use on the city guard
+    // (a chaos run 'cave5: enter' 270 t at (2545,3032), "I can't reach that!"): the death-rune use on the city guard
     // left us at (2542,3027), one row south of the ledge BOX, so the jump back was skipped and cave 5 was out of reach. The
     // ledge is also the walk region of the chasm landing (2530,3029). WT_LEDGE_REGION=0 reverts.
     const ledge = () => inBox(bot, 2526, 3028, 2550, 3040) || (process.env.WT_LEDGE_REGION !== '0' && sameRegion(bot, { x: 2530, z: 3029 }) && !sameRegion(bot, { x: 2549, z: 3031 }));
@@ -370,6 +406,53 @@ const segBack: Seg = async (bot, log) => {
     if (inBox(bot, 2508, 3005, 2535, 3027) && !(await opUntil(bot, 'battlement back', L.battlement, 1, () => bot.tile().x <= 2506, { stand: { x: 2508, z: 3011 }, every: 6, max: 60 }))) fail(bot, 'battlement back');
     if (bot.tile().z < 3062 && bot.tile().x <= 2530) await outGate2(bot, log);
 };
+
+/** GUTANOTH STRAND : a try that failed after the chasm jump ('city guard map') left the bot on the
+ *  ledge (2530,3029); the pack's keep park found no bank from there and parked IN the pocket, so every relaunch's PRE-FLIGHT
+ *  first: the runner's own way back (segBack: jump2 area portal -> battlement west -> gate2 out). true = outside Gu'Tanoth.
+ *  Areas: the chasm ledge (segBack's ledge test), the battlement's east side (segCake east box), the west city (wCity). */
+/** WATCHTOWER-LEG (live 'walk to watchtower' 0 tiles at (2514,3092) = GREW'S ISLAND): every closed pocket
+ *  of the quest a failed try can leave the bot in (planner probe: island, plateau, ledge, battlement east have no walk out).
+ *  Order matters: the E pocket box overlaps the battlement-east box (x 2520-2535), the plateau test is a region test. */
+export type Pocket = 'island' | 'plateau' | 'ledge' | 'ePocket' | 'battleEast' | 'wCity';
+export function pocketOf(bot: SpeedBot): Pocket | null {
+    if (bot.minusedlevel !== 0) return null;
+    if (onIsland(bot)) return 'island';
+    const t = bot.tile();
+    if (t.x >= 2560 && t.x <= 2600 && t.z >= 3010 && t.z <= 3050 && onPlateau(bot)) return 'plateau';
+    // region only: the old ledge BOX (2526-2550, 3028-3040) also covers the hill outside gate1 ((2549,3031), segCaves' east gate
+    // walk), where segBack's jump back cannot work
+    if (sameRegion(bot, { x: 2530, z: 3029 }) && !sameRegion(bot, { x: 2549, z: 3031 })) return 'ledge';
+    if (inBox(bot, 2520, 3005, 2560, 3027) && !sameRegion(bot, { x: 2515, z: 3015 })) return 'ePocket';
+    if (inBox(bot, 2508, 3005, 2535, 3027)) return 'battleEast';
+    if (wCity(bot)) return 'wCity';
+    return null;
+}
+export function inGutanoth(bot: SpeedBot): boolean {
+    if (process.env.WT_POCKETS === '0') {   // the gutanoth-strand set only (ledge, battlement east, west city)
+        const ledge = inBox(bot, 2526, 3028, 2550, 3040) || (sameRegion(bot, { x: 2530, z: 3029 }) && !sameRegion(bot, { x: 2549, z: 3031 }));
+        return bot.minusedlevel === 0 && (ledge || inBox(bot, 2508, 3005, 2535, 3027) || wCity(bot));
+    }
+    return pocketOf(bot) !== null;
+}
+/** out of any pocket: island = swing off (tree_ropeswing3, the runner's own swing-off); plateau = Toban's ladder (-> 2500,2988);
+ *  E pocket = gate1 out (free after the bribe, enclaveIn); ledge / battlement east / west city = segBack (jump2 -> battlement ->
+ *  gate2 out). Throws on a failed op (callers catch); true = in no pocket. */
+export async function leaveGutanoth(bot: SpeedBot, log: (s: string) => void): Promise<boolean> {
+    if (!inGutanoth(bot)) return true;
+    await nav();
+    await addWalls(GATE_WALLS);
+    const p = pocketOf(bot);
+    log(`leaving the ${p ?? 'gutanoth'} pocket at (${bot.tile().x},${bot.tile().z})`);
+    if (p === 'island') {
+        if (!(await opUntil(bot, 'swing off', L.swingOut, 1, () => !onIsland(bot), { stand: { x: 2511, z: 3091 }, every: 6, max: 60 }))) fail(bot, 'swing off the island');
+    } else if (p === 'plateau') {
+        if (!(await opUntil(bot, 'toban ladder', L.tobanLadder, 1, () => !onPlateau(bot), { every: 6, max: 60 }))) fail(bot, 'plateau ladder down');
+    } else if (p === 'ePocket') {
+        if (!(await opUntil(bot, 'gate1 out', { id: 2787, x: 2549, z: 3028 }, 1, () => bot.tile().z >= 3028, { stand: { x: 2549, z: 3027 }, every: 6, max: 60 }))) fail(bot, 'gate1 out');
+    } else await segBack(bot, log);
+    return !inGutanoth(bot);
+}
 
 /** one skavid cave visit: enter (map + lit light), talk to its skavid with the answer, pick up items, exit */
 async function cave(bot: SpeedBot, log: (s: string) => void, entry: LocRef, exit: LocRef, talker: number, answers: RegExp[], done: () => boolean, pick: Array<[number, Tile]> = [], label = ''): Promise<void> {
@@ -386,11 +469,13 @@ async function cave(bot: SpeedBot, log: (s: string) => void, entry: LocRef, exit
     if (!(await opUntil(bot, `${label} out`, exit, 1, () => !inCaves(bot), { every: 6, max: 80 }))) fail(bot, `${label}: exit`);
     log(`${label} done`);
 }
-const FLAGS = { scared: false, cur: false, ar: false, ig: false, nod: false, pushed: false, bribed: false };
+const FLAGS_OF = new WeakMap<object, ReturnType<typeof newFlags>>(), flagsOf = (bot: object) => FLAGS_OF.get(bot) ?? (FLAGS_OF.set(bot, newFlags()), FLAGS_OF.get(bot)!);   // newbot-main: per bot, not per process
+const newFlags = () => ({ scared: false, cur: false, ar: false, ig: false, nod: false, pushed: false, bribed: false });
 const understood = (bot: SpeedBot, since: number) => msgSince(bot, since, /skavid understood you/i);
 /** caves 5 (scared skavid), 4 (Cur), [gate1 push], 3 (Ar), 2 (Ig + nightshade), 1 (Nod), gate1 bribe, 6 (mad skavid + nightshade) */
 const segCaves: Seg = async (bot, log) => {
     if (has(bot, O.c2)) return;
+    const FLAGS = flagsOf(bot);
     if (!bot.inv().some(s => [33, 594, 32].includes(s.obj))) fail(bot, 'no lit light source for the caves');
     let t = bot.tickCount;
     await cave(bot, log, L.cave5, L.exit5, N.scared, [/Okay, okay, I'm not going to hurt you/i], () => FLAGS.scared || (FLAGS.scared = msgSince(bot, t, /Those will gets you started/i) || [...bot.ifText.values()].some(v => /Those will gets you started/i.test(v))), [], 'cave5');
@@ -443,7 +528,7 @@ async function madSkavid(bot: SpeedBot, log: (s: string) => void): Promise<void>
 let NS_TESTED = false;
 async function enclaveIn(bot: SpeedBot, log: (s: string) => void): Promise<void> {
     if (inEnclave(bot)) return;
-    // session 11 fix 265 (qx10m: an engine-restart drop during enclave1's 'nightshade on guard' -> the re-sent use spent the
+    // (an engine-restart drop during enclave1's 'nightshade on guard' -> the re-sent use spent the
     // 2nd nightshade; 'no nightshade' at shamans and every retry threw in 0 t): with none held, refill from the cave 2 ground
     // spawn (2530,9462; respawns) before the gates. WT_NS_REFILL=0 reverts.
     // TEST (WT_NS_TEST=1): the 2nd enclave entry (shamans) starts with the nightshade dropped, once per process
@@ -492,7 +577,7 @@ const segPotion: Seg = async (bot, log) => {
 const segShamans: Seg = async (bot, log) => {
     if (has(bot, O.c3) && has(bot, O.c4)) return;
     await enclaveIn(bot, log);
-    // session 11 fix 292 (CONFIRMED qx47m: 'shaman 3' at hp 38/76 by (2601,9437), 11 t later dead at (2605,9447) with "You're
+    // (CONFIRMED a sim run: 'shaman 3' at hp 38/76 by (2601,9437), 11 t later dead at (2605,9447) with "You're
     // horribly burnt by the dragon fire!"; a blue dragon spawns at (2604,9443) (m40_147: 6 blue dragons among the shamans).
     // Unprotected dragon fire hits up to 50 (dragon.rs2 dragon_fire), the 50% eater does not eat at 38/76, so one breath killed
     // us with 7 sharks in the pack; other runs also sit at 38-45 hp here):
@@ -503,7 +588,7 @@ const segShamans: Seg = async (bot, log) => {
     const eat292 = process.env.WT_SHAMAN_EAT !== '0', pray292 = process.env.WT_SHAMAN_PRAY !== '0', esc292 = process.env.WT_SHAMAN_ESCAPE !== '0';
     const stopEat292 = eat292 ? eatWatch(bot, 0.75) : () => { };
     let prayOn = pray292 && bot.stat('prayer').level >= 37;
-    if (pray292) log(`fix 292: hp ${bot.stat('hitpoints').cur}/${bot.stat('hitpoints').level} prayer ${bot.stat('prayer').cur}/${bot.stat('prayer').level} sharks ${bot.count('shark')}`);
+    if (pray292) log(`hp ${bot.stat('hitpoints').cur}/${bot.stat('hitpoints').level} prayer ${bot.stat('prayer').cur}/${bot.stat('prayer').level} sharks ${bot.count('shark')}`);
     void (async () => {
         while (prayOn && !bot.disposed) {
             if (!bot.isPrayerActive('protectfrommagic') && bot.stat('prayer').cur > 0 && inEnclave(bot)) { bot.activatePrayer('protectfrommagic'); bot.queueFlush(); }
@@ -516,14 +601,14 @@ const segShamans: Seg = async (bot, log) => {
         await bot.walkTo(2603, 9447, { near: 1, maxTicks: 60, log: false });
         const h0 = bot.stat('hitpoints').cur, s0 = bot.count('shark'), tt = bot.tickCount;
         await bot.tick(30);
-        log(`TEST 292: 30 t by the blue dragon at ${JSON.stringify(bot.tile())}: hp ${h0} -> ${bot.stat('hitpoints').cur}, sharks ${s0} -> ${bot.count('shark')}, msgs ${msgsSince(bot, tt).filter(m => /dragon|fire|shield/i.test(m)).slice(-3).join(' | ')}`);
+        log(`TEST: 30 t by the blue dragon at ${JSON.stringify(bot.tile())}: hp ${h0} -> ${bot.stat('hitpoints').cur}, sharks ${s0} -> ${bot.count('shark')}, msgs ${msgsSince(bot, tt).filter(m => /dragon|fire|shield/i.test(m)).slice(-3).join(' | ')}`);
     }
-    // route runner: 10 tries ran out while waiting for shamans to respawn (sims qre2m/qre4m: 6 kills logged,
+    // route runner: 10 tries ran out while waiting for shamans to respawn (sims sim runs: 6 kills logged,
     // one potion use missed): up to 40 tries, a 5-tick wait when none is in view
     for (let k = 0; k < 40 && !has(bot, O.c3); k++) {
         if (esc292 && dead(bot)) fail(bot, 'died at the shamans');
         if (esc292 && bot.stat('hitpoints').cur <= bot.stat('hitpoints').level * 0.4 && foodCount(bot) === 0) {
-            log(`fix 292c: hp ${bot.stat('hitpoints').cur} and no food: out of the enclave`);
+            log(`hp ${bot.stat('hitpoints').cur} and no food: out of the enclave`);
             await enclaveOut(bot, log); fail(bot, 'shamans: low hp, no food (escaped)');
         }
         const t0 = bot.tickCount;
@@ -543,9 +628,34 @@ const segShamans: Seg = async (bot, log) => {
     }
 };
 let DRAGON_TESTED = false;
+/** WATCHTOWER-CRYSTALS (live 'wizard: crystals' at (2550,3112,L2) after 1863 t): at stage 10 the wizard
+ *  only takes the crystals when ALL FOUR are in the pack (quest_itwatchtower.rs2:548-552); else he shows a 3-way choice
+ *  (watchtower_wizard.rs2:24-40) the runner never answers -> 120 t, fail. segShamans skips on c3 + c4 alone, so a pack that lost
+ *  c1 / c2 (banked between tries, or dropped on a death) walked all the way up and failed. Before the climb:
+ *  c1 missing -> Grew gives another (grew.rs2:24-31, 'I've lost the crystal you gave me.', needs a rope for the island); any
+ *  other one missing -> fail HERE with the names (the adapter withdraws banked ones before the runner; c2 = the mad skavid's
+ *  'But I've lost it!' (skavid.rs2:146-158), not automated). WT_CRYSTALS=0 reverts (no check, the old talk). */
+export const CRYSTALS = ['c1', 'c2', 'c3', 'c4'] as const;
+export const crystalsMissing = (bot: SpeedBot): string[] => CRYSTALS.filter(k => !has(bot, O[k]));
+async function crystalsCheck(bot: SpeedBot, log: (s: string) => void): Promise<void> {
+    if (!crystalsMissing(bot).length) return;
+    log(`crystals held: ${CRYSTALS.filter(k => has(bot, O[k])).join(',') || 'none'}; missing ${crystalsMissing(bot).join(',')}`);
+    if (!has(bot, O.c1) && process.env.WT_C1_REGET !== '0') {
+        if (!has(bot, 'rope')) fail(bot, 'crystal 1 missing (not in pack or bank) and no rope for Grew\'s island');
+        if (bot.minusedlevel !== 0) await toGround(bot, log);
+        if (!onIsland(bot) && !(await useOnLoc(bot, 'rope tree', objId('rope'), L.ropeTree, () => onIsland(bot), { stand: { x: 2500, z: 3087 }, every: 8, max: 60 }))) fail(bot, 'rope swing onto the island (crystal 1)');
+        if (!(await talkUntil(bot, N.grew, /give you my copy|have another|lie to me/i, [/lost the crystal/i], { label: 'grew c1', extra: () => has(bot, O.c1) }))) fail(bot, 'Grew: lost crystal 1');
+        await bot.until(() => has(bot, O.c1), 6);
+        if (!(await opUntil(bot, 'swing off', L.swingOut, 1, () => !onIsland(bot), { stand: { x: 2511, z: 3091 }, every: 6, max: 60 }))) fail(bot, 'swing off the island');
+        log(`Grew: crystal 1 again (${has(bot, O.c1) ? 'held' : 'NOT held'})`);
+    }
+    const m = crystalsMissing(bot);
+    if (m.length) fail(bot, `crystals missing before the wizard: ${m.map(k => objDebugName(O[k as keyof typeof O])).join(', ')} (not in the pack; c2 = mad skavid 'But I've lost it!')`);
+}
 /** wizard (=11) and the lever (=13, qp +4), then read the scroll (=14) */
 const segFinish: Seg = async (bot, log) => {
     const q0 = qp(bot);
+    if (process.env.WT_CRYSTALS !== '0') await crystalsCheck(bot, log);
     await toTop(bot, log);
     await wizard(bot, /all the crystals|Throw the lever|not activated/i, [], 'crystals');
     if (!(await opUntil(bot, 'lever', L.lever, 1, () => qp(bot) >= q0 + QUEST.qp || has(bot, O.scroll), { every: 6, max: 40 }))) fail(bot, 'lever');

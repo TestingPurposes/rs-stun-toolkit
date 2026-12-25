@@ -18,7 +18,7 @@ import type { SpeedBot } from '../../../core.js';
 import { nav, inDialog, routeToLoc, walkOp } from '../../q-lib.js';
 import { runQuest, talkNpc, heard, pickup, fail, checkAlive, dead, type Item, type RunResult } from './ka-lib.js';
 import { isResuming, journalStage, failHook } from '../journal.js';
-/** session 10 resume: the quest JOURNAL (quest_drunkmonk/scripts/drunkmonk_journal.rs2) -> %drunkmonkquest, first match wins */
+/** resume: the quest JOURNAL (quest_drunkmonk/scripts/drunkmonk_journal.rs2) -> %drunkmonkquest, first match wins */
 const MF_STAGES: Array<[RegExp, number]> = [
     [/QUEST COMPLETE/i, 99], [/tell\s+Brother Omad\s+that/i, 70], [/needs some\s+wood/i, 50], [/take him a\s+jug of water/i, 40],
     [/agreed to find\s+Brother Cedric/i, 30], [/gave back the blanket/i, 20], [/recover a\s+child's blanket/i, 10],
@@ -42,7 +42,7 @@ export async function run(bot: SpeedBot, o: { log?: boolean } = {}): Promise<Run
     return runQuest(bot, QUEST, async st0 => {
         await nav();
         const st = { ...st0, at: (k: string) => { st0.at(k); failHook(`monks:${k}`); } };
-        // session 10: on a retry, the journal stage gates each step (MF_RESUME=0 = always from the top)
+        // on a retry, the journal stage gates each step (MF_RESUME=0 = always from the top)
         let ms = 0;
         if (isResuming(bot) && process.env.MF_RESUME !== '0') {
             if (inDialog(bot)) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }

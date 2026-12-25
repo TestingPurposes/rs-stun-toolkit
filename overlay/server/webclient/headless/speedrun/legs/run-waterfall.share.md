@@ -27,7 +27,7 @@ Launcher: `server/webclient/headless/speedrun/legs/run-waterfall.ts` (quest code
   that point (a helper bot can trade them there); if they are missing it stops with the list: fetch the runes, keep the
   amulet, urn and rope, and rerun with `WATERFALL_START=part2` from near Almera's house (2522,3498).
 
-## Measured (offline lockstep sim, clean rs-sdk checkout at 2012ab67f + this zip)
+## Measured (offline lockstep sim, measured for version 1)
 - **980-982 ticks** (2 runs) for the whole quest (fresh account: magic 45, prayer 43, hp 30, defence 30; the rune hand-over at the
   tomb exit costs ~8 ticks of it).
 - **220 ticks** for `WATERFALL_START=part2` (tomb exit -> chalice).

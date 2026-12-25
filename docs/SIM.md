@@ -1,6 +1,6 @@
 # The lockstep sim
 
-The lockstep sim is the real rev-289 game engine from rs-sdk with an extra mode. Nothing in it waits for the wall
+The lockstep sim is the real game engine from rs-sdk with an extra mode. Nothing in it waits for the wall
 clock: a game tick runs as soon as every connected bot has answered the previous one. Bots and engine advance in
 lockstep, so a quest that takes 30 minutes of real game time finishes in a minute or two. It runs entirely offline on
 your machine, and with a seed the world's random rolls are the same on every run, so a failure can be replayed.
@@ -10,23 +10,16 @@ so quest scripts, dialogs, doors and drops behave as they do on a real world.
 
 All commands below start from the folder that holds both `rs-sdk/` and `rs-sdk-stun-toolkit/`.
 
-## Install
-
-```sh
-git clone -c core.autocrlf=input https://github.com/MaxBittker/rs-sdk && git -C rs-sdk checkout 2012ab67f
-bun rs-sdk-stun-toolkit/install.ts rs-sdk
-```
-
-The installer adds the lockstep engine files and `rs-sdk/tools/lockstep/` (`sim-engine.ts`, `run-sim.ts`,
-`quest-batch.ts`). Every tool prints its options with `--help`.
+Install the toolkit first (README). Every tool below prints its options with `--help`.
 
 ## Start an engine
 
 ```sh
-cd rs-sdk && bun tools/lockstep/sim-engine.ts            # instance 0, web port 8892; wait for "World ready"
+cd rs-sdk
+bun tools/lockstep/sim-engine.ts            # instance 0, web port 8892; wait for "World ready"
 ```
 
-The first start builds the game cache (a few minutes). Up to 10 engines can run side by side: `--instance N` uses
+The first start builds the game cache (about a minute). Up to 10 engines can run side by side: `--instance N` uses
 web port `8892 + 20*N` (instance 1 = 8912, ..., instance 9 = 9072). A bot connects with `LC_HOST=localhost:<web port>`.
 
 | `sim-engine.ts` flag | environment it sets | effect |
@@ -113,9 +106,11 @@ pkill -f "tools/lockstep/sim-engine.ts"        # engines started with sim-engine
 pkill -f "bun run src/app.ts"                  # all engines, including batch engines left with --keep
 ```
 
+On Windows, close the terminal the engine runs in, or end its `bun` process in the Task Manager.
+
 ## Example scripts
 
-`examples/` in the toolkit has three runnable scripts (POSIX sh; on Windows run them from Git Bash or WSL). Each
+`examples/` in the toolkit has three runnable scripts (POSIX sh; on Windows run them in Git Bash). Each
 starts and stops what it needs. `RS_SDK` (default: `rs-sdk` next to the toolkit) and `INSTANCE` (default 0) pick the
 checkout and the engine.
 

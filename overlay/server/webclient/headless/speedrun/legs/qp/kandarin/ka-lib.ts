@@ -43,7 +43,7 @@ export function installTextLog(bot: SpeedBot): void {
     const log: Array<{ tick: number; com: number; text: string }> = [];
     TEXT_LOG.set(bot, log);
     const m = bot.ifText as Map<number, string>;
-    // session 9 (max-QP route, from-zero one-shots): this wrap called Map.prototype.set directly and so DETACHED every wrap
+    // (max-QP route, from-zero one-shots): this wrap called Map.prototype.set directly and so DETACHED every wrap
     // installed before it (q-lib textLog, sp-lib, rb-lib): after any kandarin module, every later sawText-based check on that
     // bot session was blind (Digsite student talks 4 x 60 t each, ~1.7k t per run). Chain to the previous set instead.
     const prev = m.set;
@@ -234,16 +234,16 @@ export async function toNpc(bot: SpeedBot, type: number | number[], at: Tile, o:
         if (n.d <= 1 || (Math.abs(n.x - bot.tile().x) + Math.abs(n.z - bot.tile().z)) === 1) {
             opNpcGo(bot, n, o.op ?? 1);
             if (await bot.until(() => done() || dead(bot), 6)) { checkAlive(bot); return done(); }
-            // session 11 fix 358 (MM2_ADJ_DOOR; qx166m 'Carol about the poison at (2735,3577,L1)', 340 t): Carol wandered through
+            // (MM2_ADJ_DOOR; a sim run 'Carol about the poison at (2735,3577,L1)', 340 t): Carol wandered through
             // the chaos-opened door 1530 (2736,3577,L1) into the room south of the corridor and it shut again; from (2734-2735,3577)
             // she stood 1 tile away ACROSS the wall, so every round came here: OPNPC, engine 'target cleared' every 6 t
-            // (eng-qx166 t66042-66312), 3 talkNpc tries x 12 rounds, and nothing opened the door (the retry got in only once the
+            // (eng-a sim run t66042-66312), 3 talkNpc tries x 12 rounds, and nothing opened the door (the retry got in only once the
             // door had flipped open). A missed op next to the npc: open a closed door within 2 tiles (walk()'s burst: step onto
             // the leaf, OPLOC), the next round routes through it. =0 reverts.
-            // session 11 fix 398c (qx374p murder 'Carol about the poison at 2734/2735,3577,L1' x2 -> 57 QP; qx211p the same):
+            // (a sim run murder 'Carol about the poison at 2734/2735,3577,L1' x2 -> 57 QP; a sim run the same):
             // 358 picked the nearest closed door to US (1533 at 2735,3578, behind us). The door between us and Carol is 1530
             // (2736,3577, south edge, m42_55). Default now: only a closed door within 1 tile of the npc and 2 of us.
-            // MM2_ADJ_DOOR=0 = off; MM2_ADJ_DOOR=1 = the old unscoped 358. TEST: MM2_TEST398=1 logs both picks every round.
+            // MM2_ADJ_DOOR=0 = off; MM2_ADJ_DOOR=1 = the old unscoped 358. TEST: MM2_TEST_DOOR_PICK=1 logs both picks every round.
             const adj398 = (): { x: number; z: number; locId: number; op: number } | null => {
                 const me = bot.tile(); let best: { x: number; z: number; locId: number; op: number } | null = null;
                 for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -252,7 +252,7 @@ export async function toNpc(bot: SpeedBot, type: number | number[], at: Tile, o:
                 }
                 return best;
             };
-            if (process.env.MM2_TEST398 === '1') console.log(`[ka] 398c TEST: npc ${n.x},${n.z} scoped ${JSON.stringify(adj398())} unscoped ${JSON.stringify(bot.doorTracker?.nearestClosed(bot.minusedlevel, bot.tile().x, bot.tile().z, 2) ?? null)}`);
+            if (process.env.MM2_TEST_DOOR_PICK === '1') console.log(`[ka] TEST: npc ${n.x},${n.z} scoped ${JSON.stringify(adj398())} unscoped ${JSON.stringify(bot.doorTracker?.nearestClosed(bot.minusedlevel, bot.tile().x, bot.tile().z, 2) ?? null)}`);
             const cd = done() || process.env.MM2_ADJ_DOOR === '0' ? null : process.env.MM2_ADJ_DOOR === '1' ? bot.doorTracker?.nearestClosed(bot.minusedlevel, bot.tile().x, bot.tile().z, 2) : adj398();
             if (cd) {
                 const me = bot.tile();
@@ -416,7 +416,7 @@ export async function fight(bot: SpeedBot, type: number, done: () => boolean, o:
         const ent: any = m ? bot.npcs[m.idx] : null;
         if (ent && ent.hitCount !== lastHits) { lastHits = ent.hitCount; lastHitTick = bot.tickCount; }
         if (process.env.KA_TRACE === '1' && ent) console.log(`[ka] ${o.label ?? 'fight'} t${bot.tickCount} npc ${m!.x},${m!.z} d${m!.d} hp ${ent.hpCur}/${ent.hpMax} hits ${ent.hitCount} me hp ${bot.stat('hitpoints').cur}`);
-        // session 11 fix 384a (qx299m DIED to the Titan): an eat (OPHELD) runs clearPendingAction -> clearInteraction
+        // (a sim run DIED to the Titan): an eat (OPHELD) runs clearPendingAction -> clearInteraction
         // (the rev-289 engine OpHeldHandler.ts / Player.ts:1020), so the attack stops and reAttack 8 idled ~8 t per shark. Opt-in
         // o.eatReAttack: re-attack that many ticks after an eat, and eat at most every 3 t (no double eat on stale hp).
         const ate = (o.eatReAttack === undefined || bot.tickCount - lastEat >= 3) && eatIfLow(bot);

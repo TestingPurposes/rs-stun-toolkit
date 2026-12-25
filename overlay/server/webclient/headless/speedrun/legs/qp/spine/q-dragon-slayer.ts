@@ -63,7 +63,7 @@ export const SUPPLY: Item[] = [
     { name: 'woodplank', n: 3 }, { name: 'nails', n: 12 }, { name: 'hammer', n: 1 },
     { name: 'shark', n: 8 },
 ];
-/** session 11 fix 288b: a spare set in the BANK only (route-legs bankStage) for a re-sail after a death / a teleport off
+/** a spare set in the BANK only (route-legs bankStage) for a re-sail after a death / a teleport off
  *  Crandor: the retry's kit withdraws it (the shield is lost on death; the planks/nails went into the first repair).
  *  DS_RESAIL=0 = none. */
 export const RESAIL_SPARE: Item[] = process.env.DS_RESAIL === '0' ? [] : [{ name: 'antidragonbreathshield', n: 1 }, { name: 'woodplank', n: 3 }, { name: 'nails', n: 12 }];
@@ -106,7 +106,7 @@ const keyOf = (bot: SpeedBot, k: number) => bot.count(k) > 0;
 async function mazeKill(bot: SpeedBot, g: ReturnType<typeof guard>, type: number, key: number, label: string, anchor: Tile, protect = false): Promise<void> {
     if (keyOf(bot, key)) return;
     if (protect) pray(bot, 'protectfrommelee', true);
-    // fix 192 (allchaos qt27m 'ghost: kill not done' at (2928,3247 L1): a plain door (1533 @2928,3246) shut by the chaos between
+    // (a chaos run 'ghost: kill not done' at (2928,3247 L1): a plain door (1533 @2928,3246) shut by the chaos between
     // us and the ghost; the maze's coloured doors are static key doors): open plain shut doors within 3 of us / the anchor
     // first. DS_MAZE_DOORS=0 reverts.
     if (process.env.DS_MAZE_DOORS !== '0') {
@@ -119,7 +119,7 @@ async function mazeKill(bot: SpeedBot, g: ReturnType<typeof guard>, type: number
             }
         }
     }
-    // session 9 (allchaos qu11m + qu15p 'ghost: kill not done' at (2928,3247 L1) with Door 1533 @2928,3246 CLOSED next to us:
+    // (a chaos run 'ghost: kill not done' at (2928,3247 L1) with Door 1533 @2928,3246 CLOSED next to us:
     // the door tracker's closedDoorAt did not report it, 192 skipped it): also open closed plain-door LIVE locs (1530/1533/1536)
     // within 3 by the loc stream, before the kill and again half way (DS_MAZE_LIVEDOORS=0 reverts)
     const liveDoors = async () => {
@@ -139,7 +139,7 @@ async function mazeKill(bot: SpeedBot, g: ReturnType<typeof guard>, type: number
         try { await killNpc(bot, [type], label, { done: killDone, anchor, dead: () => g.dead, maxTicks: 150 }); }
         catch { await liveDoors(); await killNpc(bot, [type], label, { done: killDone, anchor, dead: () => g.dead, maxTicks: 200 }); }
     } else await killNpc(bot, [type], label, { done: killDone, anchor, dead: () => g.dead, maxTicks: 300 });
-    // fix 176 (allchaos qt21p 'skeleton: yellowkey not picked up': the key dropped on a door tile (2926,3258 L2) whose door
+    // (a chaos run 'skeleton: yellowkey not picked up': the key dropped on a door tile (2926,3258 L2) whose door
     // the chaos had shut; every pickup was discarded). Open a closed door on the key's tile first. DS_KEY_DOOR=0 reverts.
     if (!keyOf(bot, key) && process.env.DS_KEY_DOOR !== '0') {
         const gi = bot.findGroundItem(key, 12) as any;
@@ -185,7 +185,8 @@ export async function run(bot: SpeedBot, o: { log?: boolean; from?: Phase } = {}
     const doPh = (p: Phase) => PHASES.indexOf(p) >= from;
     try {
         // drop what this quest does not use (carried state): keep SUPPLY items + quest items
-        const keep = new Set([...SUPPLY.map(i => objId(i.name)), ...Object.values(O), objId('amulet_of_glory_3'), objId('amulet_of_glory_2'), objId('amulet_of_glory_1')]);
+        // the next quest (Restless Ghost) then had none. A staff is reused gear, never junk.
+        const keep = new Set([...SUPPLY.map(i => objId(i.name)), ...Object.values(O), objId('amulet_of_glory_3'), objId('amulet_of_glory_2'), objId('amulet_of_glory_1'), objId('staff_of_air')]);
         const junk = bot.inv().filter(s => !keep.has(s.obj)).map(s => s.obj);
         if (junk.length) await bot.dropAll([...new Set(junk)]);
         await wieldAll(bot, WEAR.filter(w => bot.count(w) > 0));
@@ -251,7 +252,7 @@ async function mine(bot: SpeedBot, log: Log): Promise<void> {
     for (let k = 0; k < 3 && bot.tile().z < 6400; k++) {
         const live = bot.liveLocs.get(`0,${L.trapdoor.x},${L.trapdoor.z}`);
         // route runner: a closed trapdoor we never saw change (liveLocs empty) made climb throw at once (partner sim
-        // qrh3p): from the 2nd try, assume closed and Open it first
+        // a sim run): from the 2nd try, assume closed and Open it first
         if (live === 1568 || k > 0) await opLocUntil(bot, { ...locHere(1570, L.trapdoor.x, L.trapdoor.z, 0), id: 1568 }, 1, () => bot.liveLocs.get(`0,${L.trapdoor.x},${L.trapdoor.z}`) !== 1568, 'trapdoor open', { stand: { x: 3019, z: 3451 }, maxTicks: 30, every: 5 });
         try { await climb(bot, { id: 1570, x: L.trapdoor.x, z: L.trapdoor.z }, 0, () => bot.tile().z > 6400 || bot.liveLocs.get(`0,${L.trapdoor.x},${L.trapdoor.z}`) === 1568, 'trapdoor', { x: 3019, z: 3451 }); } catch (e) { if (k === 2) throw e; }
     }
@@ -266,17 +267,17 @@ async function mine(bot: SpeedBot, log: Log): Promise<void> {
         await opLocUntil(bot, c, 1, () => bot.count(O.map3) > 0 || bot.chatModalId !== -1 || (c.id === 2587 && bot.liveLocs.get(`0,${c.x},${c.z}`) === 2588), 'oracle chest', { maxTicks: 12, every: 4 }).catch(() => undefined);
     }
     if (bot.count(O.map3) === 0 && bot.chatModalId !== -1) await chat(bot, () => -1, () => bot.count(O.map3) > 0, 'map3 mesbox', 6).catch(() => undefined);
-    // session 11 fix 288c (DS_MAP3_MORE): qx34p 'no mappart3' at (3056,9841) = the oracle's chest room (Dwarven Mine, behind
+    // (DS_MAP3_MORE): a sim run 'no mappart3' at (3056,9841) = the oracle's chest room (Dwarven Mine, behind
     // the magic door): a ws-1012 drop (38 t offline) hit during the 6 chest tries (12 t each), they ran out ~10 t after the
     // re-login; the retry banked at Edgeville and re-walked the trapdoor (~330 t). CONFIRMED from the log. Still in the room
     // without the part: up to 6 more tries (re-opening the chest's mesbox each time). DS_MAP3_MORE=0 reverts.
     // TEST: DS_MAP3_TEST=1 skips the first 6 tries (the drop) so the extra round runs.
     if (process.env.DS_MAP3_MORE !== '0' && bot.count(O.map3) === 0 && inRoom()) {
-        console.log(`[ds] 288c no mappart3 after the chest tries (in the room at ${JSON.stringify(bot.pos())}): 6 more`);
+        console.log(`[ds] no mappart3 after the chest tries (in the room at ${JSON.stringify(bot.pos())}): 6 more`);
         for (let k = 0; k < 6 && bot.count(O.map3) === 0 && inRoom(); k++) {
             await clearModals(bot);
             const c = chest();
-            await opLocUntil(bot, c, 1, () => bot.count(O.map3) > 0 || bot.chatModalId !== -1 || (c.id === 2587 && bot.liveLocs.get(`0,${c.x},${c.z}`) === 2588), 'oracle chest (288c)', { maxTicks: 12, every: 4 }).catch(() => undefined);
+            await opLocUntil(bot, c, 1, () => bot.count(O.map3) > 0 || bot.chatModalId !== -1 || (c.id === 2587 && bot.liveLocs.get(`0,${c.x},${c.z}`) === 2588), 'oracle chest', { maxTicks: 12, every: 4 }).catch(() => undefined);
             if (bot.count(O.map3) === 0 && bot.chatModalId !== -1) await chat(bot, () => -1, () => bot.count(O.map3) > 0, 'map3 mesbox', 6).catch(() => undefined);
         }
     }
@@ -374,12 +375,12 @@ async function ned(bot: SpeedBot, log: Log): Promise<void> {
     const seen = textWatch(bot);
     // standard_ned -> "take me to the island of Crandor" -> hired + (repaired) "Just show me the map" (ned.rs2:228-254)
     // his house door (1530 @3101,3258 a2) is usually shut: stand inside first
-    // session 11 (audit): a retry after the hire gets 'So are you going to take me to Crandor Island now then?' (ned.rs2:172,
+    // (audit): a retry after the hire gets 'So are you going to take me to Crandor Island now then?' (ned.rs2:172,
     // ned_dragon_slayer_hired) and, with the map already given, 'I'll meet you on board' / 'at the ship'. DS_NED_RESUME=0 reverts.
     const nedRe = process.env.DS_NED_RESUME === '0' ? /take me to the island of Crandor/i : /take me to (the island of )?Crandor/i;
     const nedDone = () => seen(/show me the map/i) || (process.env.DS_NED_RESUME !== '0' && (seen(/meet you on board|meet you at the ship/i) || (bot.count(O.map) === 0 && seen(/Hello there lad/i))));
     await converse(bot, N.ned, T.ned, byText(nedRe), nedDone, 'ned hire', { stand: { x: 3100, z: 3258 } });
-    failHook('ds-ned-hired');   // TEST mark (session 11 proof): after the hire, before the map hand-over
+    failHook('ds-ned-hired');   // TEST mark (proof): after the hire, before the map hand-over
     await clearModals(bot);
     for (let k = 0; k < 4 && bot.count(O.map) > 0; k++) {
         const n = npc(bot, N.ned); if (!n) { await go(bot, T.ned, 2, 'ned', 60); continue; }
@@ -409,8 +410,8 @@ const onCrandorIsle = (bot: SpeedBot) => { const t = bot.tile(); return bot.minu
 const inCrandorDungeon = (bot: SpeedBot) => { const t = bot.tile(); return t.z > 6400 && t.x >= 2820 && t.x <= 2880 && t.z >= 9590 && t.z <= 9680; };
 let dsResailTestDone = false;
 
-// session 11 fix 288b (DS_RESAIL): qx32p STOPPED at qp 41. Elvarg killed the partner (0 sharks, hp 31, then a ws-1012 drop;
-// 'DIED while disconnected', Lumbridge, pack 25 -> the 3 rune pieces); the retries resumed at 'elvarg' (fix 181: 'sail' was
+// (DS_RESAIL): a sim run STOPPED at qp 41. Elvarg killed the partner (0 sharks, hp 31, then a ws-1012 drop;
+// 'DIED while disconnected', Lumbridge, pack 25 -> the 3 rune pieces); the retries resumed at 'elvarg' ('sail' was
 // seen) on the MAINLAND and walked for the rock opening on Crandor (Varrock -> 2834,3253: no route, x3). CONFIRMED from the log.
 // After the first sail %dragonquest = 9, %dragonquestvar = 0, Ned unhired (dragonslayer_ned.rs2:20-23), so the way back is the
 // quest's own: Ned 'Can you take me to Crandor again?' (ned.rs2:196-216 -> hired), Port Sarim: gangplank, ladder (var < 3 ->
@@ -419,7 +420,7 @@ let dsResailTestDone = false;
 // a spare set in the bank (route-legs dragon bankStage). DS_RESAIL=0 reverts (walk for the rock opening).
 // TEST: DS_RESAIL_TEST=1 leaves Crandor once by glory (Draynor) at the start of this phase and fails, so the retry resails.
 async function resail(bot: SpeedBot, log: Log): Promise<void> {
-    console.log(`[ds] 288b on the mainland at ${JSON.stringify(bot.pos())}: re-sail to Crandor (shield ${bot.isWorn(O.shield) || bot.count(O.shield) > 0}, planks ${bot.count(O.plank)}, nails ${bot.count('nails')}, hammer ${bot.count('hammer')})`);
+    console.log(`[ds] on the mainland at ${JSON.stringify(bot.pos())}: re-sail to Crandor (shield ${bot.isWorn(O.shield) || bot.count(O.shield) > 0}, planks ${bot.count(O.plank)}, nails ${bot.count('nails')}, hammer ${bot.count('hammer')})`);
     if (!bot.isWorn(O.shield) && bot.count(O.shield) === 0) fail(bot, 'resail: no antidragon shield');
     await clearModals(bot);
     const onShip = () => bot.tile().z > 6400 && bot.tile().x >= 3040 && bot.tile().x <= 3056 && bot.tile().z >= 9630 && bot.tile().z <= 9650;
@@ -459,8 +460,8 @@ async function elvarg(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Pro
     await clearModals(bot);
     if (process.env.DS_RESAIL_TEST === '1' && !dsResailTestDone && onCrandorIsle(bot)) {
         dsResailTestDone = true;
-        await glory(bot, 3, '288b TEST: glory draynor');
-        fail(bot, '288b TEST: left Crandor before the rock opening');
+        await glory(bot, 3, 'TEST: glory draynor');
+        fail(bot, 'TEST: left Crandor before the rock opening');
     }
     if (process.env.DS_RESAIL !== '0' && !onCrandorIsle(bot) && !inCrandorDungeon(bot)) await resail(bot, log);
     if (bot.tile().z < 6400) {
@@ -468,13 +469,13 @@ async function elvarg(bot: SpeedBot, log: Log, g: ReturnType<typeof guard>): Pro
         await opLocUntil(bot, locHere(L.rock.id, L.rock.x, L.rock.z, 0), 1, () => bot.tile().z > 6400, 'rock opening', { maxTicks: 30, every: 5 });
     }
     log.split('crandor-dungeon');
-    // session 11 fix 288a (DS_REWEAR): in qx32/34/36/37/38 the partner fought Elvarg with the rune helm/body/legs in the PACK:
+    // (DS_REWEAR): in a sim run/34/36/37/38 the partner fought Elvarg with the rune helm/body/legs in the PACK:
     // defence < 40 at the bank (the route's wear and the module's wieldAll were refused), 40 came during the maze fights
-    // ('You can now wear Rune Armour!', cb 87-91 -> 104) and nothing wore them again; qx32p then ran out of sharks and died
+    // ('You can now wear Rune Armour!', cb 87-91 -> 104) and nothing wore them again; a sim run then ran out of sharks and died
     // (CONFIRMED from the packs in the [stuck] lines; the retry's bank wore all four). Wear WEAR again here. DS_REWEAR=0 reverts.
     if (process.env.DS_REWEAR !== '0') {
         const unworn = WEAR.filter(w => bot.count(w) > 0 && !bot.isWorn(objId(w)));
-        if (unworn.length) { await wieldAll(bot, unworn); console.log(`[ds] 288a wore ${unworn.join(',')}: now worn ${unworn.filter(w => bot.isWorn(objId(w))).join(',') || 'none'}`); }
+        if (unworn.length) { await wieldAll(bot, unworn); console.log(`[ds] wore ${unworn.join(',')}: now worn ${unworn.filter(w => bot.isWorn(objId(w))).join(',') || 'none'}`); }
     }
     await wieldAll(bot, ['antidragonbreathshield']);
     if (!bot.isWorn(O.shield)) fail(bot, 'antidragon shield not worn');

@@ -1,6 +1,6 @@
 // cd server/webclient/headless/sim && bun test climb-reposition-side.test.ts
 //
-// CLIMB REPOSITION onto a MULTI-TILE loc: the x5 dwarf coal miner acct4 sat for hours at (3058,9778),
+// CLIMB REPOSITION onto a MULTI-TILE loc: the x5 dwarf coal miner a bot sat for hours at (3058,9778),
 // DIAGONAL to the Dwarven Mine stairs 1734 (3x2 footprint at 3059,9776, angle 1). The offline reach model called the corner
 // valid, the engine refused the op, and the reposition walked "onto (3059,9776)" — the occupied origin — so it never moved.
 // LeanBot.sideApproachTile picks the nearest walkable, reach-valid SIDE tile instead.
@@ -18,7 +18,7 @@ test('dwarf mine stairs 1734: from the diagonal (3058,9778) the reposition targe
     const b = new LeanBot() as any;
     const t = b.sideApproachTile({ ...p, dims: p.dims ?? { w: 2, l: 3 } }, { x: 3058, z: 9778 });
     expect(t).not.toBeNull();
-    // west face, side-adjacent (the tile acct16 climbs from is (3058,9776))
+    // west face, side-adjacent (the tile a bot climbs from is (3058,9776))
     expect(t.x === 3058 && (t.z === 9776 || t.z === 9777) || t.z === 9778 && t.x >= 3059 && t.x <= 3061 || t.z === 9775).toBe(true);
     expect(t.x === 3059 && t.z === 9776).toBe(false);
     expect(b.sideApproachTile({ x: 1, z: 1 }, { x: 0, z: 0 })).toBeNull();   // no dims -> old behaviour

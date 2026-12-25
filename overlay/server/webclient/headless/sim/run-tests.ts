@@ -129,10 +129,15 @@ const JSON_OUT = arg('json', '');
 // -----------------------------------------------------------------------------------------------------
 // DISCOVERY — sorted, so batch membership is deterministic and a panic is reproducible by batch
 // -----------------------------------------------------------------------------------------------------
+// These read the game files the engine builds on its first start; before that they cannot run.
+const NEEDS_GAME_FILES = ['skilling-tables.test.ts'];
+const haveGameFiles = existsSync(join(SIM_DIR, '../../../engine/data/pack/server/interface.dat'));
 const files = readdirSync(SIM_DIR)
     .filter(f => f.endsWith('.test.ts'))
     .filter(f => !FILTER || f.includes(FILTER))
+    .filter(f => haveGameFiles || !NEEDS_GAME_FILES.includes(f))
     .sort();
+if (!haveGameFiles) console.log(`[gate] the game files are not built yet: ${NEEDS_GAME_FILES.join(', ')} and one quest-state test are left out. Start the engine once to run them too.`);
 
 /**
  * ⛔ NORMALISE THE PATH BUN ECHOES. The junit reporter emits the path it was GIVEN, with the host

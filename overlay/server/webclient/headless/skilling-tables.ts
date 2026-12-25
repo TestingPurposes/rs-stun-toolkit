@@ -25,7 +25,7 @@
 // CROSS-CHECK: all 116 component ids below were verified to agree between
 // server/content/pack/interface.pack and server/engine/data/pack/server/interface.dat — the table
 // the RUNNING engine loads. All 42 loc ids and every obj id are inside the runtime
-// obj.dat/loc.dat record counts (4089 objs, 5117 locs).
+// obj.dat/loc.dat record counts (4205 objs, 5249 locs).
 //
 // ⛔ data/symbols/component.sym IS DELIBERATELY NOT AUTHORITATIVE HERE and is not used to resolve
 // anything. It is a stale build artifact (mtime predates the packed cache) and the compiler never
@@ -825,8 +825,8 @@ export const MESSAGES = {
  *  rather than as a bot clicking a component that moved. */
 export const SKILLING_PROVENANCE = {
     componentLookups: 116,
-    objDatRecords: 4089,
-    locDatRecords: 5117,
+    objDatRecords: 4205,
+    locDatRecords: 5249,
     symAbsent: 99,
     symDivergent: 1,
     trees: 10,

@@ -1,8 +1,8 @@
-// THE TREE SPIRIT FIGHT, AS NUMBERS. Live: both cosmic questers (acct5 att 95 str 26 def 26 hp 79;
-// acct6 att 99 str 26 def 26 hp 99) reached the spirit with 12 sharks, fought it UNARMED (Entrana bans weapons and
-// armour) on the login style (accurate, com_mode 0) and lost every time: "out of food at hp 15/79". This module is the
-// rev-289 melee math for that one fight, so "can this account win?" is a computation the driver and the chain make BEFORE
-// the boat, not a 40-minute live experiment. Pure; seeded; no I/O.
+// THE TREE SPIRIT FIGHT, AS NUMBERS. The spirit is fought UNARMED (Entrana bans weapons and
+// armour). With 26 strength, 26 defence, 12 sharks and the login style (accurate, com_mode 0) two test characters
+// lost every time: "out of food at hp 15/79". This module is the
+// rev-289 melee math for that one fight, so "can this account win?" is a computation the driver makes BEFORE
+// the boat. Pure; seeded; no I/O.
 //
 // CONTENT (server/content/scripts/, rev 289):
 //   spirit   quests/quest_zanaris/configs/tree_spirit.npc: attack 90, strength 95, defence 80, hitpoints 85, no bonus
@@ -106,7 +106,7 @@ export function spiritOdds(s: MeleeStats, o: SpiritFightOpts, trials = 2000, see
 
 // ---- THE PLAN (decided from the numbers; sim/lostcity-spirit.test.ts pins them) ---------------------------
 // 4000 seeded fights each, win% (mean sharks used / p95), "stress" = the spirit swinging every 3 ticks (+33% incoming):
-//   live stats, 12 sharks, accurate (what lost)         acct5 0.3%            acct6 1.1%
+//   live stats, 12 sharks, accurate (what lost) 0.3%                       1.1%
 //   live stats, 12 sharks, aggressive (max 3 -> 4)       12%                       25%
 //   live stats, 24 sharks (a full pack), aggressive      98.4%, stress 53%         99.3%, stress 67%   <- food alone: fragile
 //   str 40 def 40, 20 sharks                             99.8%, stress 85-87%      100%, stress 93%

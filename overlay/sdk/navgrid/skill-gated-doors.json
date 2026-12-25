@@ -1,0 +1,20 @@
+[
+{"id":"crafting_guild_door@2933,3289","level":0,"x":2933,"z":3289,"locId":2647,"req":{"stats":{"crafting":40},"worn":[1757]},"why":"Crafting Guild door (Rimmington)","cite":"skill_crafting/scripts/crafting_guild/crafting_guild.rs2:1"},
+{"id":"chefdoor@3143,3444","level":0,"x":3143,"z":3444,"locId":2712,"req":{"stats":{"cooking":32},"worn":[1949]},"why":"Cooking Guild door (Varrock)","cite":"skill_cooking/scripts/cooking_guild.rs2:1"},
+{"id":"loc_2025@2611,3394","level":0,"x":2611,"z":3394,"locId":2025,"req":{"stats":{"fishing":68}},"why":"Fishing Guild door (Hemenster)","cite":"skill_fishing/scripts/fishing_guild.rs2:1"},
+{"id":"miningguilddoor@3046,9756","level":0,"x":3046,"z":9756,"locId":2112,"req":{"stats":{"mining":60}},"why":"Mining Guild door (Dwarven Mine side)","cite":"areas/area_falador/scripts/mining_guild.rs2:10"},
+{"id":"ranging_guild_door@2658,3438","level":0,"x":2658,"z":3438,"locId":2514,"req":{"stats":{"ranged":40}},"why":"Ranging Guild door (diagonal)","cite":"minigames/game_ranging/scripts/ranging_guild_door.rs2:1"},
+{"id":"magicguild_door_r@2584,3087","level":0,"x":2584,"z":3087,"locId":1601,"req":{"stats":{"magic":66}},"why":"Magic Guild west door","cite":"areas/area_yanille/scripts/magic_guild.rs2:7"},
+{"id":"magicguild_door_l@2584,3088","level":0,"x":2584,"z":3088,"locId":1600,"req":{"stats":{"magic":66}},"why":"Magic Guild west door","cite":"areas/area_yanille/scripts/magic_guild.rs2:6"},
+{"id":"magicguild_door_l@2597,3087","level":0,"x":2597,"z":3087,"locId":1600,"req":{"stats":{"magic":66}},"why":"Magic Guild east door","cite":"areas/area_yanille/scripts/magic_guild.rs2:6"},
+{"id":"magicguild_door_r@2597,3088","level":0,"x":2597,"z":3088,"locId":1601,"req":{"stats":{"magic":66}},"why":"Magic Guild east door","cite":"areas/area_yanille/scripts/magic_guild.rs2:7"},
+{"id":"lgstrengthtrialgater@2809,9314","level":0,"x":2809,"z":9314,"locId":2923,"req":{"stats":{"strength":50},"members":true},"why":"Legends Kharazi dungeon strength-trial gate","cite":"quests/quest_legends/scripts/quest_legends.rs2:380"},
+{"id":"lgstrengthtrialgatel@2810,9314","level":0,"x":2810,"z":9314,"locId":2922,"req":{"stats":{"strength":50},"members":true},"why":"Legends Kharazi dungeon strength-trial gate","cite":"quests/quest_legends/scripts/quest_legends.rs2:379"},
+{"id":"ikov_dooroffearr@2661,9815","level":0,"x":2661,"z":9815,"locId":95,"req":{"worn":[86]},"why":"Temple of Ikov door of fear (wear the pendant of Lucien)","cite":"quests/quest_ikov/scripts/ikov_dungeon.rs2:13"},
+{"id":"ikov_dooroffearl@2662,9815","level":0,"x":2662,"z":9815,"locId":94,"req":{"worn":[86]},"why":"Temple of Ikov door of fear","cite":"quests/quest_ikov/scripts/ikov_dungeon.rs2:12"},
+{"id":"mournerstewdoorup@2547,3325","level":1,"x":2547,"z":3325,"locId":2034,"req":{"worn":[430]},"why":"West Ardougne Mourner HQ upstairs door (wear the doctor gown)","cite":"areas/area_ardougne_west/scripts/doors.rs2:1"},
+{"id":"shockgater@2902,9873","level":0,"x":2902,"z":9873,"locId":2866,"req":{"worn":[1059]},"why":"Taverley dungeon shock gate (wear leather gloves)","cite":"quests/quest_ball/scripts/quest_ball.rs2:33"},
+{"id":"shockgatel@2902,9874","level":0,"x":2902,"z":9874,"locId":2865,"req":{"worn":[1059]},"why":"Taverley dungeon shock gate (wear leather gloves)","cite":"quests/quest_ball/scripts/quest_ball.rs2:33"},
+{"id":"loc_2309@2998,3917","level":0,"x":2998,"z":3917,"locId":2309,"req":{"stats":{"agility":52}},"why":"Wilderness Agility Course entrance gate (agility 52; the op is a forcemove over the ridge, never a plain walk)","cite":"skill_agility/scripts/wilderness_course.rs2:1"},
+{"id":"loc_2559@2601,9482","level":0,"x":2601,"z":9482,"locId":2559,"req":{"stats":{"thieving":82},"members":true},"why":"Yanille agility dungeon door north of the entrance stairs: locked from the SOUTH (pick: thieving 82 + lockpick 1523, locked_door.rs2:104-120 lock_inversed, dbrow 82-90); from the north it opens for anyone (transports.json yanille-door-out)","cite":"skill_thieving/scripts/doors/locked_door.rs2:28"}
+]

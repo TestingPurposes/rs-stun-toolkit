@@ -1,8 +1,8 @@
 diff --git a/server/engine/src/web/index.ts b/server/engine/src/web/index.ts
-index 90f70592f8fb3d507f5c9a6375301991a3d4d217..8619bb615ac7c14a4e20fda039b3101a115e8aa5 100644
+index 133787567e2279d62230a7c66159e76f85d29270..eeca86e9280462e84becf0758cb97268becbd5ec 100644
 --- a/server/engine/src/web/index.ts
 +++ b/server/engine/src/web/index.ts
-@@ -101,6 +101,28 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
+@@ -119,6 +119,47 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
              const marketResponse = handleMarket(req, url);
              if (marketResponse) return marketResponse;
  
@@ -12,7 +12,26 @@ index 90f70592f8fb3d507f5c9a6375301991a3d4d217..8619bb615ac7c14a4e20fda039b3101a
 +                return new Response(String(World.currentTick), { headers: { 'Content-Type': 'text/plain' } });
 +            }
 +
-+            // rs-sdk OFFLINE SIM (scenario harness, plan/quests/SCENARIO-HARNESS.md): GET /simsave?user=<name>&as=<savename> writes a
++            // rs-sdk OFFLINE SIM (sim-current): GET /simmem[?gc=1][&types=1]: the main thread's heap after an optional forced full GC, and what
++            // the process holds beside it (native, typed arrays, freed pages not given back). Read-only. Sim engines only.
++            if (url.pathname === '/simmem' && process.env.SIM_LOCKSTEP === '1') {
++                const jsc = await import('bun:jsc');
++                if (url.searchParams.get('gc')) { Bun.gc(true); Bun.gc(true); }
++                const h = jsc.heapStats();
++                if (url.searchParams.get('owners')) { // which object classes hold the strings / arrays (slow, ~1 min, +2 GB while it runs)
++                    const s = Bun.generateHeapSnapshot() as any, N = s.nodes, W = 4, cls = new Map<number, number>(), own: Record<string, [number, number]> = {}, by: Record<string, [number, number]> = {};
++                    for (let i = 0; i < N.length; i += W) { cls.set(N[i], N[i + 2]); const c = s.nodeClassNames[N[i + 2]], b = by[c] ??= [0, 0]; b[0]++; b[1] += N[i + 1]; }
++                    const size = new Map<number, number>(); for (let i = 0; i < N.length; i += W) size.set(N[i], N[i + 1]);
++                    const seen = new Set<number>(), E = s.edges;
++                    for (let i = 0; i < E.length; i += 4) { const to = E[i + 1], c = s.nodeClassNames[cls.get(to)!]; if (seen.has(to)) continue; seen.add(to); const label = `${s.nodeClassNames[cls.get(E[i])!]}${s.edgeTypes[E[i + 2]] === 'Property' ? '.' + s.edgeNames[E[i + 3]] : '[]'} -> ${c}`; const o = own[label] ??= [0, 0]; o[0]++; o[1] += size.get(to) ?? 0; }
++                    const top = (m: Record<string, [number, number]>) => Object.entries(m).sort((x, y) => y[1][1] - x[1][1]).slice(0, 28).map(([k, v]) => `${k}: ${v[0]} / ${(v[1] / 1e6).toFixed(1)} MB`);
++                    return new Response(JSON.stringify({ classes: top(by), owners: top(own) }, null, 1));
++                }
++                const types = url.searchParams.get('types') ? Object.fromEntries(Object.entries(h.objectTypeCounts).sort((x, y) => y[1] - x[1]).slice(0, 25)) : undefined;
++                return new Response(JSON.stringify({ tick: World.currentTick, heapSize: h.heapSize, heapCapacity: h.heapCapacity, extra: h.extraMemorySize, objects: h.objectCount, native: jsc.memoryUsage(), node: process.memoryUsage(), types }), { headers: { 'Content-Type': 'application/json' } });
++            }
++
++            // rs-sdk OFFLINE SIM: GET /simsave?user=<name>&as=<savename> writes a
 +            // connected player's current save (Player.save(false), no checkpoint) to data/players/<profile>/<savename>.sav and
 +            // answers the tick it was taken on. Runs between two cycles (single thread), so the state is one whole tick. Lets the
 +            // harness snapshot a running lockstep lane or route run without sending anything from its bot. Sim engines only.

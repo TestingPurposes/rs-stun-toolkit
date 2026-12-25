@@ -24,7 +24,7 @@
 // ids would be emitting ids that address nothing: combat_polearm
 
 /** Highest varp id in varp.pack. The client varp store is sized from this. */
-export const MAX_VARP_ID = 1000;
+export const MAX_VARP_ID = 1002;
 
 /** Named varps the capability layer reads. */
 export const VARP = {
@@ -104,6 +104,8 @@ export const STYLE_INTERFACES: readonly StyleInterfaceEntry[] = [
     { iface: "combat_staff_2", ifaceId: 328, categories: ["weapon_staff"], styleTable: "weapon_staff_table", styleNames: ["accurate","aggressive","defensive"], buttons: { 0: 336, 1: 335, 2: 334 } },
     { iface: "combat_thrown", ifaceId: 4446, categories: ["weapon_thrown","weapon_javelin"], styleTable: "weapon_thrown_table", styleNames: ["accurate","rapid","longrange"], buttons: { 0: 4454, 1: 4453, 2: 4452 } },
     { iface: "combat_unarmed", ifaceId: 5855, categories: [], styleTable: "weapon_unarmed_table", styleNames: ["accurate","aggressive","defensive"], buttons: { 0: 5860, 1: 5862, 2: 5861 } },
+    // the abyssal whip: ids from interface.pack, player_attackstyles.rs2 [if_button,combat_whip:whipN]
+    { iface: "combat_whip", ifaceId: 12290, categories: ["weapon_whip"], styleTable: "weapon_whip_table", styleNames: ["accurate","controlled","defensive"], buttons: { 0: 12298, 1: 12297, 2: 12296 } },
 ];
 
 /** Style-interface lookup by content name. */
@@ -166,6 +168,9 @@ export const STYLE_BUTTON_LOOKUP: ReadonlyMap<number, { iface: string; style: nu
     [5860, { iface: "combat_unarmed", style: 0 }],
     [5862, { iface: "combat_unarmed", style: 1 }],
     [5861, { iface: "combat_unarmed", style: 2 }],
+    [12298, { iface: "combat_whip", style: 0 }],
+    [12297, { iface: "combat_whip", style: 1 }],
+    [12296, { iface: "combat_whip", style: 2 }],
 ]);
 
 export interface DialogRootEntry {

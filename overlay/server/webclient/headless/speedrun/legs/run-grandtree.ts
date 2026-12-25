@@ -14,7 +14,7 @@
 //   SIM (a LOCAL engine with staff cheats, e.g. the rs-sdk lockstep sim):
 //     LC_HOST=localhost:<port> SIM_LOCKSTEP=1 bun headless/speedrun/legs/run-grandtree.ts --sim [name]
 //       fresh account: drops the tutorial kit, sets Tree Gnome Village complete (%treequest 9), sets stats (att 92, str 83,
-//       hp 72, magic 80, prayer 99, agility 25: the speedrun trainee at this point, agility at the minimum), wields a rune
+//       hp 72, magic 80, prayer 99, agility 25: our test account at this point, agility at the minimum), wields a rune
 //       scimitar, teleports next to the village spirit tree and hands over GT0 with cheats. GT_START=<stage> starts from a
 //       mid-quest checkpoint (%grandtree + items + position, the speedrun runner's table). Refuses any non-local host. Use a
 //       new name per run: accounts persist.

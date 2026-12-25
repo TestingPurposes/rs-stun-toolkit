@@ -2,49 +2,52 @@
  "name": "rs-sdk-stun-toolkit",
  "upstream": {
   "repo": "https://github.com/MaxBittker/rs-sdk",
-  "base": "2012ab67f612524d8bcca97f6b085a539ba10e78",
+  "base": "d2bdcffea1c3abf91c0bcea287730b0c9f76b30e",
   "license": "MIT (Copyright (c) 2025 Lost City)"
  },
  "sources": {
   "core": {
    "what": "navgrid, leanclient, brain sim (private overlay repo, main line)",
-   "commit": "9f12cf14bc952709073544bd3cbb7e885ebca89c"
+   "commit": "8a922566f70deb1f899a4576da3272d22cdb1b94"
   },
   "quests": {
    "what": "quest scripts (private overlay repo, quest line)",
-   "commit": "8b3994d133102274fa2c05c430138844c4e06943"
+   "commit": "cd3716641ba0daf98132222a93aa1d4f2f3bf202"
   },
   "lockstep": {
    "what": "lockstep engine + tools (exporter templates)",
-   "commit": "5b67a069abe1268cb9f84069dcfb403c5921c9a3"
+   "commit": "638edcab183d28a335628a8a652f1562c646deb6"
   },
   "exporter": {
-   "commit": "5b67a069abe1268cb9f84069dcfb403c5921c9a3"
+   "commit": "638edcab183d28a335628a8a652f1562c646deb6"
   }
  },
  "components": {
   "leanclient": {
-   "files": 25,
-   "bytes": 3248847
+   "files": 35,
+   "bytes": 3539574
   },
   "navgrid": {
-   "files": 63,
-   "bytes": 28415837
+   "files": 76,
+   "bytes": 29041249
   },
   "lockstep-sim": {
-   "files": 22,
-   "bytes": 311797
+   "files": 29,
+   "bytes": 406697
   },
   "quests": {
-   "files": 256,
-   "bytes": 3367117
+   "files": 294,
+   "bytes": 4157042
   },
   "brain-sim": {
-   "files": 69,
-   "bytes": 3273498
+   "files": 88,
+   "bytes": 3310032
   }
  },
- "bunDependencies": [],
+ "bunDependencies": [
+  "async_hooks",
+  "util"
+ ],
  "files": [
   {
    "path": "bots/tick.ts",
@@ -55,12 +58,20 @@
    "sha256": "bb3cd5bc9b978053c478120f0ccf8c41a4cf9c14e244c019d70a6e36ce7c1a92"
   },
   {
+   "path": "sdk/collision-bin.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 1806,
+   "sha256": "fc5d10778d46bf7125ee5e72be8020236c66bd0df968176f4141a83cce27d9c2"
+  },
+  {
    "path": "sdk/collision-data.bin",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 21998816,
-   "sha256": "d46dafed614b70fce77390cafc7b466dd508e20aa538b315d1371dd1ed66c240"
+   "bytes": 22493584,
+   "sha256": "207296b9d422cd8a621c1758dbf88f00c291f53a5cde2b5d59725d6eccab4e6d"
   },
   {
    "path": "sdk/collision-store.ts",
@@ -71,20 +82,36 @@
    "sha256": "b7b622dde0e15a836bdcbd081b001c316e1693ac1e48a567131b1e93330e6e3a"
   },
   {
+   "path": "sdk/navgrid/angle-stairs.json",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 8076,
+   "sha256": "f9c51e8249f8cd46fb949789b7c994cf0ffbe896b42e99c5206e1b0404708724"
+  },
+  {
    "path": "sdk/navgrid/area-portals.json",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 14708,
-   "sha256": "2c731522e770b80396e5542cf7e0c0aef5d4a45c22c86c1e4307b6a6acccb680"
+   "bytes": 14933,
+   "sha256": "3c43bf68bc0512bf6964c3203a9a8c555e926ea8ce6f3dd20f5d69a0d3692048"
+  },
+  {
+   "path": "sdk/navgrid/bounded-cache.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 2804,
+   "sha256": "faab685a6f439c51c1544410fda3273e129303444af8ef32c1110ebc68a2a86f"
   },
   {
    "path": "sdk/navgrid/build.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 10960,
-   "sha256": "96c34592a1dd80b81cb6498f28ccaca99f456dc0dd45407ce1a0e7303bf07048"
+   "bytes": 11254,
+   "sha256": "0d02621ef47740cc3b9e242ab450d1206afac3feaebe07f2d03007ed45f953f5"
   },
   {
    "path": "sdk/navgrid/compare.ts",
@@ -107,8 +134,8 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 6346,
-   "sha256": "cfdfcdfd3f53dd0f49d124b6f55fef100a0da25438d1869acc2624e87f42c2bc"
+   "bytes": 7090,
+   "sha256": "5bb4ea850b0ece6753bc0c4583d9baaa9155ba901c705202ede2c0e6b3fc04db"
   },
   {
    "path": "sdk/navgrid/door-tracker.ts",
@@ -122,17 +149,25 @@
    "path": "sdk/navgrid/edge-blocks.ts",
    "component": "navgrid",
    "kind": "new",
+   "source": "merged",
+   "bytes": 5790,
+   "sha256": "8afc82d1e6ed3cd521d8c22da6873b23ac1891874e5217de74ff34e4ff46b469"
+  },
+  {
+   "path": "sdk/navgrid/extract-angle-stairs.ts",
+   "component": "navgrid",
+   "kind": "new",
    "source": "core",
-   "bytes": 4914,
-   "sha256": "3fb5a7bb7789e6bd17385f054fefed434761e150756b42547851188481ae83f8"
+   "bytes": 5303,
+   "sha256": "65720891ffd437d12bf0399da38159c949565581417760eac550192a1c9ac934"
   },
   {
    "path": "sdk/navgrid/extract-area-portals.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 8278,
-   "sha256": "4a0ec99914e7dfe3c81540764f1d705f72fbf349df12421898520207ef55ef88"
+   "bytes": 8261,
+   "sha256": "1cc05eb8beb003ee1318802b8558e26dafaf36273c3f6519307a5a54728c29bc"
   },
   {
    "path": "sdk/navgrid/extract-diagonal-doors.mjs",
@@ -155,40 +190,48 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 7083,
-   "sha256": "2280830ca6a00cd279c0ba7da1c6efaf7610ae01b0dc2f607b8bf3edaaf2c903"
+   "bytes": 7017,
+   "sha256": "b886fc243db7febae01eaa992064f1e90a3433f329374b4f5b85b2d83469e0ed"
   },
   {
    "path": "sdk/navgrid/extract-obj-tables.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 2426,
-   "sha256": "beb5b3b09f9c807de6f2c0cbcafbd7e8cfbc0c23179d3f5fbe491ce3394c51a3"
+   "bytes": 2416,
+   "sha256": "18d06c43b338c0203ea8b30f0aae745dfa6ee3e1a3f3752bf64ca4cca5dbe612"
   },
   {
    "path": "sdk/navgrid/extract-portals.mjs",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 9039,
-   "sha256": "80b0c5c630eb957ca1d04a4decf5e7abe09cd69af2632d8eadb6959dc927c873"
+   "bytes": 11254,
+   "sha256": "15b7b77931ff8b38cbcdbdd72c631eb36a970fd9d29f6890057bf0a1db4a9434"
+  },
+  {
+   "path": "sdk/navgrid/extract-relative-stairs.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 6118,
+   "sha256": "9c98e2f45f62c7a7ffb616472740d50e213a308efbac3e1e9351becf1e6202f4"
   },
   {
    "path": "sdk/navgrid/extract-scripted-doors.mjs",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 5217,
-   "sha256": "2e81155d45723c8d164fdff3c4e17c16253148d68e77d7ae8256c636982ab051"
+   "bytes": 5113,
+   "sha256": "78375e696ec410441cd5307f23483140835b5790c41d1c62372cc298601cc9a1"
   },
   {
    "path": "sdk/navgrid/extract-upper-floor.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 2777,
-   "sha256": "f1ef7770b85945d7d6d5178d16f3c3dcd6ef347f1f4d7fc9fed783f0ba8c51e9"
+   "bytes": 3797,
+   "sha256": "5b6caa9e41f1f90baf4cc129a225a0409966df7d28dd87f60c90373c78fb839c"
   },
   {
    "path": "sdk/navgrid/format.ts",
@@ -203,24 +246,24 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 261475,
-   "sha256": "efd842596759b804d2428f368bf772eb33e583dacc737358cdba77bf3dc49006"
+   "bytes": 264560,
+   "sha256": "d0c82125c6c5865bd61ee92fbf57ffeca1d8102053eb83c5d6255f43907253c6"
   },
   {
    "path": "sdk/navgrid/index.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "merged",
-   "bytes": 22611,
-   "sha256": "769759001d3b207fcead8c427bdc78acdd59a142782390a9b2f9e9908a5e903a"
+   "bytes": 29734,
+   "sha256": "a1e46ab81eb95d940dba00780a1b356f5f57946d73f2bbfb7491449939fc5ccf"
   },
   {
    "path": "sdk/navgrid/levels.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "merged",
-   "bytes": 59259,
-   "sha256": "e70bfd2917c4e1a31bce8626a5eb2a42db0450c27276bf2c1d9d9a0a212ece45"
+   "bytes": 92171,
+   "sha256": "94e8f44d2d1ff9e29ba0f7601028d84501b1b5e5f830b488e7b1f69afafe22ad"
   },
   {
    "path": "sdk/navgrid/live-accepted-edges.json",
@@ -235,8 +278,8 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 5385,
-   "sha256": "bbffc60b4b554f248b937951eb602276ad493701eeaf6ea83d16939957d0cd72"
+   "bytes": 7284,
+   "sha256": "fc9bec826965f466745114c5b4d5be397df58155df97fe3cae428dfe4e59245d"
   },
   {
    "path": "sdk/navgrid/locmeta.ts",
@@ -259,16 +302,24 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 4907712,
-   "sha256": "219bf47f95e6823bfc5702405b229f1b518ede0b014976755c9dc2db4b376ff0"
+   "bytes": 5002012,
+   "sha256": "3a0293faadc7d462af4ed1e3f8e9dc422d5f5322cc1463d2788de309ddaa650c"
+  },
+  {
+   "path": "sdk/navgrid/no-wild.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 6249,
+   "sha256": "dd8451c9525b932e964cdfe8fd131c1884b40b37c30c617f2c4e226cdd7e0cbb"
   },
   {
    "path": "sdk/navgrid/obj-tables.json",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 2431,
-   "sha256": "b3651ffa07a48c9e6d728a3265ee5dd8fc4934e37759b6a50b259d42347d32a0"
+   "bytes": 2609,
+   "sha256": "c673434655182ca5f6d185471c8a301f3460f83f415f6ae2aaa80a7fe78a0f82"
   },
   {
    "path": "sdk/navgrid/portal-suspects.json",
@@ -283,40 +334,56 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 41705,
-   "sha256": "eb1ed39d60dd6660b69ca6f8aeb8219dca33b2a79155690935e22cde9aeb669f"
+   "bytes": 38540,
+   "sha256": "a8eba6c31db2bd433f5730bc168caa008c50459d3dffb57009f4d050388720d4"
   },
   {
    "path": "sdk/navgrid/quest-gated-doors.json",
    "component": "navgrid",
    "kind": "new",
    "source": "merged",
-   "bytes": 3941,
-   "sha256": "387333c92607d321a63049480b48771236eee5307d3882b83e6f23da22804785"
+   "bytes": 11071,
+   "sha256": "be7224a64aca10ae885e0562d0e39e67f40209ce501d70a140db4514687c7a2b"
   },
   {
    "path": "sdk/navgrid/reach.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 15706,
-   "sha256": "8cacf49532d6477bcc460f13485ae351ebd3e20bf8cfe34662fd3ec0a2f0c39a"
+   "bytes": 16001,
+   "sha256": "b730345c7776bbeb35b6984999b3718c314956a921ff7860d10dd644ced901ff"
+  },
+  {
+   "path": "sdk/navgrid/relative-stairs.json",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 8769,
+   "sha256": "ac42745eb77d0d36b5bb7ea1e704f6ed1ab78bd07f5ed9f5ca59b33658a61269"
   },
   {
    "path": "sdk/navgrid/render.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 14054,
-   "sha256": "db8cf808ee477a45a87bc24e983714d9484b5dc1748d5fdec68889314e4c7375"
+   "bytes": 14056,
+   "sha256": "ab28b9b881b9d5793467e9cf4a978f7b41bcb8c1c9e952c931bf82dfc0c1c523"
   },
   {
    "path": "sdk/navgrid/scripted-door-ids.json",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 2002,
-   "sha256": "9232ddf78b33e82a6af0ad1763ec62705a285fcc422888c4c818ac55033a1b0a"
+   "bytes": 2057,
+   "sha256": "21956803edb46fe8f48e73666ca5dff5460f14cd58001772536029a536686151"
+  },
+  {
+   "path": "sdk/navgrid/skill-gated-doors.json",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 4039,
+   "sha256": "df6cd55442c53f6cb1d29f3c8d3960152429424dc9bb54631fa0b068ef20aa77"
   },
   {
    "path": "sdk/navgrid/surface.ts",
@@ -331,40 +398,48 @@
    "component": "navgrid",
    "kind": "new",
    "source": "merged",
-   "bytes": 17061,
-   "sha256": "c4808b9cf53b9967884c80a89c60272a8b6bde3b9ced5b6be89ad286ac0d9158"
+   "bytes": 17589,
+   "sha256": "1309109a1482535ff72eb86c0a117de81cffad4a5c8efa036c650a604605deb2"
   },
   {
    "path": "sdk/navgrid/transports.json",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 113406,
-   "sha256": "7140e62900e3d0699c1294aea52a5854f9735732caad3cab6968fd646ce2b0c8"
+   "bytes": 136114,
+   "sha256": "c52bcf0ea95fa172348393f228d92e32e90ca28cc6b77f2fe8a0dcc960da2725"
   },
   {
    "path": "sdk/navgrid/unopenable-doors.json",
    "component": "navgrid",
    "kind": "new",
-   "source": "merged",
-   "bytes": 318,
-   "sha256": "8b29a419642a4539dff52891bdf5c30f6cf21ef4c6a39ddad5d28b6e1cbb3ce6"
+   "source": "core",
+   "bytes": 64,
+   "sha256": "9bfee1ff1154cdc41b041a7b6dee56a546bdf7aa5dc7c2aa3253ac9264c47172"
+  },
+  {
+   "path": "sdk/navgrid/upper-air.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 4331,
+   "sha256": "5c160172690be0616b8be5c6939b7453633713c4127f631f73569ad918fb435f"
   },
   {
    "path": "sdk/navgrid/upper-floor.json",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 426735,
-   "sha256": "2d77e980ad05169f8f57783197d2beb5c0170c32ec7cc32865a7d54a050ac542"
+   "bytes": 290102,
+   "sha256": "04d89e3de7add8bf83740d0c292ac2fb1546cf0cead6916ed6eadfa8e5a6b5aa"
   },
   {
    "path": "sdk/navgrid/v3-door-cuts.json",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 24593,
-   "sha256": "bab07e1fcc84ed11bedb855f9ba6cd976be2cc0ef5d5e3bc220c0204cfdee975"
+   "bytes": 26230,
+   "sha256": "123a0e24e97723579e3b11b12dc8ea932e0599adf82a55292ba7059aee9e03e4"
   },
   {
    "path": "sdk/navgrid/validate-portals.ts",
@@ -378,10 +453,10 @@
    "path": "sdk/pathfinding.ts",
    "component": "navgrid",
    "kind": "patched",
-   "source": "merged",
-   "bytes": 30525,
-   "sha256": "0607d3cd7ebde0542a656e5bf59e1f19da4d3f898fdc155e94675c5fb9cf4e8b",
-   "upstreamBlob": "3c7b2449ff9befb3b653bc9e8cfe4932fea9faeb",
+   "source": "core",
+   "bytes": 31893,
+   "sha256": "4dacbe386651cb881aaf57082a377f111b2689ca55d664b524f3a431815c8704",
+   "upstreamBlob": "fd12b713096ba7a91b8d245ecbd0978d671a5c3a",
    "patch": "patches/sdk/pathfinding.ts.diff"
   },
   {
@@ -399,19 +474,29 @@
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 2087,
-   "sha256": "59e3abf20114887c4d409fe8a5cf09ec08b7db41865dcead439bce069c571098",
-   "upstreamBlob": "d198341f831ad296e05f7130c352194a3b1bfd58",
+   "bytes": 2767,
+   "sha256": "10c68b8d1848ee2049b6b07b1bbd4d0741d7db06e1e2452f64bef604cec3587e",
+   "upstreamBlob": "d4127892f6b5a9536612767204ac4fd7d5358cb3",
    "patch": "patches/server/engine/src/app.ts.diff"
+  },
+  {
+   "path": "server/engine/src/cache/graphics/AnimFrame.ts",
+   "component": "lockstep-sim",
+   "kind": "patched",
+   "source": "lockstep",
+   "bytes": 3693,
+   "sha256": "32534bcb985c6c0bc740a3090c345748630a1da3c828e2c3de39d1b93f7698d1",
+   "upstreamBlob": "86f8260ecf2f74a1bf758f1fb4b5b70d375e1f02",
+   "patch": "patches/server/engine/src/cache/graphics/AnimFrame.ts.diff"
   },
   {
    "path": "server/engine/src/datastruct/LinkList.ts",
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 4500,
-   "sha256": "a27136477018bd48318d030213353984060d2609893957df95621f9fe8436062",
-   "upstreamBlob": "7ab79b1f309500588cb0f6608836684153790192",
+   "bytes": 4694,
+   "sha256": "7fedd1f38ea3dbdafa46ced583df740eca55cf47932ab50152a8cea191254417",
+   "upstreamBlob": "46fe3157d4f468e50274390c7f89a7eb9c921ee8",
    "patch": "patches/server/engine/src/datastruct/LinkList.ts.diff"
   },
   {
@@ -429,19 +514,39 @@
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 15452,
-   "sha256": "93cb214322c044b2f891a9e356bd03a23625c804fc0cb35e056a1db711e85a60",
-   "upstreamBlob": "07f4adf32db229d4ab79aed9d49ae126933205e5",
+   "bytes": 16273,
+   "sha256": "a796d1c8f0ab1993c5afd7d2db4dd22b731590161a9a63cd2b192efc2c80197d",
+   "upstreamBlob": "c4b3935f5f24e54858d801c8a2eea93c47bbb993",
    "patch": "patches/server/engine/src/engine/entity/NetworkPlayer.ts.diff"
+  },
+  {
+   "path": "server/engine/src/engine/routefinder/CollisionEngine.ts",
+   "component": "lockstep-sim",
+   "kind": "patched",
+   "source": "lockstep",
+   "bytes": 11256,
+   "sha256": "e655dddfeb68fc48029bbe7e012a57fac758216395aa2ff227a30f832a0fff4c",
+   "upstreamBlob": "6ded247d5dce5649a72fb45e17c06bb3b5f577e7",
+   "patch": "patches/server/engine/src/engine/routefinder/CollisionEngine.ts.diff"
+  },
+  {
+   "path": "server/engine/src/engine/script/handlers/InvOps.ts",
+   "component": "lockstep-sim",
+   "kind": "patched",
+   "source": "lockstep",
+   "bytes": 34092,
+   "sha256": "716482a5e5baa4620c8301a06a3d6aec746c23c74d20aae24352c70d967df9c4",
+   "upstreamBlob": "6faeb9ebc8ced3d62a822f10d6e578d4eb5ea2ea",
+   "patch": "patches/server/engine/src/engine/script/handlers/InvOps.ts.diff"
   },
   {
    "path": "server/engine/src/engine/script/handlers/ServerOps.ts",
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 13997,
-   "sha256": "1d0368e866eeba752da3b805047469f773d82c1e9544185a90ae85b509dc1b05",
-   "upstreamBlob": "99ec3f5c339fcfec061a915b1326103c747fbd35",
+   "bytes": 14596,
+   "sha256": "80444efba44e578d0379cdd6784e7e654f300ad34df6a077862eda578e956fa2",
+   "upstreamBlob": "7239c501a744005f8a16c608c1772422b0f27521",
    "patch": "patches/server/engine/src/engine/script/handlers/ServerOps.ts.diff"
   },
   {
@@ -449,29 +554,49 @@
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 127257,
-   "sha256": "3d51f4b4ff2e046d0b6a49581eb953e4323307d58955d5332a0b858e018db146",
-   "upstreamBlob": "4cc1b0b4c92430a823afad2ba4ca5bdbad90b94a",
+   "bytes": 136330,
+   "sha256": "fc81a981ea1f851b3c59366ef4eb3245aa5620a2cbf5d72d6df4fd25f35bdb82",
+   "upstreamBlob": "01d2cd290f87105bc74f7ab48cc3665b4ca2aa66",
    "patch": "patches/server/engine/src/engine/World.ts.diff"
+  },
+  {
+   "path": "server/engine/src/io/Packet.ts",
+   "component": "lockstep-sim",
+   "kind": "patched",
+   "source": "lockstep",
+   "bytes": 15493,
+   "sha256": "76c50aab489883cf9c6f1db8e4bff7fe2aa01bab903f5a3f60591d3531ccf4e2",
+   "upstreamBlob": "9159ccd0cc49e592e2ab25ab67023e5b22d5902b",
+   "patch": "patches/server/engine/src/io/Packet.ts.diff"
   },
   {
    "path": "server/engine/src/network/game/client/handler/ClientCheatHandler.ts",
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 28911,
-   "sha256": "95aaab1d596e533952466312cdde342a387cb9613035c50b188e5d5708ee2aff",
-   "upstreamBlob": "e1debea5921ec5ad1018f9a4411850218fde9123",
+   "bytes": 28979,
+   "sha256": "8efac494407a8f4163efc2df90b08e00857b5ad6e97ed33a64212be007b479af",
+   "upstreamBlob": "08b730da83f1438ab8b3a70ac1bba17535d033b6",
    "patch": "patches/server/engine/src/network/game/client/handler/ClientCheatHandler.ts.diff"
+  },
+  {
+   "path": "server/engine/src/network/game/client/handler/OpNpcHandler.ts",
+   "component": "lockstep-sim",
+   "kind": "patched",
+   "source": "lockstep",
+   "bytes": 3432,
+   "sha256": "65f6af60064ec0708eedb7d9106d1bc02ede0a7fae4b9565849c30b1661bf887",
+   "upstreamBlob": "ead0c84ceb5b7f3a7c46a8c04d4046c9c285b472",
+   "patch": "patches/server/engine/src/network/game/client/handler/OpNpcHandler.ts.diff"
   },
   {
    "path": "server/engine/src/server/ClientSocket.ts",
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 2316,
-   "sha256": "572b9bbc472929444b0612e6e966bb02656808cc898d4e523ad74235f6d4b6bf",
-   "upstreamBlob": "d47ff3e9c5282608059a1b718e1687361eb37741",
+   "bytes": 2564,
+   "sha256": "c0b5156b5fae75c098d13e10114202a59b1113a3fbad90db84a8cfbb129be893",
+   "upstreamBlob": "4ced1447df21078f6ad451ac3b3f58ead02fb782",
    "patch": "patches/server/engine/src/server/ClientSocket.ts.diff"
   },
   {
@@ -499,8 +624,8 @@
    "component": "lockstep-sim",
    "kind": "new",
    "source": "lockstep",
-   "bytes": 22679,
-   "sha256": "6da25e16af1a4e54593ea155e66b8836b53156249e61606d11ccf334e0c58255"
+   "bytes": 22712,
+   "sha256": "91c207b10cacb186f07c352bd0fee31fa4efc19aac36e7c23acc84134031069d"
   },
   {
    "path": "server/engine/src/simdoors-audit.ts",
@@ -523,24 +648,24 @@
    "component": "lockstep-sim",
    "kind": "new",
    "source": "lockstep",
-   "bytes": 7987,
-   "sha256": "3c1b4111befe2392514551e6a4e03ccc21e89370d9a37743af5caf812b6d515e"
+   "bytes": 8517,
+   "sha256": "c0a431c98908bdfdf8f6b1b94064f287e6e4300f3eb73a3770c0652eaf717b4e"
   },
   {
    "path": "server/engine/src/simfast.ts",
    "component": "lockstep-sim",
    "kind": "new",
    "source": "lockstep",
-   "bytes": 830,
-   "sha256": "4f963eafecd89129bd44b6a76f7273b8891da4773bfab34ddf55781c162d551f"
+   "bytes": 767,
+   "sha256": "98d84ba85ab627074731a5455620ec9f3c97ac86f61f1791e7993bd993822540"
   },
   {
    "path": "server/engine/src/simnet.ts",
    "component": "lockstep-sim",
    "kind": "new",
    "source": "lockstep",
-   "bytes": 2800,
-   "sha256": "f5e25125b0efab15b77c000c95b2e68336d7eed96632296ef0f20f3f7436b11e"
+   "bytes": 4047,
+   "sha256": "dc87568752ed3117f4772025bfe48e7bdeb2d084cef3af87d32e3daaab30bbb6"
   },
   {
    "path": "server/engine/src/simprof.ts",
@@ -555,17 +680,35 @@
    "component": "lockstep-sim",
    "kind": "new",
    "source": "lockstep",
-   "bytes": 1991,
-   "sha256": "41b7050e02d36dab70e9a172397437612fdddf6efe25613245358c42711641d3"
+   "bytes": 1926,
+   "sha256": "5800127c74b370e563310c67730ad87a318ad20c7e6dea9e0bf38c82186da6a4"
+  },
+  {
+   "path": "server/engine/src/simsleep.ts",
+   "component": "lockstep-sim",
+   "kind": "new",
+   "source": "lockstep",
+   "bytes": 5487,
+   "sha256": "c3e6998444f9944f4740aacc0c0e8ae4ec363c048f7a9eff39d2b63ff573b766"
+  },
+  {
+   "path": "server/engine/src/util/SecureRandom.ts",
+   "component": "lockstep-sim",
+   "kind": "patched",
+   "source": "lockstep",
+   "bytes": 920,
+   "sha256": "858b62de5ddf9d393d6b9fc22fda86b16367f08f2a1f8a02005705d3004a1601",
+   "upstreamBlob": "41bfd07a11ff518e59a6bb18b4f4c7112738ab36",
+   "patch": "patches/server/engine/src/util/SecureRandom.ts.diff"
   },
   {
    "path": "server/engine/src/web/index.ts",
    "component": "lockstep-sim",
    "kind": "patched",
    "source": "lockstep",
-   "bytes": 23423,
-   "sha256": "f55f90b75bbab48aefe38d46de82ac8c351b8f141a1d46455a827e76fb8ed133",
-   "upstreamBlob": "90f70592f8fb3d507f5c9a6375301991a3d4d217",
+   "bytes": 27607,
+   "sha256": "da30153d0e8eefb064be37fe5994bbedb917a073af18fb57ac2c2371dcb2d8cf",
+   "upstreamBlob": "133787567e2279d62230a7c66159e76f85d29270",
    "patch": "patches/server/engine/src/web/index.ts.diff"
   },
   {
@@ -573,10 +716,18 @@
    "component": "navgrid",
    "kind": "patched",
    "source": "core",
-   "bytes": 25923,
-   "sha256": "f35c9a9a7096ddbf356547588979e55c4c8f4cb51c6933e2ff4008214495c88a",
+   "bytes": 25915,
+   "sha256": "ebfc8c4c5cf034ff64af11988778273109d0c891839177a6fc9369899c775a6b",
    "upstreamBlob": "4f4033fd77ea94a7c89caa22aeef4de28f53497e",
    "patch": "patches/server/vendor/rsmod-pathfinder/rsmod-pathfinder.js.diff"
+  },
+  {
+   "path": "server/webclient/headless/async-fs.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 46838,
+   "sha256": "a1798147b23f0016ae87f798e77a198ab741e9176cfc2862ef49eaf2284a9aa1"
   },
   {
    "path": "server/webclient/headless/bank-sites.ts",
@@ -599,16 +750,16 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 5604,
-   "sha256": "ab368b05c715e97edfc6521f2fcadff53f0ab474e0dc2f8f096da546ce9e1e1a"
+   "bytes": 5601,
+   "sha256": "264f9f87ab78536bc307cb64c4e821568eceab7bc21d65fb42768971d90816a9"
   },
   {
    "path": "server/webclient/headless/capability-tables.ts",
    "component": "leanclient",
    "kind": "new",
-   "source": "core",
-   "bytes": 14621,
-   "sha256": "21c2f3414208586b11fef7f1726c94baba6ebff11ffbdc9ce16015ac6f0b2a78"
+   "source": "merged",
+   "bytes": 15074,
+   "sha256": "f55cf2c3b128ff69e1fde96dafb4a571863e6f967813f3679b0c9293dbe96b83"
   },
   {
    "path": "server/webclient/headless/carried-risk.ts",
@@ -671,8 +822,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 85009,
-   "sha256": "d5350f4c8791557d5f1be54aa1cfcca24f6561deb8146ae8a13c6c6364b4d24f"
+   "bytes": 85669,
+   "sha256": "30cc084712873ae2f547e3efc8cde83f78f2fdd732cdb844b79eb9e66c64bd6b"
   },
   {
    "path": "server/webclient/headless/data/extract-quests.mjs",
@@ -699,6 +850,14 @@
    "sha256": "010a983977ef19e03f35fe2e4e65bb4849f59fbeaf972248eb9736d5081e65bd"
   },
   {
+   "path": "server/webclient/headless/data/extract-tab-components.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 3940,
+   "sha256": "5ed14238468f6160c8606207c3ee690eb0490bf5b7e745ee9c46b56847dab6ae"
+  },
+  {
    "path": "server/webclient/headless/data/extract-weapons.mjs",
    "component": "brain-sim",
    "kind": "new",
@@ -719,48 +878,56 @@
    "component": "leanclient",
    "kind": "new",
    "source": "core",
-   "bytes": 344290,
-   "sha256": "489c054f15ef108fc83c8c3ac93386b77e49f0dc2b6cae4edc88e24b538a2830"
+   "bytes": 358603,
+   "sha256": "ffcb6cc96b7ae81efa0c486e6bc39ce8c316be7e435acafcdd75fed941f45f36"
   },
   {
    "path": "server/webclient/headless/data/obstacles.json",
    "component": "leanclient",
    "kind": "new",
    "source": "core",
-   "bytes": 841894,
-   "sha256": "da209ca7a6d0bf038266637201e1cfed47be061086c276c0a7b1aa40ed008f33"
+   "bytes": 860729,
+   "sha256": "158a73fd771a016a4f8a3221aceb48371c9112eb2b3ca19b7f19a9aa436eb4b6"
   },
   {
    "path": "server/webclient/headless/data/spells.json",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 17350,
-   "sha256": "b9d4aa6a4d5b9cd6a45445580e1fef29f3ece1ce0099d8673944e05eae94e20a"
+   "bytes": 17392,
+   "sha256": "13a3b99f9255f26a3501326ae1b55a44cd7961660225f83cc2a9bce6ff0ad55e"
+  },
+  {
+   "path": "server/webclient/headless/data/tab-components.289.json",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 2179,
+   "sha256": "c437af33a7ea2db693dabdf92520ecc07beae89dfb9670acef787303dd9043a3"
   },
   {
    "path": "server/webclient/headless/data/weapons.json",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 275250,
-   "sha256": "f7921dfd54a1ea9420ed666f07e36159808f90524d806cc96af0bf1ee32216fd"
+   "bytes": 282243,
+   "sha256": "408834be8f2cab0a897147903bb78347901837ab6802b5c65df4bb21d7eb5349"
   },
   {
    "path": "server/webclient/headless/data/wood-sites.json",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 1242980,
-   "sha256": "c9ef96bb33935399e5e04730a5a4d2a331a6ad8b7d0ed19684fdf81a302aca9f"
+   "bytes": 1282163,
+   "sha256": "cae00bd33890e04e46ec8dc2c63347c1e55c0061a27ccb6cfbeae7cbc2f3172e"
   },
   {
    "path": "server/webclient/headless/door-table.ts",
    "component": "leanclient",
    "kind": "new",
-   "source": "core",
-   "bytes": 331668,
-   "sha256": "b685199ce66a66f440d4e65496ac61cfa4457131bad6a0514110598f442955a4"
+   "source": "merged",
+   "bytes": 344823,
+   "sha256": "b76f6e3e17d442f80e49ac080a0334ffa7469cde770e77cac9031cd2332edf14"
   },
   {
    "path": "server/webclient/headless/entrana.ts",
@@ -774,65 +941,73 @@
    "path": "server/webclient/headless/gear-table.ts",
    "component": "leanclient",
    "kind": "new",
-   "source": "core",
-   "bytes": 20559,
-   "sha256": "217f30685347b07d95c5b4a2f3965836e6102e52bfd1182c54604519a3707fe6"
+   "source": "merged",
+   "bytes": 21305,
+   "sha256": "2bd1af89bef7694891672925e23b8fd749095bbaf992ff8e74d6b01bc9eb8e2b"
   },
   {
    "path": "server/webclient/headless/interaction-ack.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "merged",
-   "bytes": 38473,
-   "sha256": "1436a6831ab9a31a0476a97d331a7d0634d444caaaedecd46483fe0c5ce42136"
+   "bytes": 38428,
+   "sha256": "60b8edb78f54202a8e42b79a58bad37cda0fbc027ee670daa61e99c609731aa4"
   },
   {
    "path": "server/webclient/headless/interior-portal.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 355,
-   "sha256": "4aaaeedf1d9266cb2091544970dc46a4e433e56a1f1263e7bcdd6aed55ddaa61"
+   "bytes": 838,
+   "sha256": "e565addbb2b2cb3cfdc001614ada366a075d97d576f32211555bc132f7d31804"
   },
   {
    "path": "server/webclient/headless/item-values.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "core",
-   "bytes": 548590,
-   "sha256": "bdd8c62e2cd22ef0b126a04873243b63573b7a34d08205bddebfad3cd2f345d9"
+   "bytes": 563334,
+   "sha256": "f6d0f30fdfe1652f23bae353ca1eb9bb2ba72bbeef2faed25ec4ad70201fd8f2"
   },
   {
    "path": "server/webclient/headless/leanbot.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "merged",
-   "bytes": 578923,
-   "sha256": "f9aed333dfc87be0d0ed2763b843d957cb6e8ab8ca60894ae5125448393834ef"
+   "bytes": 690060,
+   "sha256": "09ca9051399bca66149fa4f011d5ae8798a39a1029cd4377a795fd2ffdffe7d3"
   },
   {
    "path": "server/webclient/headless/leanclient.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "merged",
-   "bytes": 58617,
-   "sha256": "600b2668428479696e5f422cacfa01b5ef1f873155a3639656d5c73c08c01aaf"
+   "bytes": 73177,
+   "sha256": "412198cfaacb37b665aa9fe840e1c40c5edffc19c29d15072086ad996211475e"
   },
   {
    "path": "server/webclient/headless/loc-scene.ts",
    "component": "leanclient",
    "kind": "new",
-   "source": "core",
-   "bytes": 34263,
-   "sha256": "e100725ef680353183f3687d35d15040bdfddec3e22108097c47a0d84b272285"
+   "source": "merged",
+   "bytes": 34572,
+   "sha256": "c82229cda136dfda381442c4e4cd86050c76f6ee7b65deaae4948bce96c070ea"
   },
   {
    "path": "server/webclient/headless/lostcity-spirit.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 10246,
-   "sha256": "e3dd07d6253fecc759a1b5b4bf1f718570954700573d714fcf592c546473c729"
+   "bytes": 10129,
+   "sha256": "2052da0daba7ee4e3c228069a126ea483d70321306b1be7b7a26343a640331a3"
+  },
+  {
+   "path": "server/webclient/headless/noroute-memo.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 2947,
+   "sha256": "0db413501a21d69ec879d523390c87777d158950fc6cb30d35d75837b05aa0bb"
   },
   {
    "path": "server/webclient/headless/npc-scene.ts",
@@ -847,80 +1022,88 @@
    "component": "leanclient",
    "kind": "new",
    "source": "core",
-   "bytes": 11160,
-   "sha256": "96fc9077c5bcd7cdaf1f92ef908933404d53b5071d2dfa759c24494af2990a51"
+   "bytes": 11170,
+   "sha256": "6dbfd6e71fe33df038c4c6ec4a548b5304b0e63dfd60d0e9a4bda98a2fe37984"
+  },
+  {
+   "path": "server/webclient/headless/plan-guard.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 15145,
+   "sha256": "f9c31c516f975c570a3d4047c71aebadb966aba7e79271e5ce97ef1102a94973"
   },
   {
    "path": "server/webclient/headless/progress-watchdog.ts",
    "component": "leanclient",
    "kind": "new",
-   "source": "core",
-   "bytes": 16813,
-   "sha256": "94d0c1c7ab1ed4b062ffb8833790381978cfe4ab49f08638ed2c900171edfe88"
+   "source": "merged",
+   "bytes": 19029,
+   "sha256": "d1404f157b2b88699f1b722c2bfa54450a2b885fde85b2f4606f4447da403887"
   },
   {
    "path": "server/webclient/headless/quest-death.ts",
    "component": "brain-sim",
    "kind": "new",
-   "source": "core",
-   "bytes": 84802,
-   "sha256": "3753fc70af14357b03bf8ed226e3896e503d8223fcfcf78bbf0217eb0a899277"
+   "source": "merged",
+   "bytes": 85631,
+   "sha256": "49f3d22e05ccf1b5a3a344a3b992bac19eb4367c9ad42b3cf66e0c12141f7bab"
   },
   {
    "path": "server/webclient/headless/quest-lostcity.ts",
-   "component": "brain-sim",
+   "component": "quests",
    "kind": "new",
-   "source": "merged",
-   "bytes": 55398,
-   "sha256": "5667ec364417a1e97fe3e6f7df8eb3f9ca73db0e4d089d0edd27dd265c4c18a4"
+   "source": "qp",
+   "bytes": 61933,
+   "sha256": "f69a20896029a0402a534beaba3b00ce70f2bf8e0ed7e8eb1ea507339147ebce"
   },
   {
    "path": "server/webclient/headless/quest-runner.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "merged",
-   "bytes": 65468,
-   "sha256": "8b45b5c0f3026efb1b944e63b53b1d4d0b0f0d02e0217a6d9845a791fa75bcfa"
+   "bytes": 65477,
+   "sha256": "551e06d5e594630f3d126745eba3375580e964f4ff10fabfdf84ee60b416fa73"
   },
   {
    "path": "server/webclient/headless/quest-state.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "core",
-   "bytes": 97065,
-   "sha256": "b4ea435c60dc172251c52357e58412f026c1f1ad6dff8677cfa0c1e3b7623f45"
+   "bytes": 97993,
+   "sha256": "b05c81627b68313ff793c9fb8e730d7d38eaffd131646801067c4033fc950083"
   },
   {
    "path": "server/webclient/headless/quest-supplies.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 39407,
-   "sha256": "e33935aa2d7c59b9f5319d3dbca4f97521e9dfe990067b20b190835c2f727571"
+   "bytes": 39381,
+   "sha256": "ef9439ff9f01edca6e93d24d23ee7ee4b8564651ebe2d75e898dc4a2eb04f52e"
   },
   {
    "path": "server/webclient/headless/quest-troll.ts",
-   "component": "brain-sim",
+   "component": "quests",
    "kind": "new",
-   "source": "merged",
-   "bytes": 57596,
-   "sha256": "144e03ba987f2afd0dd98eec2d122aa2def084d97f9274a0e0eea61626bacd51"
+   "source": "qp",
+   "bytes": 96810,
+   "sha256": "716522b57b9203b4ad6a3eb139f9f2f6ada9c66a835f4605542223a4d7f9f763"
   },
   {
    "path": "server/webclient/headless/quests-share/run-death-plateau.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 3436,
-   "sha256": "b9c66f628ab7ad980a9a4aecd62edcca5a148e713a581d37554b477671d8795a"
+   "bytes": 3772,
+   "sha256": "11dcdd176c6829178c7af217abb73d3c6307c5130609052c8b209554c0948237"
   },
   {
    "path": "server/webclient/headless/quests-share/run-death-plateau.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 8217,
-   "sha256": "17369888ca27c9b04ea71e3e8d296daa69688b792a5c78cf68811e7e373de67b"
+   "bytes": 8376,
+   "sha256": "9d7831c3a9ea71b7de14f35f864152b8c399f3719d5e7ad1d2e908d19474fa6c"
   },
   {
    "path": "server/webclient/headless/quests-share/run-lost-city.share.md",
@@ -943,8 +1126,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2419,
-   "sha256": "5da6c41aa4843d84010f4a8781a9661d51cfabb2763258ccd5977904ff572cf6"
+   "bytes": 2395,
+   "sha256": "abd034fb208c511c5d241ef5a7bd1c9c178a8e051ddc9be335c4857377d33397"
   },
   {
    "path": "server/webclient/headless/quests-share/run-rune-mysteries.ts",
@@ -975,8 +1158,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 11658,
-   "sha256": "fa423689775fc93cd03a25d6b6d5455554c751b3613c5db508c10f2176d15165"
+   "bytes": 11925,
+   "sha256": "857d04f8279076eb3ade652cfd585b41d1a1c62b357aa949987314bb368b353e"
   },
   {
    "path": "server/webclient/headless/ranged-kit.ts",
@@ -995,20 +1178,28 @@
    "sha256": "3be5cbb8330cc366eeb7ec47edfc2245eb1228606e85c9bf9a2bda13b341dbf3"
   },
   {
+   "path": "server/webclient/headless/realm-host.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 5676,
+   "sha256": "8105e34ad41b09198b5e73d96556f94e2175232a2cce95b4d4feb2468ef01596"
+  },
+  {
    "path": "server/webclient/headless/rm-driver.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 27225,
-   "sha256": "3e15a6bb7c1e1a1ce434a8e0b72f34d57e249f42b46c7e709db120c88ce86c70"
+   "bytes": 27146,
+   "sha256": "3bf08677b832e3ecdb0756b11c2e4b26a791fbdee557004330ea7bae1f081060"
   },
   {
    "path": "server/webclient/headless/route-danger.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "core",
-   "bytes": 13842,
-   "sha256": "6b90b8c729d2dcdc37284eb446ab349ee1d22eb4ef4e868733ce4061ce3c1ec3"
+   "bytes": 13739,
+   "sha256": "fe35b8060661149d1cf3bdf67df8baa381157ecba087c1d4704cc83f8809b067"
   },
   {
    "path": "server/webclient/headless/route-feasibility.ts",
@@ -1027,6 +1218,22 @@
    "sha256": "b787105ac149c017cf63f98cc2aeb34f88db406b2f6972fdefb661326d80d574"
   },
   {
+   "path": "server/webclient/headless/scripted-menus.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 11898,
+   "sha256": "11bc29369dd2271f7b3ae5c40a0dd616747ee99d947afe949b82ca30906c93df"
+  },
+  {
+   "path": "server/webclient/headless/side-modal-guard.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 6608,
+   "sha256": "6eb376ac240f0c0a63b5e9c5cad5cc7161dc6d5d09b819de771fc3a7004d39b3"
+  },
+  {
    "path": "server/webclient/headless/sim/ARCHITECTURE.md",
    "component": "brain-sim",
    "kind": "new",
@@ -1039,8 +1246,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 65598,
-   "sha256": "d7a66fbd9d37df26794363f36d3261f1320fb87955054ae47e976df9facced3b"
+   "bytes": 65437,
+   "sha256": "576607b43e7c6df7dd371522d1b89bb93246da9c2e28b1198f4cbc3658eeef6d"
   },
   {
    "path": "server/webclient/headless/sim/capabilities.test.ts",
@@ -1063,8 +1270,8 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 10258,
-   "sha256": "1d45cf9685a7008cb35205c3b9e905d88f3c84c487729b450715534a2bd5e05c"
+   "bytes": 10225,
+   "sha256": "58469c2cfa3061e7efe29db056aafefb020e1c0d255afc1a94d623b106b1809c"
   },
   {
    "path": "server/webclient/headless/sim/chat-wire.test.ts",
@@ -1079,8 +1286,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 2228,
-   "sha256": "26b4ec20a4fa149062938a787e3dab4862c77d7df515ccdc4c1c3ce473faf91e"
+   "bytes": 2227,
+   "sha256": "c58c7cd8d1c4d198406681b0fd743da7b690486fe6a35ca6baf0033081a9ee04"
   },
   {
    "path": "server/webclient/headless/sim/collision-order-probe.ts",
@@ -1111,8 +1318,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 22866,
-   "sha256": "23a3807eaf54d7d7617452c62556d24287ab64d89053c7e52ab7ab343167057e"
+   "bytes": 22924,
+   "sha256": "048ab68466930f35832c1af34d8899f042abb78370d67e96043b3473887dce89"
   },
   {
    "path": "server/webclient/headless/sim/content-names.ts",
@@ -1127,8 +1334,8 @@
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 153207,
-   "sha256": "81911a6af7bc94e4ac53e8cb9770b63e585315ef2c1ed37af67899973dff0555"
+   "bytes": 168880,
+   "sha256": "167edafb1325409ebea5e49f13928fb3699a8bc39c278291d23a2504c0737a63"
   },
   {
    "path": "server/webclient/headless/sim/crowd.test.ts",
@@ -1137,6 +1344,14 @@
    "source": "core",
    "bytes": 3745,
    "sha256": "05782bea34a79a42d8b5eecfd11d8c3f033abe60da0ef516077b282a0fd578b0"
+  },
+  {
+   "path": "server/webclient/headless/sim/dialog-tele-settle.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 6979,
+   "sha256": "f42cf50d4d1fff03a254cadda5a8cac3b223171dcab01c7a84e470431b8ba996"
   },
   {
    "path": "server/webclient/headless/sim/door-cross.test.ts",
@@ -1175,16 +1390,48 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 44115,
-   "sha256": "b2163267b3f0a94e5b1d2949afff460e3d4a4df474e432f8e117154a7c6f2ca9"
+   "bytes": 44068,
+   "sha256": "89f70776ec0c7d7a8b8b6adaa569dd9def1bf74c6a1b7ba97b6f004892259f70"
+  },
+  {
+   "path": "server/webclient/headless/sim/fee-short.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 1353,
+   "sha256": "917be86e11ea2b1d9f82fe5e80d51e79995e3bc3dd657a5a771eb5aad9efe460"
+  },
+  {
+   "path": "server/webclient/headless/sim/gated-doors.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 5649,
+   "sha256": "397c8d38342b48513e2350955cf4702cb680e504ac6af75e7c8de1c1dd5bf158"
+  },
+  {
+   "path": "server/webclient/headless/sim/glider-wild-route.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 7623,
+   "sha256": "0593d2c4ae54ba7e8fcd5036b02484cb60737fcbf4b39d5d4bc8da64a1f352a5"
+  },
+  {
+   "path": "server/webclient/headless/sim/gnome-upper-ground.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 3446,
+   "sha256": "3e487527a0fadd31f17259333cba6d61a6eaf8bbabdc1e76e5dce25fb1a298d7"
   },
   {
    "path": "server/webclient/headless/sim/harness.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 17724,
-   "sha256": "ce89de79f4f48d41766bd89d473102fdabb158f936499084a8fd1d6228bad408"
+   "bytes": 18447,
+   "sha256": "c6c4de969ea7f4010cb49826c34dddd515aeb16b137118194ac5e655fd529943"
   },
   {
    "path": "server/webclient/headless/sim/interaction-ack.test.ts",
@@ -1193,6 +1440,38 @@
    "source": "core",
    "bytes": 33848,
    "sha256": "f3f2950294af89e3bb0b3e7c6f3fb218751b29042f869508cdc6174f267ffccd"
+  },
+  {
+   "path": "server/webclient/headless/sim/inv-partial-grow.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 1528,
+   "sha256": "de32e2d8e298c423d2b1270d3212b9c29094792a493d8c6ee8c0af428b865a5d"
+  },
+  {
+   "path": "server/webclient/headless/sim/kharazi-chain-resume.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 4053,
+   "sha256": "93aeb6b6f7064972b10e55ab77bf05c08d0c9d7f3890a0785817932a84a465da"
+  },
+  {
+   "path": "server/webclient/headless/sim/lc-selfpos.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 5972,
+   "sha256": "191e32cb54c85efce034083e104cebd9d72f9728689f5e73d188328f929895e5"
+  },
+  {
+   "path": "server/webclient/headless/sim/leaf-seal-probe.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 1767,
+   "sha256": "7f27b917092bdc45b9969ccfd3bcb31a6b487072369a3bfc3abe08b69adb2368"
   },
   {
    "path": "server/webclient/headless/sim/levels.test.ts",
@@ -1211,12 +1490,20 @@
    "sha256": "69f9724725107eae2f3778d7a7de1476494f0c445848a41cb64a57e084bde5a3"
   },
   {
+   "path": "server/webclient/headless/sim/live-host-guard.probe.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 1882,
+   "sha256": "9bea4eca583eb8c611b8d3aa6b55f691ceea675f9bd24464680d3f7f7d79b4b3"
+  },
+  {
    "path": "server/webclient/headless/sim/loc-scene.test.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 19180,
-   "sha256": "3b761ac1df6d981c301fed7eb28103cba2f8eb3b9feb00a325f7d0c9a602b775"
+   "bytes": 19335,
+   "sha256": "6a08301f1ea1b2dd9f4ef9141b3845cf8be80c7490a46fd7ef54b861489b6c87"
   },
   {
    "path": "server/webclient/headless/sim/locscene-wired.test.ts",
@@ -1243,6 +1530,14 @@
    "sha256": "6f19ddd30c6019517209dc8d3e989dda70dac23dbf4bd15098a24998180ac167"
   },
   {
+   "path": "server/webclient/headless/sim/medds-manor-geo.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 3570,
+   "sha256": "4eefcf174f1b8ff1cce8bf038351411a6fe96018f8453dce83ace6b31706913c"
+  },
+  {
    "path": "server/webclient/headless/sim/mltravel-teleport.test.ts",
    "component": "navgrid",
    "kind": "new",
@@ -1259,20 +1554,28 @@
    "sha256": "5cf85d6a6feafccd02878e8d3728b3c5ba0e8618a12d70bfc9f33836938ac37d"
   },
   {
+   "path": "server/webclient/headless/sim/nav-fastfail.test.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 6143,
+   "sha256": "1498ae37ee18693c172e7aa30e369c80f57ae024bf4419beedc648e5268fe516"
+  },
+  {
    "path": "server/webclient/headless/sim/nav-travel.test.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 12012,
-   "sha256": "96610b25249e157dbee069a7bcc8d81ac8d9aacd2a72a6ad7b58843da181c17e"
+   "bytes": 12136,
+   "sha256": "a7c8bb4f5e806c3e58b30960612522c777e204f2b52389da2e398257e18611d6"
   },
   {
    "path": "server/webclient/headless/sim/navgrid-allstrata-geo.test.ts",
    "component": "navgrid",
    "kind": "new",
    "source": "core",
-   "bytes": 8271,
-   "sha256": "c51f14dc5c8965548c742ef0e551d833945436b8f86adb395e183a42ed78f77c"
+   "bytes": 8388,
+   "sha256": "797a8e5b5cb41a06ac216b2ecc4977fb2df04bd24236d39c25ca7462c2223e3b"
   },
   {
    "path": "server/webclient/headless/sim/navgrid-coverage.test.ts",
@@ -1283,12 +1586,28 @@
    "sha256": "8e05c06bd1d9d4a24b7c061f65bb4166a85897634a502d53485321eb624c3d4c"
   },
   {
+   "path": "server/webclient/headless/sim/now-order.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 1960,
+   "sha256": "c768aa0aa730603514c9fee62efc590e48c3c0ec491d341dc554219e356f8957"
+  },
+  {
+   "path": "server/webclient/headless/sim/npc-op-wire.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 2340,
+   "sha256": "9bff021df3ce1e06dd330acf42bc027cdd9170767bae57051a213f992d2a48df"
+  },
+  {
    "path": "server/webclient/headless/sim/npc-scene.test.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 26674,
-   "sha256": "d52fc4addcd4966689c2cbd1e32c318c73cc02d3f067de973d2666edc10c59be"
+   "bytes": 26705,
+   "sha256": "a5d7f2093748bc3fffe6acc192f3007ea1021e0a7eba1ce67edd707378d3a3b4"
   },
   {
    "path": "server/webclient/headless/sim/pathfinder-trap.test.ts",
@@ -1319,8 +1638,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 32205,
-   "sha256": "1224ddc67060c6a4f620293ec64d76e2de45cc6ef744c1cbc7a049be9133134d"
+   "bytes": 38385,
+   "sha256": "009ce2f8c56615b4f686cf2b5097f8109005aa0bb31bff3060378b058c3ae389"
   },
   {
    "path": "server/webclient/headless/sim/quest-death-dice.test.ts",
@@ -1335,8 +1654,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 29868,
-   "sha256": "782b27a33ecf576c885a8c127aef9765e95eec26e359e1a37c690517bc6c8820"
+   "bytes": 29784,
+   "sha256": "a72e7679ad8dbf4f3ca1696f0319270cbef0a96468d4958b1ed7d2f027b523c3"
   },
   {
    "path": "server/webclient/headless/sim/quest-death-sim.test.ts",
@@ -1351,8 +1670,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 38375,
-   "sha256": "7642ccbdee1a87ef86f141745b9c51dceb60022765be85f62ca8fca8f63d3476"
+   "bytes": 38410,
+   "sha256": "da903e5a92e25894dd217783786e8d9563bad3a7dcfa2b4b3112b2286f483caa"
   },
   {
    "path": "server/webclient/headless/sim/quest-drift-dp-troll.test.ts",
@@ -1383,24 +1702,24 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 49646,
-   "sha256": "aa2d1e230be728303f7946ad1fa306392ee37084c2dd9a9ee88406a0c115e7e2"
+   "bytes": 49649,
+   "sha256": "64b343e1f701ac80cf85951e01a0703f28da30ca023289dabc61907e17e41e4f"
   },
   {
    "path": "server/webclient/headless/sim/quest-state.test.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 38690,
-   "sha256": "516ecf0d937b4e2565850aec0b5949c51bdd8c6dd13a5b866f4ae346127e3853"
+   "bytes": 38900,
+   "sha256": "402fb3e8015ed7a52ecec7584416cc20e766f003eadef2a369c973379c467d9f"
   },
   {
    "path": "server/webclient/headless/sim/quest-supplies-sim.test.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 14637,
-   "sha256": "8b2759ce5c1404fbc63133e869cd3eb1cf35852b1c08af76ca224b07056389ce"
+   "bytes": 14655,
+   "sha256": "86722d106a9a150644cdd84826c19cf4b7128dbdd8f5912b09bbb6666ad2866a"
   },
   {
    "path": "server/webclient/headless/sim/quest-supplies.test.ts",
@@ -1447,8 +1766,16 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 17347,
-   "sha256": "d0012f4197ca7b02e722a44b18c846fef143281fd1427cda7e27ded5d40de934"
+   "bytes": 17383,
+   "sha256": "130eedaa550c5fa00310b15f5ca3ff69f4c1867f3b844711e05a8e013c804302"
+  },
+  {
+   "path": "server/webclient/headless/sim/reach-memo.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 2635,
+   "sha256": "5476e2eaa85eabaeae60cd7b56adb01f51e7c8fe83aebafc74aa4f4a35e930f9"
   },
   {
    "path": "server/webclient/headless/sim/README.md",
@@ -1471,8 +1798,16 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 19725,
-   "sha256": "bfa2f76bf1445ccefb9fe2d196eff03396899ebc0466d376b495248ce8cac07b"
+   "bytes": 20225,
+   "sha256": "6ec32b86b4d7e663394059766cf18f26039c73b620505dce90fa8901b793e82e"
+  },
+  {
+   "path": "server/webclient/headless/sim/shilo-stone-pocket.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 3237,
+   "sha256": "83f23abc3fcbb33369bfadcfb5201d49ba75310aebd436606f74d84c49e343ad"
   },
   {
    "path": "server/webclient/headless/sim/shop-fidelity.ts",
@@ -1481,6 +1816,14 @@
    "source": "core",
    "bytes": 12091,
    "sha256": "16142c5ad7124040fce6af60a881d750fff8302e9b54f03e0e347cbc7f801ad5"
+  },
+  {
+   "path": "server/webclient/headless/sim/side-modal-guard.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 8904,
+   "sha256": "d146ce1cd44a5ce8373f301507367f56c98b5d016286a27fbd1447b0b5ae31ee"
   },
   {
    "path": "server/webclient/headless/sim/skilling-actions.test.ts",
@@ -1503,8 +1846,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 59927,
-   "sha256": "92e09d91fa6d1578ecba8dfcd726a8de6eab46a7e93557f0c1b28204275a445e"
+   "bytes": 59906,
+   "sha256": "8d9a43b003bb5f9601722c2cda351e0dec398f8078b763fb68fd9c59a738de69"
   },
   {
    "path": "server/webclient/headless/sim/teleports.test.ts",
@@ -1523,12 +1866,68 @@
    "sha256": "6ce125f8c54a59b6af235832a65985ff76976d05a6d3ca4234b7a120d9c97737"
   },
   {
+   "path": "server/webclient/headless/sim/travel-drop.test.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 3933,
+   "sha256": "37c3eaf36b3f795a3b17fc4354d88849dab84b33a43891257ad22382086962f3"
+  },
+  {
+   "path": "server/webclient/headless/sim/travel-edge-retry.test.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 9184,
+   "sha256": "5d6287222ad271cec2cf074144835369641848827984a2aaf63f31819595decf"
+  },
+  {
+   "path": "server/webclient/headless/sim/travel-replan-guard.test.ts",
+   "component": "navgrid",
+   "kind": "new",
+   "source": "core",
+   "bytes": 9791,
+   "sha256": "a7e537457710cad7c5fd677a53462e907c12cb47a5ffc6ad8677e78d116cebb0"
+  },
+  {
+   "path": "server/webclient/headless/sim/troll-arena-entrance.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 3125,
+   "sha256": "d588ef6a16943734f1948118007940af2ec93215e205d85e400ecfd34eee27c6"
+  },
+  {
+   "path": "server/webclient/headless/sim/troll-rock-wedge.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 9188,
+   "sha256": "b26b382334b79b015a42122209b01c398af9c7a71eb322a455517c9c19385e97"
+  },
+  {
+   "path": "server/webclient/headless/sim/upper-air.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 5643,
+   "sha256": "50bf05a73c9cff5b6a0a37716c2a382a3e7c7561463419c269da7921b441e566"
+  },
+  {
    "path": "server/webclient/headless/sim/wander-npc.test.ts",
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
    "bytes": 3407,
    "sha256": "fa33f78e003d418deefcdbff204fe0011cf677b0eff98281da2024fc996a185e"
+  },
+  {
+   "path": "server/webclient/headless/sim/wedge-gate.test.ts",
+   "component": "brain-sim",
+   "kind": "new",
+   "source": "core",
+   "bytes": 9149,
+   "sha256": "a6b9c97413ae84813c5ef216cfc3d51b1e5fea24845643b0c029a2eb8266b8a9"
   },
   {
    "path": "server/webclient/headless/sim/world.test.ts",
@@ -1543,8 +1942,8 @@
    "component": "brain-sim",
    "kind": "new",
    "source": "core",
-   "bytes": 24331,
-   "sha256": "34ff37289c86d505561981e4f66222774a465ce084ad6858715f24dcb037f2e2"
+   "bytes": 24591,
+   "sha256": "08540facfaa751812ac501d46c8fdbcfa269dcf46ba9a9796f84ace2cb5682db"
   },
   {
    "path": "server/webclient/headless/skilling-tables.ts",
@@ -1552,15 +1951,23 @@
    "kind": "new",
    "source": "core",
    "bytes": 63753,
-   "sha256": "a7d1f989563699129fb04fd51f1679da33bcb94567ea27280774fd02421b8d88"
+   "sha256": "2a0af58b70400ea96e6b4b00e3854da49ea2ad88a00fa5ed76a3c83a05770ed5"
   },
   {
    "path": "server/webclient/headless/speedrun/core.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 107155,
-   "sha256": "8cd730cc2840256c59eec12e347c3617f181b696eafbf6013f753ae529fb6b2d"
+   "bytes": 115198,
+   "sha256": "e35a7a4c982514a05b694dca5f5a187e7da95354c215113d175b34fae175b74f"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/late-objs.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 956,
+   "sha256": "359d3cb33c2c24eb7799d2c0b095d56b8e1e50f0db13dc5d0e4235a3fef641b9"
   },
   {
    "path": "server/webclient/headless/speedrun/leaf-walls.ts",
@@ -1575,8 +1982,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 13164,
-   "sha256": "05ead11d0d1fa40883b37a03008be3ddf7bcd897b8d2386b382f650787775236"
+   "bytes": 14336,
+   "sha256": "514959a9de70b8c1892fcdabff6dc64fb91f412936e870b9de39eb82f80263d3"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/g1-mining.ts",
@@ -1591,80 +1998,184 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 1931,
-   "sha256": "38ce2deb8f4c9eff340a5e429c543a83000c6016e5766dfb570a78fc2d580c97"
+   "bytes": 2050,
+   "sha256": "8c00467cf85d7b46b59803370b1519c79fd4250a31c6bb4d031ce522308f9087"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/k-mcannon-quest.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 29246,
-   "sha256": "5d75689d3274169050445f863b820267bb78547dd5ca0a40a90d81ebddfedc1a"
+   "bytes": 29195,
+   "sha256": "3d6a0bfffad7a036328580035bf9774a467b52cd1bb26abe9895ca3868dfdca9"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/karamja-area.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 1759,
+   "sha256": "3c4f4ed16577810060ae316781d233f5ef348a2527bcf7da27a120a52db618c9"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/a-bull.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 4358,
+   "sha256": "bc7a0ced19f6b2cdf95e0c884105cef0d6ee18e0bbd5689952b0a620c83c9695"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/a-guard.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 5178,
+   "sha256": "72e21553939e1c6b99c76568fd11cc13d0ff4c0b0f878ec075912b76a6ae7d4c"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/b-resume.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 4260,
+   "sha256": "4d8f1b2cb0eac1578bf9f1e7aa16d2d2d1d71edac7980486948069322b5a9467"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/b-supply.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 4587,
+   "sha256": "c7b9cf7e2b2c038cd5bb5e9f2c86798711eb7e18f4a3ce6f9972db3889a5cab3"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/belt-room.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 10864,
+   "sha256": "0bc77adcbd99852921cc6c9ce6684b15102d0d4064fd0bbeeb3b4be7fff9b6b4"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/c-kit.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 4051,
+   "sha256": "7c1b6f6c5140dc30209b7149e44fbbcf10ad8687ce5515ebfe401e9fee436011"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/c-room.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 11523,
+   "sha256": "7163002175ddc917cbc632971ec3b1dc3f6ce727d78b8099aef6eb647bbb285d"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/cave-areas.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 6103,
+   "sha256": "c005aff65923fb39efc27f43a580a22223551684049036cb280a7740281a6ca9"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/common.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 9731,
-   "sha256": "2bcec09679cae2c516cd4e666a527eb6bc471d973f57229298646a59ff0df5d4"
+   "bytes": 9723,
+   "sha256": "73b6969dd8fcd03b2e5fbf7d227bd7838946833e3d5c79b47b891822bba68515"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/kits.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 4912,
-   "sha256": "9e150818cfb9ec8505d545f0539e614bd2de296e14680df94842209d60c2b586"
+   "bytes": 4908,
+   "sha256": "4b4f69b7044a4b1814af90dfdd9ee65aed2dcc6f01b5cb5738bdd225d96fc058"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/no-drop.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 6736,
+   "sha256": "05bf2ebf5814a20f56f338bfbb0d7e2aaa9d4f06f2b00169fc4f2cf016b653b2"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/run-legends.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 6177,
-   "sha256": "1c1c34c885538245d7c37fc9f0f05b45d12e21fc85beb9c28f3df700a4fbd71a"
+   "bytes": 6161,
+   "sha256": "7f32c387eae5bff0b6484fe525da0d5995974d71583c731a0bf2c1a1655f6acc"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/run-legends.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 8244,
-   "sha256": "fe186a4d4c7c598165b05d78e1b1a30b09f5e90c1fac5359e3047e03cece86df"
+   "bytes": 8308,
+   "sha256": "333040d59edb8cdca02cb1dbb2db918e90c1631a923f799f0c6ca1da6e7d2ecc"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/rune-door.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 1762,
+   "sha256": "39f22df6d75d2b1e695330651de239dc8b0be9dcaa47412fe9c08a91957949e7"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/seg-a.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 52995,
-   "sha256": "ba2c992448ca6d2ad3b0e1b48eee8de594e8af4d9086e3c85856ba6f8e78834f"
+   "bytes": 62388,
+   "sha256": "12b07b7f5b1be4c40a1e29be77ea78620dd87b79e24919b004f8f1351b1c07ac"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/seg-b.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 76715,
-   "sha256": "b66537c2646daa50f9c21699edce38a2ab8215e8414376a7c4f860d437d92bbc"
+   "bytes": 95409,
+   "sha256": "15eb7280b2d1e05892029276a56b9130576f204195d667292933587fbd2ed6a6"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/seg-c.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 69780,
-   "sha256": "a753c1520778badbb8f7ada4d2754c9976a75b276e8e22d02555fbeaa680323d"
+   "bytes": 92822,
+   "sha256": "7d1b6ee33a480917f26d20f56f7cb913c321d07b1695136059a988be4d4e0241"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/legends/seg-d.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 49402,
-   "sha256": "7338b455c7238918b4127785f23217797be3314d99911ef76e783829dcea4ec8"
+   "bytes": 50200,
+   "sha256": "da28bd932d0c2389abb2b20dba47304c8bf49510aec4c5c05c75e6464c44626e"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/legends/winch.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 4258,
+   "sha256": "413e716309360cef6b3f6b56241a9dd3452fd8e628cc8bfd7d8e2f7f4c1046da"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/make-room.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 3110,
+   "sha256": "3a90fef697bf70a0e1897e8201a552cf8727f3962041491aab1fcf8bda0f854b"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/mm-puzzle.ts",
@@ -1695,104 +2206,104 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 3742,
-   "sha256": "daea56a7b68eee68b421d445e02ef4d36af264833a3ba9594300d7117aefc943"
+   "bytes": 3749,
+   "sha256": "9fdc1a2245337f3a2e07cb73a17f003ea44bb6c4739bc7df2f1fece35306835f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-doric.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 8491,
-   "sha256": "e53c788c4e786f8eb993c93bc89ab1cf1d870917998dd349396fb7cbe9f86dcd"
+   "bytes": 8431,
+   "sha256": "3e7f2795498b796382848a340767ad08a00f548937523f62003ff6a549b993a1"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-druidic.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 16204,
-   "sha256": "5eb65a688d4c4149604a12e2ad1fdf9ccba4ebc2f1d48c90e5bc7bba23e9faa2"
+   "bytes": 18652,
+   "sha256": "aaa9a55bc886602dc149f51a5c6da87e8fec1a2669a7890404a43d2668696a5b"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-grandtree.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 38769,
-   "sha256": "4a6d1b106869c003339d03d222efe4eb10b4d3910565b6983e7501347ebbe3a5"
+   "bytes": 47331,
+   "sha256": "6f5ae2f4dc57881f5af8e7117bb6dfd04ec9c227960f574296f663e59bb0065b"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-imp.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 7778,
-   "sha256": "f714c4e69cba0c178c8be0728bca60e67a0273000dbcc2f0dcf4011893063d21"
+   "bytes": 7752,
+   "sha256": "65a464228fd55961b399f353f6cdf561e33160553e13f498bd0fb5e7dc3ad44f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-lib.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 75838,
-   "sha256": "c6909b0aa7e712bdb08b96f3f0303899f0c55527976c48ad1ef80b14815d2c08"
+   "bytes": 78571,
+   "sha256": "0f87e39f06af7a21b97681849f580afefe8233a82eaf551fc40fd53d44296204"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-magearena.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 14310,
-   "sha256": "0ced8a1a319ac65d483e07526b555937d530dc869b74b54049e01dcb7363d0db"
+   "bytes": 14317,
+   "sha256": "ab4ed4e976b61915eacbc6a6f0c1bb9ba94a7b98699c02e9bbb19df29cf07496"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-monkeymadness.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 129518,
-   "sha256": "f23fcb717df84c6367ff9bfc5b5bd50399db3aac57e885ba09be250d253ee9c0"
+   "bytes": 139995,
+   "sha256": "fe30883be5b3f14696fd46bdc037714663bda0f9f00cca91a33a55ee6a57a744"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-seaslug.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 26711,
-   "sha256": "252a125bcb6f5b824bcdadc2b84761edfe3fa2131ceabcbe4c92480ef2d73fda"
+   "bytes": 33605,
+   "sha256": "012b2578eed25858357957948d0dd624ecd6d2a6c87343f18168c262932e00d1"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-shilo.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 77837,
-   "sha256": "c2969cd1dc4637366d2b0ed6ab69daaa4486ea4e59de5a259b77f9d45ed5764f"
+   "bytes": 122976,
+   "sha256": "db5309bd262de210ee3c120aff2ca97dd913d2172cb89c715d898253ec2a1ca9"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-treegnome.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 20108,
-   "sha256": "aa39bc3fd61a4cff29a67a6a885308683c3cebcae59b60beb537f4a98a0b5a54"
+   "bytes": 20012,
+   "sha256": "44af42df88189d3863610603e9a1a4db0f892c2a905dfe5028aa142253d6d8ee"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-waterfall.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 24758,
-   "sha256": "34640dc131aff6e55200c518d9215e080e0e0ff5995ac66fb20827605f8f9336"
+   "bytes": 36539,
+   "sha256": "150f8ae6ea864192aeebfccb2370654629d5215cbbb687bb106d8dbf8dfdb503"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/q-witchhouse.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 26578,
-   "sha256": "300f54842d3eca187481e5f3c05995197c38825ca6d96a7b4774d42f5d252623"
+   "bytes": 32782,
+   "sha256": "7e03dc1626ed26fffc60cc73977e47d4b33e7d50a8b9620c72bfa5108c112a5c"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/ar-launch.ts",
@@ -1807,72 +2318,72 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 27389,
-   "sha256": "191f210409aca2e72f7e8fde53539b441e83d6bbdfbe3d7f2a69908d02a74ddb"
+   "bytes": 27374,
+   "sha256": "d32478d61c5d241d8afb267180276b29d8ec657fba91e5261369047399156374"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-biohazard.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 49738,
-   "sha256": "e4b559ea14ebcb473eb6f626e7606eeca623b4100e083f5fbb7055654527e635"
+   "bytes": 49935,
+   "sha256": "398c75ab09fb5af4fe29acdc64b8b577f7e9aeca86df05fbd821bb310f6b5808"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-clock-tower.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 13917,
-   "sha256": "be5bbe264d60c4af69f7c57c5138824381f02d4155cfc7c9395163578272e86f"
+   "bytes": 13892,
+   "sha256": "a68837ea5812afbaa947dff0de9cc7065cc247194ca668951106c6cca6db6c9e"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-fight-arena.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 23040,
-   "sha256": "f8d1d2788d7adf7970313cfda6960d7b2e204576926c4c9608e010fb65693bb6"
+   "bytes": 27155,
+   "sha256": "d93676faf416d880ec09f40f27349610756cb5f3435e69e5a53f9c1e76c16bd0"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-hazeel-cult.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 12996,
-   "sha256": "6b8ef7b79fe043ad01ce7d4a7951169907514af21a516d2559eaa7076d534256"
+   "bytes": 12966,
+   "sha256": "ccacdffba0370a69bfd1fa3446900b596a3b5965de9c4b774883e208a6126234"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-observatory.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 11117,
-   "sha256": "b13867147d8c019d2d4b38fb7ed816079c53493582d6e44b515f0bc28ddc95f7"
+   "bytes": 11092,
+   "sha256": "9d09598aa4ab565d07605b22e5ea395092a48624e3505cddd6cbe93867c46c5f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-plague-city.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 23914,
-   "sha256": "7846d34ed4b0b2832cca08a288c84c7a425c76a1353dc6fc30c0851710133873"
+   "bytes": 23892,
+   "sha256": "c2605f0cee282b4459f2ddc2067d2465a0c1a33e73f13e349b5f2b8fd04e6e74"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-sheep-herder.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 20874,
-   "sha256": "f9482f8c28cf4bee5e0c4d8b9077fa1a0fdb64102c2147b089a2d9587d05322c"
+   "bytes": 22985,
+   "sha256": "8b82e532df2d163af8608abe8a5dd2aac902cbb77c386f95c94834914964d38d"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/q-tribal-totem.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 13509,
-   "sha256": "164f866b0bd4fde4a9664eafb28793679eebab90bd0fb9520f6cdde7f30748b9"
+   "bytes": 13484,
+   "sha256": "b6691353a38d23758fb55ceff5fe29bbf30bbccfce3aa2977b36fc2deb1d5df6"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/ardougne/run-biohazard.share.md",
@@ -2007,8 +2518,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 25381,
-   "sha256": "00453bfb60c73650f34a2c0fa0b628b323ebbe4845131c20d411763bdaf76969"
+   "bytes": 25380,
+   "sha256": "d86abc5efa87b12660888f93788a289e17a8ef579160c4b148f0eb05f0ee6e64"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-a/fa2-lib.ts",
@@ -2039,8 +2550,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 23612,
-   "sha256": "52d19359c99439848281ddd51f622393fa857d8c3f593180b6cfd94d51822733"
+   "bytes": 25078,
+   "sha256": "5d994abd220d5bae2540956852acb34548786b3d8e9910b6bef67e7d636b1a9f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-a/q-ernest-the-chicken.ts",
@@ -2055,24 +2566,24 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 16824,
-   "sha256": "c544dcc805ff8930cd038aaf90fce41d734bfa6e0096fa99a4a1fb79d884c33f"
+   "bytes": 16786,
+   "sha256": "c856c23d0757e0330d0a7f038f6e516480c4e56ac857735feb85a848e6894dbb"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-a/q-restless-ghost.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 10052,
-   "sha256": "96e3387af116acd74eb867d06e29d88b905f2accac21c78f78c3d83995e79329"
+   "bytes": 10025,
+   "sha256": "62c06971194c6e2d100470ec1ac8944f9c2623db1446bae299bca34199f2b67d"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-a/q-romeo-juliet.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 13510,
-   "sha256": "021c5731bde04df16244bb240baea9ac1ad8d4ca52157a5418a560742a497031"
+   "bytes": 13394,
+   "sha256": "19d73a4608aff83c83e4e4003d9f850debde4a7b34f241c9fe43fade4023d7e2"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-a/q-sheep-shearer.ts",
@@ -2231,8 +2742,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 24392,
-   "sha256": "170133400d04ca80c8ffb79ba099ad6a146a4e87f6fdc4b9ed6ee7e9cbc2858f"
+   "bytes": 24333,
+   "sha256": "dd13eb277d06d596f072860a8351880bb2086081bfa182d4dd7dbc5dcfd6bb0b"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/fg-lib.ts",
@@ -2247,64 +2758,64 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 4297,
-   "sha256": "6f357d69f16f509a9cd5b5309a8bf2dedc037f09a4e24f14c897dbff11183c71"
+   "bytes": 4253,
+   "sha256": "e71aeef4190454c038367769a611487a0e1d00b29c21dd1a77b05dac1afd4399"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-black-knights-fortress.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 22283,
-   "sha256": "9325f59e4205ff8701d65b4cc80ea4ad0142ff4d01910bc3f207c09844a49cec"
+   "bytes": 22252,
+   "sha256": "00979e4b7f799abd843e03fa91ad303b9d548a2e9ed933ea66aea36f1cf0d15d"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-goblin-diplomacy.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 10493,
-   "sha256": "a712aff26e8a82fc63b59b6f17a62ee2f8d205332953fbd48d510c020e51f7d4"
+   "bytes": 10470,
+   "sha256": "b682667cd9db5b59ee036b459beaa90f894a646a14f88c48e90c9f774eabea54"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-knights-sword.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 19827,
-   "sha256": "1e701b52132cd0b2f494b8662ae3fec56d677ab691e77d25a92f8b6d15d9573d"
+   "bytes": 19719,
+   "sha256": "3e66b404311b28bcc76a87b5ba549a2c58f9ad96cf249f4e7fac29896e6505da"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-pirates-treasure.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 23263,
-   "sha256": "b06f526a2949904e53782997a04be5cdb2d56de1fa3c48733e21c83e4f3cd197"
+   "bytes": 23152,
+   "sha256": "affd7c6af1052965a39d14516d8020fa81ce09b855eaa1499cf709e92fe9bc98"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-prince-ali-rescue.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 38147,
-   "sha256": "18a60eb95a160be163496494145747109782c99d1672820433a2d216cbfe3ad5"
+   "bytes": 38920,
+   "sha256": "134128db8781c0972636ecd122a796cd593f07b961b53be949b09d0dca74cd80"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-shield-of-arrav.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 33099,
-   "sha256": "83df5e80373bbe2bb709dc06ea00d9809942752d820b47c98235d369867275e3"
+   "bytes": 33047,
+   "sha256": "d70d3c5d0a0ce8dba7318a262fd4f5af3069a064b07d7d585883dc7596c92212"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/q-witchs-potion.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 5986,
-   "sha256": "d5e6642584b2214e44a35661edde168c610fd3d1df1d5708954e2ede2470573a"
+   "bytes": 5963,
+   "sha256": "eb28a3a44a45ba88f401d2de01c5ed9af51203b29dc916cf63ef53cf39420f27"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/f2p-b/run-black-knights-fortress.share.md",
@@ -2431,72 +2942,72 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 5134,
-   "sha256": "a7a49b893161059193adda1c993dd6ce887f55591b1b8d0605c58d41d7a07d69"
+   "bytes": 5542,
+   "sha256": "ec8b74e39bb8996230d4a3be7c9a92d446d62157df8ae524b9793670f73268f5"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/ka-lib.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 39991,
-   "sha256": "aef8faec88c6ce16c8d0a7f23f9c12b6940406cad9c672f122958653c7d94d2a"
+   "bytes": 39947,
+   "sha256": "6705358739c8b1ea0beb7fca02144109e6fd2528d20c5f994a35573bad0a6f0e"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-elemental-workshop.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 19555,
-   "sha256": "952171650d836c6cd26bc9ceb055a0164e20b0a37fc67e1e53fb7e41a4c735ef"
+   "bytes": 19505,
+   "sha256": "0491ea1702018b09fbef8b7ecc4787e0e7b6a80a529eb1521e9a20b231f9037f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-fishing-contest.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 11211,
-   "sha256": "ee20055d3f0d0b451cac22fff6e9899a4447bf1cb74dbbc2e4508876f8269ae1"
+   "bytes": 11161,
+   "sha256": "6aeaa9455a72c6110f241eb25ee41aa14439af67ae3d1e803b7e7448bbf71546"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-holy-grail.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 30645,
-   "sha256": "33bf1262883e771ec1f265587621476d9eb751ee825293f4c1f28c5e698f2d8d"
+   "bytes": 30486,
+   "sha256": "b31a62799dad9d6a6f252a0a44a775677df68af4f3859cff5719e94f788ec17c"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-merlins-crystal.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 21464,
-   "sha256": "106a08c01f1fac191c13e49f04f03c5ebaf7a1a072c72a1559f38d697bbf3165"
+   "bytes": 21837,
+   "sha256": "cdffc58c32ca8bd609671ab19be64e50e07c018c5a5f87a7c40f3008d2b5887d"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-monks-friend.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 7335,
-   "sha256": "396a33c77179cdfd43e949e7a195d5f6a831b1d7de3ad480918dcd27de88dc40"
+   "bytes": 7312,
+   "sha256": "a69baf007fe95d4e3da44807030bd3adaa0ef034dc19698ee8eb5bbda212e895"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-murder-mystery.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 17532,
-   "sha256": "f6b311f746c94095b196ad6d85e0de66bccc93149125363ef1e3788def33edff"
+   "bytes": 17458,
+   "sha256": "1c90d65b57a3a9aa8c90a15c0d43b7838f72104a18e2ff6f5ca3bbc58843c906"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/q-scorpion-catcher.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 15394,
-   "sha256": "2d0cdc6bcfba78dd0b388b8bbc1f833024018355e0e46876e35067e58f063172"
+   "bytes": 15283,
+   "sha256": "d6f24bf5806b5f1f4ad51a3819490a9a288715cb2c6621b117178c991a4634a6"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/kandarin/run-elemental-workshop.share.md",
@@ -2611,52 +3122,108 @@
    "sha256": "60d0225d9955620988b05f9b6bf8ea8ae30760c30b0ad9950892a915f5108c22"
   },
   {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/fenk-map.json",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 52817,
+   "sha256": "b6a273e42d48dcb236a230c27828b6dd6d21d4cefda10b9304b0ca413bae2ced"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/fenk-map.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 9093,
+   "sha256": "ce78d32be2dbbbcb3960b30f3ba874199fd21af7fb49d5e64e603a06bd2d88a4"
+  },
+  {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/mo-lib.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 27412,
-   "sha256": "61d477047854964cff91f60a88712fe9f623dca74ef532a5813ffcc4dbb96cd3"
+   "bytes": 27335,
+   "sha256": "b32fc2b18350484123a83b70041ebbebe0eb5af8cc6aeed4d610953b6a6a1105"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/mort-materials.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 5462,
+   "sha256": "a527afb25eb801433d2ad5f4fe7d8c8ab1a6bdb02bd10cf4240e2ecd42a3b57f"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/pip-keyslot.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 1263,
+   "sha256": "6886b2f9e3722ea9d8987828cfe282b7aea205582604c1f60f4fed9270784d09"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/q-creature-of-fenkenstrain.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 26002,
+   "sha256": "85f33944aaf07d91dfe844c690f594dd49277cf1c7e24f437fc85e3aa1ad6fc7"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/q-haunted-mine.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 51236,
-   "sha256": "3f1a717123e84d09fd963b64f38f0eb1391d91da91c1de3844a2016a1b28e273"
+   "bytes": 54224,
+   "sha256": "d427a594b12f37fc51f86c0a70ffea789a361afa8a56bae86b859b640860afae"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/q-in-search-of-the-myreque.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 23629,
-   "sha256": "066e68a7e1f4fa00f42572fa787b08c5567ad33f5c0ea8d4da38478e221218a9"
+   "bytes": 25028,
+   "sha256": "633f098cd235d5c265d3ec274008a5073be3f32da42beafe75cf4ccf438c15c2"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/q-nature-spirit.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 27312,
-   "sha256": "b1306469fcb0dba48857293648c698f390a12bb8f8d8be42ffe5504dd6ff8b15"
+   "bytes": 37493,
+   "sha256": "4767627c41f55783c99f2379006388db344fec202192b3d0fe23fc5d09e00bf7"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/q-priest-in-peril.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 23707,
-   "sha256": "57e826421d7a2fb364cf200a30b223e298be0ddfee798c3d6e3bb0b3b1afd5ff"
+   "bytes": 24054,
+   "sha256": "b8337f5ffdda675b8b17a31a85902e13a7e3aa210c8a400ee52ec14341b4ea35"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/q-shades-of-mortton.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 35389,
-   "sha256": "3affff2021d6d5778f4ff5c1412273a09fe1d5fc4ffc82e8b95e0da3585d8bc8"
+   "bytes": 43390,
+   "sha256": "091783e1a75b261c9cc8ef380d66f02c8d0fe215173dc0ca7b187b1d318308bd"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/run-creature-of-fenkenstrain.share.md",
+   "component": "quests",
+   "kind": "new",
+   "source": "template",
+   "bytes": 1348,
+   "sha256": "d081018fd1dfd84051cce62598706cba90f5729ae714362723e1db75dac7c335"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/morytania/run-creature-of-fenkenstrain.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "template",
+   "bytes": 1187,
+   "sha256": "43066a87c379127eb16873f503d3f594bdf93757b2c2a04469ddd1fbe9110682"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/run-haunted-mine.share.md",
@@ -2703,8 +3270,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 1378,
-   "sha256": "dd883dd7b7f9196c4ead676f80d20121b450eabc66ee09982172f087a3ba3226"
+   "bytes": 1678,
+   "sha256": "baf7a1ef8641d59e55e8fbc9965cbeda77fe41c52e6b402a3f5693dbced74a65"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/morytania/run-priest-in-peril.share.md",
@@ -2743,16 +3310,32 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 5179,
-   "sha256": "bffef84a0d1098207c7a28cdaafb7178ac615d4a12e6af698b1f6c67579f2609"
+   "bytes": 6721,
+   "sha256": "c52b1b1e2cd0d4b306fabb97c29022f47e9134f481d68ade7dea2d6c1311aaeb"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/rebuild/dp-lost-boots.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 1505,
+   "sha256": "32a79c88ff1c077307a030989ca65433f61373ce4674d606b3ed4d8b37542b88"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/rebuild/dp-tz-diag.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 5209,
+   "sha256": "ba5e21477155d8d9ad8813166e83e783a9095b176b2a0eefe9f54abcb5272840"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/rebuild/q-death-plateau.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 31796,
-   "sha256": "01fd20213e0b79c86cc7de9085844736b1cdabb1a876e142c60ab7923cc6b151"
+   "bytes": 48409,
+   "sha256": "002e53902d832f025b134b3940fcbe596d53c76d02568c43c662bba60e4d5b42"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/rebuild/q-rune-mysteries.ts",
@@ -2767,8 +3350,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 9965,
-   "sha256": "02a801509e0079f1e77244cf6b62c28e587abd21b46ffce0befbfa1ed83f1b94"
+   "bytes": 11892,
+   "sha256": "e02c2fa6739a7b32ba3b15ccbd3be66a23a03cb31dc8dc368aaa082ddc4a347c"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/rebuild/run-death-plateau.share.md",
@@ -2803,20 +3386,68 @@
    "sha256": "86e2f918d8115eec2b50abecc06f1e3fdf64a4c60c8b97af329f56421e42cbd3"
   },
   {
+   "path": "server/webclient/headless/speedrun/legs/qp/route/bank-near.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 1073,
+   "sha256": "216d7da46d847c69af200e11e3d6dd289b0b9aea8b2d76742c15686ff18a25c4"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/route/danger.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 1003,
+   "sha256": "c8f92e6ecaaf88897127abfd46c45134cc93bea597cfb8f4606a0b1cc42e3357"
+  },
+  {
    "path": "server/webclient/headless/speedrun/legs/qp/route/drops.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 16029,
-   "sha256": "e89ef9b61154458ea2e3ea63bf9aa02e024716062ccfcacba15a0b925daa2feb"
+   "bytes": 16207,
+   "sha256": "4a469f6805f4ba8da7e775231dcbdf391e8174d74eff9efc9c8030bb2ca4c3bd"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/route/games-neck.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 3078,
+   "sha256": "99e7e9c04ea33e087c5dc7ccca2d37e1772c328487dc7f386693aa1c77c7a971"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/route/karamja-sail.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 763,
+   "sha256": "eae1393246390b1408da7fc95ee627c252442bb30faa58e0531a402c0d341fcf"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/route/route-keep.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 17937,
+   "sha256": "00ebb82ed96a249af7f2fa96d08199a872b2629634ba301cced64938e2523a1f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/route/route-lib.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 95908,
-   "sha256": "14c103f3b7f35e19e173cf517d6669a05899d08c1078c85da981aedd9b8f00d7"
+   "bytes": 124233,
+   "sha256": "75eebd82d08e22ec9c04b86d8670c8a367cd7e949b96b0c99a33850aad99935d"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/route/set-aside.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 3617,
+   "sha256": "670c06fd352fa45a7496433390f08374cc2619eb6c24357787cc7b1fc929772a"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/south/launch-lib.ts",
@@ -2831,40 +3462,40 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 36871,
-   "sha256": "25ee16202df6b4245a741eeceaef94471d239ea8c4555934b22ed402e1861609"
+   "bytes": 36634,
+   "sha256": "ce2305da50edf172c62b723c56856cee4307854ef24b231ef0f6a6807a10e444"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/south/q-tai-bwo-wannai-trio.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 38640,
-   "sha256": "4cf847d5ce26ea7f6fa823a9e7960ef143fa8a1e228542d494e91ac810de8366"
+   "bytes": 38554,
+   "sha256": "308c109e9fd48b4c41052c55ae69c17e61e9e4bf8380c639610e43afa3544888"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/south/q-temple-of-ikov.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 35958,
-   "sha256": "fa0b08a1a6c3a6cb741602b4e7f9e9852c20f64b6d3a94d25bb2a67ece3bf646"
+   "bytes": 46125,
+   "sha256": "8b49d15eb15bf530e2a9f7afe94e3fcf6bd540e84f4cab0e4799fe7d2ffb41c3"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/south/q-the-digsite.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 40723,
-   "sha256": "359cde7bda5ced0b3542356e748c877ed111066000f88ab7211eb37e2a3fb7e3"
+   "bytes": 41153,
+   "sha256": "b7bd7cee2254735f05553aa0b4ab9f56655b2081bd8abe58cb0a2f76bd377485"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/south/q-the-tourist-trap.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 55862,
-   "sha256": "752f6980b64db8f74ad70174bbe80d78e323ce4543d0c820fc6dce183cf744fc"
+   "bytes": 58358,
+   "sha256": "715f18674bb3731f7c07e451c990a68bee1e8f87766a593be6a35f98decef7e6"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/south/run-big-chompy-bird-hunting.share.md",
@@ -2951,32 +3582,32 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 12004,
-   "sha256": "ac53c77bc8347ccc75a183cb2e859911c4867ecd02e8915d6d4785ded3cbd044"
+   "bytes": 11989,
+   "sha256": "78278b524e5b69d493565d895bf76a2bff8b0dd3146734b9e7414d4a095c94c8"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/spine/q-dragon-slayer.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 38042,
-   "sha256": "2df90f1af9ed425485575ba76868e288b9167b9743e3476ea43c0336a404997f"
+   "bytes": 37994,
+   "sha256": "ec16f3cad0fa6fa8dcf9eb968fbe4a664f527db13151e67d9c6001ba38af290a"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/spine/q-family-crest.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 57505,
-   "sha256": "ded9c1d27b3ffa547e734aaee964ad94f08fcb9e094a1f35dec4c630217ce9cf"
+   "bytes": 58789,
+   "sha256": "9958387ec5189895d319f1319fa965f6849106ea9c681b678b173a371ffa2643"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/spine/q-heros-quest.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 79689,
-   "sha256": "492be563813bc57482916a096d2351e85988990b1129acdc3eb64045ddf060e0"
+   "bytes": 80654,
+   "sha256": "822805cf6574a9b59084644d46035918241a4c6e2a79b90fe2155b2383256146"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/spine/run-dragon-slayer.share.md",
@@ -3039,8 +3670,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 40931,
-   "sha256": "f6a2a1f5b5f3c0ecdf97d4770a219cf0ff7e3674cbaee4520a1bfa4a99cb408d"
+   "bytes": 41102,
+   "sha256": "78418257dbe1baa960db0c16e1653703d7cb647cd7afd83edb83823463afb621"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/launch-lib.ts",
@@ -3063,48 +3694,48 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 25198,
-   "sha256": "335debb23d407e2fb7591974b018e673080564e8a279381cf384bd9ff4353051"
+   "bytes": 25275,
+   "sha256": "0cae745a36999edb63c529ba4c6204d4f2b025704bc4b24948049efc61d1fe71"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/q-eadgar.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 47072,
-   "sha256": "542f3c0e779c572b553cf94502023ed07f90cd8251599cd5d973895ea9e4c783"
+   "bytes": 50117,
+   "sha256": "24bdb89d883e8bdaa4ae3909693c802392d54abd30e38c35c3e03f9175fcddf4"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/q-fremennik.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 65713,
-   "sha256": "c273150694850fbee4acfa3617c486d0b5b13583c524c12c3a04147490fefe09"
+   "bytes": 73049,
+   "sha256": "1523639c0f62ef92091159140996c5c268bec0e83ad87326e0856996c9e4c703"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/q-horror.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 27697,
-   "sha256": "a5b5dd2ca8133bfdf319328e0a90ba7a09874b25a19b1045cf93544ed7ed4bac"
+   "bytes": 30146,
+   "sha256": "bb1fad3130cd7bf9d662d2612911582350b402aba05bb6d693280a4cde40386e"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/q-romance.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 15220,
-   "sha256": "a9655b19b453150ec672f2db6994bcdd9a456df822046b15026a8324797a5332"
+   "bytes": 15897,
+   "sha256": "e6775bbbe8f4aad8649235a21c27a3b7afc129e423a3acb6f84631352d72762a"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/q-throne.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 34661,
-   "sha256": "0a81ca39d8e51777f5ae5da06e454faafc2f6c4c09a0fe70e447462bc12b2fa2"
+   "bytes": 34691,
+   "sha256": "86eded6885fa94ac0b0e9463b8bfaf49a7fbf9dc7e8d25e385f0f0af803fb7ee"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/troll/run-barcrawl.share.md",
@@ -3215,56 +3846,80 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 64228,
-   "sha256": "5581c1ab53281414668079fa86ea0c593b566974630766363d7c1d5dc2b1f666"
+   "bytes": 114177,
+   "sha256": "221d2a2be71ccdbb6d195b8143b2cd581bb69fcf2ecc08831077b3e63dc5db41"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/q-underground-pass.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 85650,
-   "sha256": "99b51f4675463240823bc9db5357ac4755a426d3ea25792ab6285b713be8fe88"
+   "bytes": 108500,
+   "sha256": "270257dc7946c037413ea9addf468677fbc013d566b549822f32fed68fb2c4cf"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/q-watch-tower.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 43419,
-   "sha256": "ce29e979bb1e86bbd60451465e59a9951d6cfecd06ce3e8d025a5e29305624cf"
+   "bytes": 53071,
+   "sha256": "4c009e1a8c965c48b1c097140e31f6f0c10b5a96b2c935c5b2a38d899af8a6b5"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/west/rg-camp-gate.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 6030,
+   "sha256": "5180ca9fa55ff99eedf9742c7d65b96352ea6a9137cffc92dead83a0c525effa"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/west/rg-still-resume.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 7720,
+   "sha256": "a053db525472e176412ea4465421fcfe093a1212e371db9227e65e6252606abe"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/qp/west/rg-tele-runes.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 5465,
+   "sha256": "b45ef9b232c9de7d7b3439e4d92eabcaea8af90ef1e80d0f5ed7d32708d1defb"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/run-regicide.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2605,
-   "sha256": "613466eaac6ee1896273ed131a9c7e90f85985b517a6e2796f3bb6651b309b48"
+   "bytes": 2939,
+   "sha256": "a565bd54c390a967a4a94755ed80990d49182a6ec147df883579ce88ffa0512f"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/run-regicide.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 3017,
-   "sha256": "de110c2fd3cd9ba08fec9e11112ee35e0ba9b9342337fec5a350261b2040c509"
+   "bytes": 3030,
+   "sha256": "e43847aa79aaaf06e1ec889eebf34271e597263ba531e84ec0a463d2a34aa63b"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/run-underground-pass.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2397,
-   "sha256": "9a940b20c00f497862d8e50520d74947882202326387c80cc0fa8eea922160ef"
+   "bytes": 2306,
+   "sha256": "15ad2f401f314f3e6b785ad838fa69bda038e243d4882c60fe6d3820550f5ba8"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/run-underground-pass.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 3583,
-   "sha256": "717ead041f7df2c6c95cdec00c7a489123920ae66172a2f5dbed9bf8e371c89b"
+   "bytes": 3729,
+   "sha256": "f80d04b36e6497fefb8a7134211811c89154c0dec8b985358f2f244d4d6b9dd6"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/qp/west/run-watch-tower.share.md",
@@ -3283,20 +3938,28 @@
    "sha256": "0d07b40a2c6476eaee3e9c4881eb31fe92f7f4d8f5a8839c194b2b6cacdfed45"
   },
   {
+   "path": "server/webclient/headless/speedrun/legs/qp/west/up-robes.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 9186,
+   "sha256": "f75216cdcb7866f2ed4587e2905dcf06009429cebcc582f9b27cf39ce0579955"
+  },
+  {
    "path": "server/webclient/headless/speedrun/legs/qp/west/we-lib.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 20917,
-   "sha256": "cc057135c42502210b8d3d9188881352e307ec885deaa2c0cd3d99b9d0cceaca"
+   "bytes": 22511,
+   "sha256": "50f8dfb98f1fdd84a64db127769f6c296442a9d584d895b4779590f484c9d975"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-doric.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2114,
-   "sha256": "8955d503d1ce6604872f34acabaf98a6d24cce58ff4ac1126cc8503322838f47"
+   "bytes": 2133,
+   "sha256": "6ca09b148199c5eeecb133e921053092a29a692fe2b3298fd419f28a929e3857"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-doric.ts",
@@ -3311,8 +3974,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2622,
-   "sha256": "e70d30fd459641d35c46bba49b13431ede2ebd3861f610a3ba654a64fb50b437"
+   "bytes": 2641,
+   "sha256": "fd697c20fb6249785e50f662a6abdcabfb7825964f324bc1326736807bb3c984"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-druidic.ts",
@@ -3335,16 +3998,16 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 7673,
-   "sha256": "91f690b30352210858146287553cdca08a9443dedbf4ac281b4a3db56f0c812f"
+   "bytes": 7669,
+   "sha256": "786303a0ad8a642e6716556f1b7cdbee5a079cf9ad448a949c88d1d455054e24"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-imp.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2079,
-   "sha256": "f7f0870626bc72bae5d81620669cc0a277b303515d4c6a29104607380eafc050"
+   "bytes": 2098,
+   "sha256": "0b34d5bc5f43beac15f113f4ce9fc0ce00dfd2ab2e80157f279daa4f261e90cc"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-imp.ts",
@@ -3359,8 +4022,8 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 32805,
-   "sha256": "6ce18736a8367c1002745ff24c6fa135275e7822d02a6d5abae506f7b9100b23"
+   "bytes": 33359,
+   "sha256": "e2a4851a25893ec6069fb0a5820cc3f11d71a6d53b5a13740cf8d160eb80f7d2"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-magearena.share.md",
@@ -3399,24 +4062,24 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 4356,
-   "sha256": "97b67532366f37b9d5c004fa202c436175cd20488ca8265da9e57ba83aeb0a27"
+   "bytes": 4846,
+   "sha256": "e32f1067f15c681704cebb9c59a6716477b45732ac8d40e980bc7f0a2214cf9d"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-monkey-madness.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 12984,
-   "sha256": "ec3f43ed355fa6104e6c8fc1b1e80b514d78ee9fe02d8f0651a6a55195a2421d"
+   "bytes": 12976,
+   "sha256": "8d9992e2aeb87499a3d0cba22ab2ed183cbe1027399635b357cd1943db703290"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-seaslug.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 1712,
-   "sha256": "3a43a0474ecedd3746d74e1f3141fa241816d1936a7b3158375878e94cc8931e"
+   "bytes": 1689,
+   "sha256": "0cbb641dd9bd0ba54ad4cc8951f2fa9841df960e2a80b57b0d08ea0ee29aa7eb"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-seaslug.ts",
@@ -3455,16 +4118,16 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 5185,
-   "sha256": "aa3ea3a6ae2879095b2d5376118c3faf6df9834c0cbf2f6a4235df269407b676"
+   "bytes": 5181,
+   "sha256": "b30f37df5adeed28a6eaf999648ff357ea22bbb2ee1bb00ffc28a0e6b7f94dc1"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-waterfall.share.md",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2768,
-   "sha256": "f508d1c7273477742184d137c45bf8c8512e41638bd6cac83e84c3819af442f7"
+   "bytes": 2745,
+   "sha256": "9b586480ce5560e94c4eab8bbbacd9013906d2cfdfca190bc7ad4baea3b5d109"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-waterfall.ts",
@@ -3479,16 +4142,24 @@
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 2208,
-   "sha256": "f03427ebf8cfc77cf942cba266c88c7828153ec6505805e3914e2c97da82f8dc"
+   "bytes": 2185,
+   "sha256": "ed237642b8700b07a4240ca104716c549239d6922a263dd32f36233739083740"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/run-witchhouse.ts",
    "component": "quests",
    "kind": "new",
    "source": "qp",
-   "bytes": 4670,
-   "sha256": "67fdf5c29b383bb96d082d69b73d4f70c87f550a0bfe25fb84d3f84d4b566b31"
+   "bytes": 5482,
+   "sha256": "ddbb711da9ae3db3bc9c40fc9302327e96b0ab226ae0afd117c3daa51d156a8f"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/shilo-todo.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 13360,
+   "sha256": "530767b6a0a1874fa12f3742b39807552f15bc98298edabce459b3ae910bdad7"
   },
   {
    "path": "server/webclient/headless/speedrun/legs/tick-ms.ts",
@@ -3499,12 +4170,52 @@
    "sha256": "2b16db1a766936f3bf595b42a7586d9afade4fc700cd9e9a7bad8fb16f42e989"
   },
   {
+   "path": "server/webclient/headless/speedrun/legs/waterfall-tomb-refuse.json",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 29396,
+   "sha256": "95b68ea4d2a0dd1d1bb019f9b98dddacb437027b7b617fa10a0c133bbd4b943a"
+  },
+  {
+   "path": "server/webclient/headless/speedrun/legs/waterfall-tomb.ts",
+   "component": "quests",
+   "kind": "new",
+   "source": "qp",
+   "bytes": 7808,
+   "sha256": "b00f0f87546ad7e6e4126c2942bfacf11998197f8f1b3a82086c7f01c76a0976"
+  },
+  {
+   "path": "server/webclient/headless/stall-splice.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 2976,
+   "sha256": "794e50d6856b2b90f78f7f71eb65645bea678d4b8a1af25c1e173379fe5c9663"
+  },
+  {
    "path": "server/webclient/headless/toll-gate.ts",
    "component": "leanclient",
    "kind": "new",
    "source": "core",
    "bytes": 8344,
-   "sha256": "addb4ba7ea0e069002f840d75cb0e8a8bf918366d27d5c0ae3540b9d8445d68f"
+   "sha256": "ed7c87bfed337c1d68541678e201060ec9a55103fa931d0bffc36c3ab23b14ce"
+  },
+  {
+   "path": "server/webclient/headless/travel-drop.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 4259,
+   "sha256": "069dba881eb5e955891ffe99d53432f0c76e69f70944115c418cfec695e11902"
+  },
+  {
+   "path": "server/webclient/headless/wild-level.ts",
+   "component": "leanclient",
+   "kind": "new",
+   "source": "core",
+   "bytes": 943,
+   "sha256": "d135afeaeb0540d6ecd3e084db91666fcec0f454b700592260c6301856e83b88"
   },
   {
    "path": "server/webclient/headless/zanaris.ts",
@@ -3539,24 +4250,24 @@
    "component": "lockstep-sim",
    "kind": "new",
    "source": "template",
-   "bytes": 7514,
-   "sha256": "cfde8466046d2733fc8e23dfa2b6adbdd9ad6bb6542e0b7897aaefa648e61918"
+   "bytes": 7715,
+   "sha256": "7b8918fc772813bedc1430eafbd30ccd2318c4ff72ffb0e0a777b98ccf1d6ee0"
   },
   {
    "path": "tools/lockstep/run-sim.ts",
    "component": "lockstep-sim",
    "kind": "new",
    "source": "template",
-   "bytes": 2058,
-   "sha256": "5a7623eb2bc0d236179d8b47e69c215c215b123d7636692e882bf0c01d2e1f51"
+   "bytes": 2483,
+   "sha256": "eb74646578427dbeffb40ea02735bdda57e94a4bc74c5c0d40e68dee5ff37fdc"
   },
   {
    "path": "tools/lockstep/sim-engine.ts",
    "component": "lockstep-sim",
    "kind": "new",
    "source": "template",
-   "bytes": 5379,
-   "sha256": "18bf3ae2918b9b91430f4108f1e6b71dbc5b65b0e3aabd638c4e658f81fc45eb"
+   "bytes": 7731,
+   "sha256": "551c0cbf0e517d727abe2a2d7842288d0a33188d5ad439e44dff0860193e574a"
   }
  ]
 }

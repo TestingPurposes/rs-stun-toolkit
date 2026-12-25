@@ -1,21 +1,22 @@
 // q-waterfall.ts — Waterfall Quest, tick-tight (speedrun route leg 15: att/str 1 -> 83 from the reward). LOCAL ONLY.
 //
-// PRECONDITIONS: magic >= 45 (Camelot x2), prayer >= 43 recommended (Protect from Melee is used in Golrie's cave,
+// PRECONDITIONS: magic >= 45 (Camelot x2; WF_WALK walk mode needs none), prayer >= 43 recommended (Protect from Melee is used in Golrie's cave,
 //   Glarial's tomb and the waterfall dungeon: hobgoblins max 3, moss giants max 6, fire giants max 11 vs ~10 hp),
 //   anywhere a teleport works. Pack: rope 954, airrune x10 + lawrune x2 (EXACTLY two Camelot teleports: the tomb
 //   refuses any rune), sharks 385 x3+, NO weapon/armour/arrows/knife/logs (tomb ban, quest_waterfall.rs2:44-98),
 //   >= 7 free slots at the chalice (5 for the reward). Wear nothing but jewellery.
 // EXIT STATE: Baxtorian's treasure room (2603,9914), attack + strength 343,750 xp each (83), 1 QP; pack gains 2
 //   diamonds, 2 gold bars, 40 mithril seeds, the empty urn, the book; the pillar runes are used up.
-// SUPPLY (helper -> trainee): before: rope 954 x1, airrune 556 x10, lawrune 563 x2, shark 385 x3 (food).
+// SUPPLY (in the pack at the start): before: rope 954 x1, airrune 556 x10, lawrune 563 x2, shark 385 x3 (food).
 //   At the raft after the tomb (step 11, ~4 ticks): airrune x6, earthrune 557 x6, waterrune 555 x6 (+ teleport
-//   runes for the next leg). Every quest item is tradeable=no and is collected by the trainee.
+//   runes for the next leg). Every quest item is tradeable=no and is collected by the account.
 //
 // Run from server/webclient:  LC_HOST=localhost:8888 bun headless/speedrun/legs/q-waterfall.ts [suffix]
-import { SpeedBot, runLeg, localSetup, objId, cheb, densify } from '../core.js';
+import { SpeedBot, runLeg, localSetup, objId, objDebugName, cheb, densify } from '../core.js';
+import { tombRefused, isClueName, pebbleFromGolrie, type Refused } from './waterfall-tomb.js';
 import {
     nav, talk, npc, inDialog, log, trace, walkOp, prePlanArea, prePlan, tele, locAt, dismiss, dropAllOf, KIT_JUNK,
-    waitText, routeToLoc, sendToks, navSync, turning, opNpcGo, msgsSince, R, M2, type FTok,
+    waitText, routeToLoc, sendToks, navSync, turning, opNpcGo, opLocGo, msgsSince, R, M2, type FTok,
 } from './q-lib.js';
 import { isResuming, journalStage, failHook } from './qp/journal.js';
 
@@ -27,17 +28,34 @@ const HADLEY_DOWN = { x: 2516, z: 3423 }, TGV_LADDER_STAND = { x: 2534, z: 3155 
 const TOMB_IN = { x: 2554, z: 9844 }, RAFT_STAND = { x: 2510, z: 3494 };
 const DUNGEON_IN = { x: 2575, z: 9861 }, TREASURE = { x: 2603, z: 9914 };
 const BOOK = 292, GOLRIE_KEY = 293, PEBBLE = 294, AMULET = 295, URN = 296, BAX_KEY = 298;
-export const WATERFALL_SUPPLY = [{ name: 'rope', n: 1 }, { name: 'airrune', n: 10 }, { name: 'lawrune', n: 2 }, { name: 'shark', n: 3 }];
+// WF_WALK: magic 45 is needed ONLY for the two Camelot teleports (Waterfall itself has no
+// skill gate: quest_waterfall.rs2 checks none; prayer 43 is soft, pray() skips it). Walk mode replaces tele 1 with a walk to
+// Almera and tele 2 with a walk from Golrie's cave (TGV ladder) to Glarial's tombstone; no rune is ever cast, and any rune held
+// is dropped before the tomb (it refuses runes). WF_WALK=1 = always walk + the supply carries no Camelot runes (the 
+// pack sets it); WF_WALK=0 = always teleport (old); unset = walk only when a teleport is impossible (magic < 45 / no runes).
+export const wfWalkForced = (env: Record<string, string | undefined> = process.env) => env.WF_WALK === '1';
+export function wfWalk(magic: number, law: number, air: number, env: Record<string, string | undefined> = process.env): boolean {
+    if (env.WF_WALK === '1') return true;
+    if (env.WF_WALK === '0') return false;
+    return magic < 45 || law < 1 || air < 5;
+}
+export const WATERFALL_SUPPLY = wfWalkForced() ? [{ name: 'rope', n: 1 }, { name: 'shark', n: 3 }]
+    : [{ name: 'rope', n: 1 }, { name: 'airrune', n: 10 }, { name: 'lawrune', n: 2 }, { name: 'shark', n: 3 }];
 export const WATERFALL_PILLAR_SUPPLY = [{ name: 'airrune', n: 6 }, { name: 'earthrune', n: 6 }, { name: 'waterrune', n: 6 }];
 // pillar coords (waterfall_pillars.rs2 get_pillar_index): sw, w, nw, se, e, ne
 const PILLARS = [{ x: 2562, z: 9910 }, { x: 2562, z: 9912 }, { x: 2562, z: 9914 }, { x: 2569, z: 9914 }, { x: 2569, z: 9912 }, { x: 2569, z: 9910 }];
 
 export async function waterfallPrep(): Promise<void> {
-    await prePlanArea(0, CAMELOT, 2, ALMERA_AT);
+    if (!wfWalkForced()) await prePlanArea(0, CAMELOT, 2, ALMERA_AT);
     await prePlan(0, HADLEY_DOWN, TGV_LADDER_STAND);
 }
 
-export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRunes?: () => Promise<void>; part2?: boolean } = {}): Promise<Record<string, number | boolean>> {
+/** worn obj ids (the equipment container, leanbot inv 1688) */
+const wornIds = (bot: SpeedBot): number[] => { const w = (bot as any).invs?.get(1688) as { ids: Int32Array } | undefined; return w ? [...w.ids].filter(id => id > 0) : []; };
+
+export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRunes?: () => Promise<void>; part2?: boolean;
+    /** take every refused item (pack + worn) away before the tombstone (route: a bank visit); never a clue scroll */
+    clearTomb?: (refused: Refused[]) => Promise<void> } = {}): Promise<Record<string, number | boolean>> {
     await nav();
     bot.holdDialogs = true;
     const t0 = bot.tickCount, m: Record<string, number | boolean> = {};
@@ -60,8 +78,9 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     const pillars = PILLARS.map(p => locAt(2004, p.x, p.z, 0));
     const useOn = (obj: number, l: { x: number; z: number; id: number }) => () => { const s = bot.slot(obj); if (s >= 0) bot.useItemOnLoc(l.x, l.z, l.id, obj, s); };
 
+    const swimOff = () => { toSwimSpot(); bot.opLoc(rock.x, rock.z, rock.id, 1); };
     const toSwimSpot = () => { const me = bot.tile(); const pts = navSync().findLongPath(0, me.x, me.z, 2512, 3477, 50); if (pts.length) bot.sendRoute(turning(me, densify([me, ...pts]).slice(1)), true); };
-    // session 11 (so the route may retry the Waterfall): on a retry, the stage the quest JOURNAL shows (waterfall_journal.rs2,
+    // (so the route may retry the Waterfall): on a retry, the stage the quest JOURNAL shows (waterfall_journal.rs2,
     // latest first: 0 not started, 1 Almera, 2 Hudon, 3 book read, 4 in Glarial's tomb, 5 in the falls, 6 puzzle room,
     // 7 amulet on the statue, 8 complete) + the quest items held + where we stand pick the next step. The route leg's
     // resumeHere keeps a retry that holds a quest item (or stands underground) where it is: an exact-pack bank visit would
@@ -91,8 +110,35 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     if (S <= 2 && !has(BOOK)) {
     // 1. Camelot -> Almera: chatplayer | chatnpc | multi2 "How can I help?" | chatplayer | chatnpc | chatplayer -> =1,
     //    then route + OPLOC to the raft in the same burst (the MOVE closes her last page)
+    const canWalk1 = wfWalk(bot.stat('magic').level, bot.count(563), bot.count(556));
+    m.walk = canWalk1;
+    if (canWalk1) {
+        // walk mode: Almera's house from wherever the prep left us (navgrid long path); S === 0 talks to her on arrival,
+        // a resume (S 1..2) only needs to reach the raft, so the walk target is the same yard
+        log(bot, t0, `[wf] walk mode (magic ${bot.stat('magic').level}, law ${bot.count(563)}, air ${bot.count(556)}): walking to Almera`);
+        // waterfall-walk-grotto (LIVE: Nature Spirit ends INSIDE the grotto (3440,9734,L1); the plain walk
+        // has no route out -> 'walk to Almera' in 14 t): leave the grotto (loc 3526 L1 / 3525 L0 at 3442,9733 -> 3440,3337), then the
+        // route planner (route-lib travelTo: Morytania out via the Priest in Peril trapdoor), then the plain walk. WF_WALK_OUT=0 reverts.
+        if (process.env.WF_WALK_OUT !== '0') {
+            const tl = bot.tile();
+            if (tl.z >= 9700 && tl.z <= 9760 && tl.x >= 3420 && tl.x <= 3460) {
+                const lv = bot.minusedlevel ?? 0;
+                let ex: ReturnType<typeof locAt> | undefined; try { ex = locAt(lv === 1 ? 3526 : 3525, 3442, 9733, lv); } catch { ex = undefined; }
+                for (let k = 0; ex && k < 4 && bot.tile().z > 9000; k++) { opLocGo(bot, ex, 1); await bot.until(() => bot.tile().z < 9000, 12); }
+                log(bot, t0, `[wf] walk mode: out of the Nature Spirit grotto -> ${JSON.stringify(bot.pos())}`);
+            }
+            if (bot.tile().z > 6400 || bot.tile().x > 3300) {   // underground or east of the Salve (Morytania / Varrock side): the planner first
+                const { travelTo, DONE_OF } = await import('./qp/route/route-lib.js');
+                const r = await travelTo(bot, { ...ALMERA_AT, level: 0 }, DONE_OF.get(bot) ?? new Set<string>(), { near: 3, tag: 'wf-walk' });
+                log(bot, t0, `[wf] walk mode: route planner to Almera '${r.how}' ok=${r.ok} ${r.ticks} t at ${JSON.stringify(bot.pos())}`);
+            }
+        }
+        if (!(await walkOp(bot, ALMERA_AT, null, () => cheb(bot.tile(), ALMERA_AT) <= 3, { near: 2, maxTicks: 1500 }))) fail('walk to Almera');
+        at('walk1');
+    } else {
     if (!(await tele(bot, 'camelot_teleport')).ok) fail('camelot 1');
     at('tele1');
+    }
     if (S === 0) {
     if (!(await walkOp(bot, ALMERA_AT, opN(ALMERA), () => inDialog(bot), { near: 1, maxTicks: 300 }))) fail('no Almera dialog');
     at('almera');
@@ -119,7 +165,7 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     // 2. raft (p_delay 2,2 -> (2512,3481) -> p_delay 2,2) -> Hudon's forced dialog: 7 pages -> =2; then "Swim to"
     //    the rock (aploc1 from the landing zone) -> washed down to (2527,3413) next to Hadley's house
     // the raft op did not fire (e.g. the MOVE was eaten, or Almera's dialog still open): walk + op again, checked.
-    // R13 aborted here: one unchecked retry left the trainee on the bank and the swim then failed far upstream.
+    // R13 aborted here: one unchecked retry left the account on the bank and the swim then failed far upstream.
     for (let k = 0; k < 4 && !(await bot.until(() => cheb(bot.tile(), RAFT_LAND) <= 1, 2)); k++) {
         m.raftRetries = k + 1;
         dismiss(bot); if (bot.chatModalId !== -1 || bot.mainModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
@@ -162,7 +208,11 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     }
     at('hadley-down');
     }   // phase B
-    if (S <= 3 && !has(PEBBLE)) {
+    //  'no pebble for the tombstone (resume)': stage 4 on the surface with the pebble neither held nor
+    // pulled from the bank (waterfall-tomb.ts pebbleFromGolrie): Golrie gives another one (phase C), then the tomb as usual
+    const golriePebble = pebbleFromGolrie({ S, resuming, inTomb: inTomb(), pebble: has(PEBBLE), amulet: has(AMULET), urn: has(URN) });
+    if (golriePebble && S === 4) { m.pebbleGolrie = true; log(bot, t0, `[wf] stage 4 outside the tomb with no pebble (none held, none pulled from the bank): Golrie gives another`); }
+    if (golriePebble) {
     // 4. the long run to the Tree Gnome Village ladder
     dismiss(bot);
     if (resuming && bot.minusedlevel > 0) {   // resume upstairs at Hadley's: down first
@@ -205,13 +255,64 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     }
     if (S <= 3 || (S === 4 && !inTomb() && !(has(AMULET) && has(URN)))) {
     // 6. Camelot (the last runes) -> tombstone: pebble on it (p_delay 2,2,2) -> tomb (2554,9844), =4
-    if (!resuming || (bot.count(563) >= 1 && bot.count(556) >= 5)) {
+    // pack of spare runes. (a) a retry already standing at the Camelot landing must not cast again (the tele "fails": no move);
+    // (b) on a resume, spare runes are dropped here instead of failing the tomb (no bank on this path; runes are cheap).
+    const atCamelot = () => cheb(bot.tile(), { x: 2757, z: 3477 }) <= 8;
+    const walk2 = wfWalk(bot.stat('magic').level, bot.count(563), bot.count(556));
+    if (walk2) {
+        // walk mode: the tombstone walk below starts from the TGV ladder (~290 tiles); give it the long budget
+        m.walk = true;
+        log(bot, t0, `[wf] walk mode: walking from ${JSON.stringify(bot.pos())} to Glarial's tombstone`);
+    } else if (!resuming || (bot.count(563) >= 1 && bot.count(556) >= 5 && !atCamelot())) {
         if (!(await tele(bot, 'camelot_teleport')).ok) fail('camelot 2');
         at('tele2');
     }
-    if (bot.inv().some(s => [554, 555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566].includes(s.obj))) fail('runes left: the tomb would refuse');
+    const RUNES = [554, 555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566];
+    //  Nature Spirit takes the rune armour off INTO the pack, the resume skipped the
+    // exact-pack bank (resumeHere), only the spare runes were dropped, and the gate answered "But nothing happens." for
+    // until 'tombstone' threw. Now every carried AND worn item the gate refuses (waterfall-tomb.ts, from the
+    // real configs) is checked here: o.clearTomb (the route: one bank visit, nothing dropped) takes them away; what is still
+    // refused then is a clean stop naming the items (no retry burns a try on a closed gate). A clue scroll is never dropped
+    const tombCheck = process.env.WF_TOMB_CHECK !== '0';
+    const refusedNow = () => tombRefused(bot.inv().map(s => objDebugName(s.obj)), wornIds(bot).map(objDebugName));
+    const tombStop = (s: string): never => { const e = new Error(`tomb gate: ${s} at ${JSON.stringify(bot.pos())}`); (e as any).routeStop = true; throw e; };
+    const refStr = (r: Refused[]) => r.map(x => `${x.name} (${x.where}, ${x.why})`).join(', ');
+    if (tombCheck) {
+        let ref = refusedNow();
+        const clue = ref.filter(x => isClueName(x.name));
+        if (clue.length) tombStop(`a clue scroll is held (${clue.map(x => x.name).join(',')}): the tomb refuses it and it is never dropped; bank it or finish it first`);
+        if (walk2 && ref.some(x => x.why === 'rune') && process.env.WF_RESUME_DROP_RUNES !== '0') {
+            // walk mode: unused Camelot runes are cheaper to drop than a bank trip from the TGV side
+            log(bot, t0, `[wf] walk mode: dropping runes before the tomb (${bot.inv().filter(s => RUNES.includes(s.obj)).map(s => `${s.obj}x${s.count}`).join(',')})`);
+            await bot.dropAll(RUNES);
+            ref = refusedNow();
+        }
+        if (ref.length && o.clearTomb) {
+            log(bot, t0, `[wf] the tomb would refuse ${refStr(ref)}: banking them first`);
+            m.tombCleared = ref.length;
+            await o.clearTomb(ref);
+            ref = refusedNow();
+        }
+        if (ref.length && ref.every(x => x.why === 'rune') && (resuming || walk2) && process.env.WF_RESUME_DROP_RUNES !== '0') {
+            // standalone runs (no bank hook): spare runes are cheap, dropped as before
+            log(bot, t0, `[wf] resume: dropping spare runes before the tomb (${bot.inv().filter(s => RUNES.includes(s.obj)).map(s => `${s.obj}x${s.count}`).join(',')})`);
+            await bot.dropAll(RUNES);
+            ref = refusedNow();
+        }
+        if (ref.length) tombStop(`refuses ${refStr(ref)}`);
+    } else {
+        if ((resuming || walk2) && process.env.WF_RESUME_DROP_RUNES !== '0' && bot.inv().some(s => RUNES.includes(s.obj))) {
+            log(bot, t0, `[wf] resume: dropping spare runes before the tomb (${bot.inv().filter(s => RUNES.includes(s.obj)).map(s => `${s.obj}x${s.count}`).join(',')})`);
+            await bot.dropAll(RUNES);
+        }
+        if (bot.inv().some(s => RUNES.includes(s.obj))) fail('runes left: the tomb would refuse');
+    }
     if (!has(PEBBLE)) fail('no pebble for the tombstone (resume)');
-    if (!(await walkOp(bot, { x: 2559, z: 3443 }, useOn(PEBBLE, tombstone), () => bot.tile().z > 6400, { maxTicks: resuming ? 700 : 160 }))) fail('tombstone');
+    const tw = bot.tickCount;
+    const refusedMsg = () => tombCheck && msgsSince(bot, tw).some(t => /But nothing happens/i.test(t));
+    if (!(await walkOp(bot, { x: 2559, z: 3443 }, useOn(PEBBLE, tombstone), () => bot.tile().z > 6400 || refusedMsg(), { maxTicks: resuming || walk2 ? 900 : 160 }))) fail('tombstone');
+    // the gate still said no (an item outside the known list): stop at once with what is held, not 570 t of re-sends
+    if (bot.tile().z < 6400 && refusedMsg()) tombStop(`"But nothing happens." though no listed item is held; pack ${bot.inv().map(s => objDebugName(s.obj)).join(',')} | worn ${wornIds(bot).map(objDebugName).join(',') || '-'}`);
     at('tomb');
     }   // tomb entry
     if (!(has(AMULET) && has(URN)) || inTomb()) {
@@ -219,9 +320,28 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     // 7. chest (Open, then Search -> amulet), coffin (p_delay 1,1 -> urn), ladder up
     const chestOpen = { ...chest, id: 1995 };
     if (!has(AMULET)) {
-    if (!(await walkOp(bot, { x: 2531, z: 9844 }, () => bot.opLoc(chest.x, chest.z, chest.id, 1), () => bot.liveLocs.get(`0,${chest.x},${chest.z}`) === 1995 || bot.count(AMULET) > 0, { maxTicks: 30 }))) fail('chest open');
+    //  'no amulet at (2554,9844)': the chest's open state (1995) is SHARED world state; another
+    // player had left it open, so the old done (open || amulet) was true at the tomb entrance, the walk never ran and 8 ops went
+    // out from 24 tiles away (the server never paths an op). Now: walk to the stand first (done = in reach), then op what is there
+    // (open 1995 op1 = Search, closed 1994 op1 = Open) from in reach, re-walking if pushed off; done = the amulet held only.
+    // WF_CHEST_REACH=0 reverts.
+    const CHEST_STAND = { x: 2531, z: 9844 };
+    if (process.env.WF_CHEST_REACH !== '0') {
+        const reach = () => cheb(bot.tile(), CHEST_STAND) <= 1 && !!under();
+        const chestOpenNow = () => bot.liveLocs.get(`0,${chest.x},${chest.z}`) === 1995;
+        for (let k = 0; k < 60 && bot.count(AMULET) === 0; k++) {
+            if (!reach()) {
+                if (!(await walkOp(bot, CHEST_STAND, null, reach, { maxTicks: 60 }))) fail(`chest stand not reached (${JSON.stringify(bot.pos())})`);
+            }
+            if (k % 3 === 0) { const id = chestOpenNow() ? 1995 : chest.id; bot.opLoc(chest.x, chest.z, id, 1); bot.queueFlush(); }
+            await bot.tick(1); eat();
+        }
+        if (bot.count(AMULET) === 0) fail(`no amulet (chest ${chestOpenNow() ? 'open' : 'closed'}, at the stand ${reach()}; ${msgsSince(bot, bot.tickCount - 30).slice(-3).join(' | ')})`);
+    } else {
+    if (!(await walkOp(bot, CHEST_STAND, () => bot.opLoc(chest.x, chest.z, chest.id, 1), () => bot.liveLocs.get(`0,${chest.x},${chest.z}`) === 1995 || bot.count(AMULET) > 0, { maxTicks: 30 }))) fail('chest open');
     for (let k = 0; k < 8 && bot.count(AMULET) === 0; k++) { bot.opLoc(chestOpen.x, chestOpen.z, chestOpen.id, 1); bot.queueFlush(); await bot.tick(1); eat(); }
     if (bot.count(AMULET) === 0) fail('no amulet');
+    }
     }
     at('amulet');
     if (!has(URN) && !(await walkOp(bot, { x: 2543, z: 9812 }, () => bot.opLoc(coffin.x, coffin.z, coffin.id, 1), () => bot.count(URN) > 0, { maxTicks: 40 }))) fail('coffin');
@@ -237,6 +357,27 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     const pillarRunes = bot.count(556) >= 6 && bot.count(557) >= 6 && bot.count(555) >= 6;
     if (o.giveRunes && !(resuming && (pillarRunes || S >= 5))) await o.giveRunes();
     at('runes');
+    //  the raft landed the bot on the mound islet (the raft ALWAYS 'crashes into a small
+    // land mound' = 2512,3481, quest_waterfall.rs2:163-166) with NO rope (954) in the pack: useOn() skipped the rock and the tree
+    // without a packet, 'tree: ...' threw at (2512,3476), the retry did the same, and the bot stayed stranded (no walk route off
+    // the islet). Sim: same state + rope = DONE 141 t from the mound; no rope = that
+    // exact throw. Now: no rope -> stop BEFORE the raft (on the bank); any failure while on the islet first swims off it (rock
+    // op1 'Swim to', no rope needed, no damage -> washed to 2527,3413), so a retry (resumeHere needs the rope: the prep brings it)
+    // starts from the river bank. WF_MOUND=0 reverts.
+    const moundGuard = process.env.WF_MOUND !== '0';
+    const onMound = () => !under() && T().x >= 2508 && T().x <= 2516 && T().z >= 3474 && T().z <= 3484;
+    const offMound = async () => {
+        // done = washed up on the bank (the swim passes z 3475..3472 first, p_delay 3, then the teleport)
+        const ashore = () => cheb(bot.tile(), SWIM_TELE) <= 3;
+        for (let k = 0; k < 4 && onMound(); k++) { dismiss(bot); swimOff(); bot.queueFlush(); await bot.until(ashore, 15); }
+        await bot.until(ashore, 10);
+        return ashore();
+    };
+    const failOff = async (s: string): Promise<never> => {
+        if (moundGuard && onMound()) s += (await offMound()) ? ' (swam off the mound islet)' : ' (STILL on the mound islet)';
+        return fail(s) as never;
+    };
+    if (moundGuard && bot.count(954) === 0) await failOff('no rope for the rock + tree (the falls need it)');
     if (!(await walkOp(bot, RAFT_STAND, () => bot.opLoc(raft.x, raft.z, raft.id, 1), () => cheb(bot.tile(), RAFT_LAND) <= 1, { maxTicks: resuming ? 400 : 80 }))) fail('raft 2');
     at('raft2');
     // 9. rope on the rock (aplocu, forcemoves to 2513,3468), rope on the tree (-> ledge 2511,3463), ledge door (=5)
@@ -245,12 +386,13 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
         if (k % 4 === 0 && bot.tile().z >= 3476) { toSwimSpot(); useOn(954, rock)(); bot.queueFlush(); }
         await bot.tick(1);
     }
+    if (moundGuard && !(bot.tile().x === 2513 && bot.tile().z === 3468) && onMound()) await failOff(`rock (rope ${bot.count(954)}): ${msgsSince(bot, t0).slice(-3).join(' | ')}`);
     at('rock');
     const opUntil = async (send: () => void, done: () => boolean, maxTicks: number, every = 3) => {
         for (let k = 0; k < maxTicks && !done(); k++) { if (k % every === 0) { send(); bot.queueFlush(); } await bot.tick(1); }
         return done();
     };
-    if (!(await opUntil(() => { routeToLoc(bot, tree); useOn(954, tree)(); }, () => bot.tile().z <= 3463, 12))) fail(`tree: ${msgsSince(bot, t0).slice(-3).join(' | ')}`);
+    if (!(await opUntil(() => { routeToLoc(bot, tree); useOn(954, tree)(); }, () => bot.tile().z <= 3463, 12))) await failOff(`tree: ${msgsSince(bot, t0).slice(-3).join(' | ')}`);
     at('ledge');
     if (!(await opUntil(() => bot.opLoc(ledge.x, ledge.z, ledge.id, 1), () => bot.tile().z > 6400, 12, 5))) fail('ledge door');
     at('dungeon');
@@ -259,7 +401,7 @@ export async function waterfallLeg(bot: SpeedBot, o: { verbose?: boolean; giveRu
     if (S <= 6) {
     // 10. crate (key), door A, door B (=6)
     if (!has(BAX_KEY) && !(await walkOp(bot, { x: 2589, z: 9887 }, () => bot.opLoc(bCrate.x, bCrate.z, bCrate.id, 1), () => bot.count(BAX_KEY) > 0, { maxTicks: 40 }))) {
-        // B1 (live): stood on the tile with the dungeon's skeletons/spiders on it and the single op was lost: re-send
+        // B1 : stood on the tile with the dungeon's skeletons/spiders on it and the single op was lost: re-send
         for (let k = 0; k < 10 && bot.count(BAX_KEY) === 0; k++) { routeToLoc(bot, bCrate); bot.opLoc(bCrate.x, bCrate.z, bCrate.id, 1); bot.queueFlush(); await bot.until(() => bot.count(BAX_KEY) > 0, 3); eat(); }
         if (bot.count(BAX_KEY) === 0) fail(`baxtorian crate (${msgsSince(bot, bot.tickCount - 60).slice(-4).join(' | ')}; npcs ${Array.from(bot.npcIndices.slice(0, bot.npcCount), i => bot.npcs[i]).filter(Boolean).map(n => `${n!.typeId}`).slice(0, 8).join(',')})`);
     }

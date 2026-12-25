@@ -21,10 +21,11 @@ import { readJournal, failHook } from './qp/journal.js';
 export const MM_SUPPLY = [
     { name: 'gold_bar', n: 1 }, { name: 'ball_of_wool', n: 1 }, { name: 'banana', n: 5 }, { name: 'mm_normal_monkey_bones', n: 1 },
 ];
-/** Handed over at the Grand Tree on the way back from the zoo (chapter 3): Fire Wave x160 for the Jungle Demon (staff =
+/** Handed over at the Grand Tree on the way back from the zoo (chapter 3): Fire Wave x250 for the Jungle Demon (measured: 210-700 ticks,
+ *  about one prayer potion dose per 150 ticks: bring 4 full potions; without prayer the fight is lost) (staff =
  *  fire runes + accuracy), the Varrock teleport out of the atoll, food for the fight. */
 export const MM_DEMON_SUPPLY = [
-    { name: 'staff_of_fire', n: 1 }, { name: 'bloodrune', n: 160 }, { name: 'airrune', n: 800 }, { name: 'lawrune', n: 1 }, { name: 'shark', n: 8 },
+    { name: 'staff_of_fire', n: 1 }, { name: 'bloodrune', n: 250 }, { name: 'airrune', n: 1250 }, { name: 'lawrune', n: 1 }, { name: 'shark', n: 8 },
 ];
 const NARNODE = 670, PILOT = 170, CARANOCK = 1427, DAERO = 1407, WAYDAR = 1408, LUMDO = 1419;
 const DEMON = 1472, GARKOR_FB = 1412, ZOOKNOCK_FB = 1426, GARKOR = 1411, ZOOKNOCK = 1425, ELDER = 1462, KRUK = 1441, MINDER = 1469, ZOOMONKEY = 1463, JAILGUARDS = [1431, 1432], CHILD = 1452, AUNT = 1454, DUGOPUL = 1429;
@@ -72,7 +73,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             await clearMonkeyChat();
             r = await talk(bot, type, [], opts(Math.max(6, end - bot.tickCount)));
             if (!monkeyChat()) break;
-            // route runner (fix 68, qri2m 'waydar-crash-2'): the monkey's chatter can come AFTER the step already happened (the
+            // route runner ('waydar-crash-2'): the monkey's chatter can come AFTER the step already happened (the
             // glider landed on Crash Island): clear it and re-check the step's own goal before talking again
             await clearMonkeyChat();
             if ((opts(0) as { done?: () => boolean }).done?.()) { r = { ...r, ok: true }; break; }
@@ -86,7 +87,10 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         let opened = false;
         const opts = (mt: number) => ({ done: () => { if (monkeyChat()) return true; if (inDialog(bot)) opened = true; return opened && done(); }, answers, maxTicks: mt, label });
         let r = await talkPastMonkey(type, opts, Math.ceil(maxTicks / 2), () => { opened = false; });
-        if (!r.ok && !opened) {
+        for (let k = 0; k < 3 && !r.ok; k++) {
+            // a talk that opened and was cut (the backpack monkey, a level-up box, a reconnect): what it does can still land; else talk again
+            if (opened && await bot.until(() => done(), 10)) { r = { ...r, ok: true }; break; }
+            opened = false;
             // the npc never answered (sim, long sessions: Zooknock, Waydar at the hangar, Garkor; 60-300 t of ignored OPNPCs,
             // npc visible 1-4 tiles away): close whatever the client holds, walk onto a free tile next to the npc, re-talk
             const n = npc(bot, type);
@@ -156,19 +160,27 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // S1 Narnode (under the tree right after the Grand Tree leg, or in the trunk): "Start Monkey Madness?" Yes -> seal
         const stand = bot.tile().z > 6400 ? null : NARNODE_AT;
         if (stand) await trunkTo(0);
-        await talkTo(NARNODE, stand, 0, [/^Yes$/], () => bot.count(o2('mm_gnome_royal_seal')) > 0 && !inDialog(bot), 'narnode-start', 160);
+        const seal = process.env.MM_SEAL !== '0';   // mm-seal: room for the seal, and the spare when it was lost
+        for (let k = 0; seal && k < 4 && bot.free() < 1; k++) {
+            const s = bot.inv().find(x => x.obj === o2('shark')); if (!s) break;
+            const hurt = bot.stat('hitpoints').level - bot.stat('hitpoints').cur >= 20;
+            log(bot, t0, `narnode-start: no free slot for the seal: ${hurt ? 'eating' : 'dropping'} a shark`);
+            if (hurt) bot.opHeld1(s.obj, s.slot); else bot.dropItem(s.obj, s.slot);
+            bot.queueFlush(); await bot.until(() => bot.free() > 0, 5);
+        }
+        await talkTo(NARNODE, stand, 0, seal ? [/^Yes$/, /^I've lost my copy of the Royal Seal/, /^I'll be back later/] : [/^Yes$/], () => bot.count(o2('mm_gnome_royal_seal')) > 0 && !inDialog(bot), 'narnode-start', 160);
         await closeMain();
         await trunkTo(0);   // up into the trunk: the quest supplies are handed over here (runner leg mm1)
     }
     if (from('karamja')) {
         // S2 glider to Gandius, S4 shipyard gate (seal -> mm_main 2, moved inside), S6 Caranock, S7 glider back
-        // route runner (fix 87): re-entrant by position: already on Karamja (a stage resume) -> no Grand Tree / glider out
+        // route runner: re-entrant by position: already on Karamja (a stage resume) -> no Grand Tree / glider out
         const onKaramja = () => bot.tile().x > 2880 && bot.tile().z < 3200 && bot.tile().z > 2900;
         if (!onKaramja()) {
             await trunkTo(3);
             await glider(PILOT_AT, 3, 824, t => t.x > 2900 && t.z < 3000, 'glider-gandius');
         }
-        // route runner (fix 132, qrq4m/qrq6m/qrq7m: 'walk caranock' 900 t wedged on the gate tile 2944,3041 every run; the stage
+        // route runner ('walk caranock' 900 t wedged on the gate tile 2944,3041 every run; the stage
         // resume then passed): the glider lands at (2970,2969), x >= 2945 but OUTSIDE the yard, so the x test skipped the gate.
         // Inside = the yard box the exit below uses.
         const inYard = () => bot.tile().x >= 2945 && bot.tile().z > 3000 && bot.tile().z < 3070;
@@ -182,8 +194,8 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         if (!inYard()) fail('shipyard gate');
         at('shipyard');
         await talkTo(CARANOCK, CARANOCK_AT, 0, [], () => !inDialog(bot), 'caranock', 160);
-        // route runner (fix 87, qrj3m 'no pilot near glider-back' at the gate tile 2945,3041): out through the shipyard gate
-        // explicitly (the walker wedged on it; qri1m was rescued by the LeanBot traveller once)
+        // route runner ('no pilot near glider-back' at the gate tile 2945,3041): out through the shipyard gate
+        // explicitly (the walker wedged on it; a sim run was rescued by the LeanBot traveller once)
         if (bot.tile().x >= 2945 && bot.tile().z > 3000 && bot.tile().z < 3070) {
             if (cheb(bot.tile(), { x: 2945, z: 3041 }) > 1) await bot.walkTo(2946, 3041, { near: 1, maxTicks: 60, log: false });
             for (let k = 0; k < 4 && bot.tile().x >= 2945; k++) {
@@ -196,7 +208,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     if (from('orders')) {
         // S7 Narnode -> orders (p_delay 3 while he writes: do not interrupt)
         await trunkTo(0);
-        // 319b (qx78m: a server drop mid Daero's dialog AFTER he took the orders; every resume at 'orders' waited for a new
+        // (a server drop mid Daero's dialog AFTER he took the orders; every resume at 'orders' waited for a new
         // scroll Narnode never writes: with %mm_daero >= daero_given_orders he only asks "How goes the mission?"
         // (mm_narnode.rs2:33-50), 6 x 'narnode-orders dialog', STOPPED): that line = the orders stage is done, go to Daero.
         // MM_ORDERS_DONE=0 reverts.
@@ -206,17 +218,17 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         if (ordersGiven()) log(bot, t0, 'narnode-orders: Daero has the orders already (resume): on to Daero');
     }
     const inHangar1 = () => cheb(bot.tile(), HANGAR1) <= 12 && bot.tile().z > 6400;
-    // session 8 (allchaos qt32m: the Regicide messenger's summons arrived in the hangar mid-scene and its page watcher closed
+    // (a chaos run: the Regicide messenger's summons arrived in the hangar mid-scene and its page watcher closed
     // Daero's dialog, so 'daero-hangar' ended without the reinit stage; the panel never opened and every resume at 'daero'
     // tried the trunk's cellar ladder from the hangar: 7 x 'cellar ladder'). A resume that is already in the hangar skips the
     // bar and talks to Daero there; the panel re-talks Daero once when it does not open. MM_HANGAR_RESUME=0 reverts.
     const hangarResume = process.env.MM_HANGAR_RESUME !== '0';
-    // session 11 fix 368 MM_DAERO_MENU (qx196m: the Regicide messenger came right after 'daero-hangar' and the panel's
+    // MM_DAERO_MENU (the Regicide messenger came right after 'daero-hangar' and the panel's
     // 15 t ran out, 'puzzle did not open'; the re-talk ('daero-hangar (again)', then 6 x 'daero-hangar (resume)') met
     // Daero's started_reinit menu (mm_daero.rs2:50-51 p_choice4) with no answer: 7 x ~100 t, STOPPED at qp 68). That
     // menu = the hangar scene is done: "How do I leave?" closes it in 2 pages, then the puzzle. MM_DAERO_MENU=0 reverts.
     const daeroMenu = process.env.MM_DAERO_MENU !== '0' ? [/^How do I leave\?$/] : [];
-    // session 9 (allchaos qu18m: 'daero-reinit dialog (npc 1407 NOT visible)' in the reinit room (2645,4533), then every resume
+    // (a chaos run: 'daero-reinit dialog (npc 1407 NOT visible)' in the reinit room (2645,4533), then every resume
     // at 'daero' walked for the trunk door from there: 'walk trunk-door-out' 900 t x3, STOPPED): in that room the daero stage is
     // done; the puzzle stage (reinit) follows. (inHangar2 is defined below: same box inline.)
     const inReinitRoom = () => { const t = bot.tile(); return bot.minusedlevel === 0 && t.x >= 2620 && t.x <= 2680 && t.z >= 4490 && t.z <= 4560; };
@@ -235,7 +247,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         const inHangar = () => cheb(bot.tile(), HANGAR1) <= 12 && bot.tile().z > 6400;
         const end = bot.tickCount + 300; let lastSig = '', lastClick = -9, lastDlg = bot.tickCount, daeroTestDone = false;
         while (bot.tickCount < end && !inHangar()) {
-            // 319a (qx78m: a server drop (ws 1012) mid Daero's topics closed the dialog; the loop only answered open
+            // (a server drop (ws 1012) mid Daero's topics closed the dialog; the loop only answered open
             // dialogs and sat 300 t at the bar, 'daero -> hangar'): 8 t with no dialog = talk to Daero again.
             // MM_DAERO_REOP=0 reverts.
             if (inDialog(bot)) lastDlg = bot.tickCount;
@@ -270,7 +282,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // S9 Daero in the hangar (Waydar within 14): long scene -> started_reinit
         await talkTo(DAERO, null, 0, daeroMenu, () => !inDialog(bot), 'daero-hangar', 200);
     }
-    // route session 5 (allchaos qsdm: the cutscene landed at (2645,4533), 26 from HANGAR2, so 'hangar cutscene' threw and every
+    // route (a chaos run qsdm: the cutscene landed at (2645,4533), 26 from HANGAR2, so 'hangar cutscene' threw and every
     // resume at 'puzzle' tried to walk from the post-reinit hangar to the panel: 4 x 900 t): the post-reinit hangar is the
     // whole x 2620-2680 / z 4490-4560 box, and a resume that is already there skips the puzzle
     const inHangar2 = () => { const t = bot.tile(); return bot.minusedlevel === 0 && t.x >= 2620 && t.x <= 2680 && t.z >= 4490 && t.z <= 4560; };
@@ -310,16 +322,30 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         at('reinit');
     }
     if (from('crash')) {
-        // route runner (fixes 53/56/58): the stage is re-entrant by position. Already at the atoll (a resume after the
+        // route runner: the stage is re-entrant by position. Already at the atoll (a resume after the
         // cutscene): nothing to do. On Crash Island: skip the hangar talks (Daero is not there).
         const atAtoll = () => cheb(bot.tile(), ATOLL) <= 6;
         const onCrash = () => cheb(bot.tile(), CRASH) <= 20;
+        // the chapter 2 cutscene (map square 40_71): a lost connection closes its page and it pauses; one walk click fires its walktrigger
+        // and the queue goes on with the next part (like chapter 4 below)
+        const inCut2 = () => { const t = bot.tile(); return t.x >= 2560 && t.x <= 2623 && t.z >= 4544 && t.z <= 4607; };
+        const cut2Over = async () => {
+            for (let k = 0; k < 4 && !atAtoll(); k++) {
+                if (await drive(bot, atAtoll, [/.*/], 80)) return;
+                if (!inCut2() || inDialog(bot)) continue;
+                const t = bot.tile(); log(bot, t0, `chapter 2 cutscene paused at ${JSON.stringify(t)}: a walk click resumes it`);
+                bot.sendRoute([{ x: t.x, z: t.z + 1 }]); bot.queueFlush(); await bot.until(() => inDialog(bot) || atAtoll(), 6);
+            }
+        };
         if (!atAtoll()) {
         // S11 Daero (Waydar within 14), S12 Waydar "Yes" -> glider (do not close) -> Crash Island
         if (!onCrash()) {
-            // session 9 (qu18m 'daero-reinit dialog (npc 1407 NOT visible)' at 2645,4533): not in view = walk to the hangar spot first
+            // ('daero-reinit dialog (npc 1407 NOT visible)' at 2645,4533): not in view = walk to the hangar spot first
+            for (let k = 0; ; k++) {   // Daero's talk cut by a lost connection looks finished, and then Waydar has nothing to say about flying: Daero again
             await talkTo(DAERO, process.env.MM_HANGAR_RESUME !== '0' && !npc(bot, DAERO) ? HANGAR2 : null, 0, [], () => !inDialog(bot), 'daero-reinit', 160);
-            await talkTo(WAYDAR, null, 0, [/^Yes$/], () => cheb(bot.tile(), CRASH) <= 8, 'waydar-fly', 120);
+            try { await talkTo(WAYDAR, null, 0, [/^Yes$/], () => cheb(bot.tile(), CRASH) <= 8, 'waydar-fly', 120); break; }
+            catch (e) { if (k >= 2 || cheb(bot.tile(), CRASH) <= 20) throw e; }
+            }
         }
         await closeMain();
         // S13 Waydar, S14 Lumdo, S15 Waydar "I cannot convince Lumdo..." (Lumdo within 10) -> chapter 2 cutscene -> atoll
@@ -327,18 +353,19 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         const convince = /^I cannot convince Lumdo to take us to the island\.\.\.$/;
         // a resumed stage whose Lumdo refusal already happened gets Waydar's 4-option menu here: take the cutscene
         await talkTo(WAYDAR, null, 0, [convince], () => quietW() || atAtoll() || !onCrash(), 'waydar-island', 60);
-        // the cutscene moves us off the island (2596,4581) before the atoll: wait for the landing (qri1m talked to Lumdo
+        // the cutscene moves us off the island (2596,4581) before the atoll: wait for the landing (a sim run talked to Lumdo
         // inside the cutscene and failed 'ch2-cutscene-0')
-        if (!onCrash()) await bot.until(atAtoll, 80);
+        if (!onCrash()) await cut2Over();
         for (let k = 0; k < 3 && !atAtoll(); k++) {
             await talkTo(LUMDO, null, 0, [], quiet(4), `lumdo-${k}`, 120);
-            if (!onCrash()) { await bot.until(atAtoll, 80); break; }
+            if (!onCrash()) { await cut2Over(); break; }
             // Waydar's 4th option only exists once Lumdo said he will not take us; anything else: back to Lumdo
             let missing = false;
             await talkTo(WAYDAR, null, 0, [convince], () => {
                 const opts = bot.dialogOptions(); if (opts.length && !opts.some(x => convince.test(x.text))) { missing = true; return true; }
                 return (atAtoll() && !inDialog(bot)) || !onCrash();
             }, `ch2-cutscene-${k}`, 300);
+            if (!onCrash()) await cut2Over();
             if (!onCrash()) await bot.until(atAtoll, 80);
             if (missing) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
         }
@@ -349,9 +376,9 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     }
     // ---- safety loop for the atoll (chapters 2-4): eat, protection prayer by area, prayer potions. `want` picks the prayer.
     let want: string | null = null, safetyOn = false;
-    let demonAdjacent = false, demonEat297 = false;   // fix 297c (set by the demon fight loop)
-    // session 11: one safety loop per bot. A throw that bypassed fail() (cleanup) left the previous attempt's loop running
-    // next to the retry's, and the two toggled the protection prayers against each other (sim qwc01/qwc02 died to the Jungle
+    let demonAdjacent = false, demonEat297 = false;   // (set by the demon fight loop)
+    // one safety loop per bot. A throw that bypassed fail() (cleanup) left the previous attempt's loop running
+    // next to the retry's, and the two toggled the protection prayers against each other (sim sim runs died to the Jungle
     // Demon after a resume). A newer attempt's generation stops the older loop. MM_SAFETY_GEN=0 reverts.
     const safetyGen = (MM_SAFETY_GEN.get(bot) ?? 0) + 1; MM_SAFETY_GEN.set(bot, safetyGen);
     const stale = () => process.env.MM_SAFETY_GEN !== '0' && MM_SAFETY_GEN.get(bot) !== safetyGen;
@@ -365,11 +392,11 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
                 if (levelUpOpen(bot)) { bot.resumeDialogPage(); bot.queueFlush(); }
                 const hpNow = bot.stat('hitpoints').cur, hpMax = bot.stat('hitpoints').level;
                 const critical = hpNow <= Math.max(14, Math.floor(hpMax * 0.25));
-                // session 11 fix 291b MM_DEMON_EAT (qx42m: hp 45/77 and prayer 25 when a 39 t engine-restart drop left us standing
+                // MM_DEMON_EAT (hp 45/77 and prayer 25 when a 39 t engine-restart drop left us standing
                 // next to the demon, unable to kite or eat -> dead): in the demon fight (want = Protect from Magic) eat at 70% and
                 // drink a prayer potion under 30, a buffer for an outage. 16 sharks + 4 potions come in the kit. =0 reverts.
                 const demonFight = want === 'protectfrommagic' && process.env.MM_DEMON_EAT !== '0';
-                // 297c: in the demon's melee range (fix 297 above) eat at 85%: one melee hit is ~30
+                // in the demon's melee range (above) eat at 85%: one melee hit is ~30
                 if (hpNow <= Math.max(20, Math.floor(hpMax * (demonFight ? (demonEat297 && demonAdjacent ? 0.85 : 0.7) : 0.5))) && (critical || !inDialog(bot)) && bot.count(SHARK) > 0 && bot.tickCount - lastEat >= 3) { bot.opHeld1(SHARK, bot.slot(SHARK)); bot.queueFlush(); lastEat = bot.tickCount; }
                 const t = bot.tile(), inTemple = t.x >= 2786 && t.x <= 2812 && t.z >= 2774 && t.z <= 2793 && t.z < 6400;
                 // melee aggressors (Padulah, gorillas, zombies, skeletons, spiders/scorpions/snakes) close by: melee; else the archers
@@ -383,7 +410,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
                 lastMsgTick = bot.tickCount;
                 if (inDialog(bot) && !critical) { await bot.tick(1); continue; }   // prayer clicks and potions close quest dialogs
                 if (poisoned) {
-                    const ap = bot.inv().find(x => /^[1234]doseantipoison$/.test(objDebugName(x.obj)));
+                    const ap = bot.inv().find(x => /^[1234]dose2?antipoison$/.test(objDebugName(x.obj)));
                     if (ap && bot.tickCount - lastPot >= 2) { bot.opHeld1(ap.obj, ap.slot); bot.queueFlush(); lastPot = bot.tickCount; poisoned = false; }
                 }
                 // Protect prayers are exclusive: lighting one puts the other out server-side. So switch by lighting the wanted
@@ -488,11 +515,12 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // S16 Garkor (nook east of the hall wall). Burst his pages (Dugopul's spotting closes chats: re-talk).
         await villageWalk(GARKOR_STAND, 'garkor-walk', 1);
         // done = his last line was shown (Dugopul's if_close can cut the talk short: then talk again)
-        // session 11 fix 401a2 (MM_GARKOR_TOLD; qx405m/qx322m: a resume at 'garkor' after his story was told: at %mm_garkor =
+        // 2 (MM_GARKOR_TOLD; sim runs: a resume at 'garkor' after his story was told: at %mm_garkor =
         // speak_zooknock he opens with "Have you spoken to Zooknock about the monkey disguise yet?" (mm_garkor.rs2:77) and never
         // says the last line (:126) again -> 'his story did not finish' x5 = ROUTE STOPPED): that opener = told. =0 reverts.
         const TOLD = process.env.MM_GARKOR_TOLD !== '0' ? /find my squad mage|Have you spoken to Zooknock/ : /find my squad mage/;
-        const lastLine = () => [...bot.ifText.values()].some(t => TOLD.test(t));
+        const TOLD_LAST = process.env.MM_GARKOR_LAST !== '0' ? /You must hurry\. He is working|Return here when it is done|In a moment, speak to me through/ : null;   // mm-garkor
+        const lastLine = () => [...bot.ifText.values()].some(t => TOLD.test(t) || (TOLD_LAST?.test(t) ?? false));
         for (let k = 0; k < 4 && !lastLine(); k++) {
             if (inJail(bot.tile())) await villageWalk(GARKOR_STAND, `garkor-again-${k}`, 1);
             await talk(bot, GARKOR, [], { done: () => lastLine() && !inDialog(bot), answers: [/.*/], maxTicks: 80, label: 'garkor' });
@@ -503,27 +531,55 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     /** op a loc and answer its dialog until done(). */
     /** Kill the aggressive mob next to us (spiders/zombies): every hit if_closes the open dialog (npc_combat: playerhit), so a
      *  crate/trapdoor question never gets answered while one is chewing on us (sim: the warehouse hole, 3 tries, a spider). */
+    const outOfReachFoes = new Set<number>();   // on the other side of a wall (the warehouse): 25 t of trying did not kill it, leave it
     const clearFoes = async (label: string) => {
         if (greegreeOn()) return;
         for (let k = 0; k < 3; k++) {
-            const foe = npcsOf(bot, MELEE_AGGRO).find(n => n.d <= 2);
+            const foe = npcsOf(bot, MELEE_AGGRO).find(n => n.d <= 2 && !outOfReachFoes.has(n.idx));
             if (!foe) return;
             if (o.verbose) log(bot, t0, `${label}: fighting off npc ${foe.type} at ${foe.x},${foe.z} first`);
-            // session 8 (allchaos fork qt49fm 'mould' x7: a warehouse spider 2 tiles off was 'fought off' 7 times and never died:
+            // ('mould' x7: a warehouse spider 2 tiles off was 'fought off' 7 times and never died:
             // the raw OPNPC from 2 tiles is discarded): route to it (q-lib opNpcGo). MM_FOE_ROUTE=0 reverts.
             if (process.env.MM_FOE_ROUTE !== '0') opNpcGo(bot, foe, 2); else bot.opNpc(foe.idx, 2); bot.queueFlush();
-            await bot.until(() => !npcsOf(bot, MELEE_AGGRO).some(n => n.idx === foe.idx), 25);
+            if (!await bot.until(() => !npcsOf(bot, MELEE_AGGRO).some(n => n.idx === foe.idx), 25)) outOfReachFoes.add(foe.idx);
         }
     };
+    const YES_OF_TWO = 2461;   // multi2:com_1
     const opLocAnswer = async (id: number, p: Tile, answers: RegExp[], done: () => boolean, label: string, o2_: { level?: number; stand?: Tile; maxTicks?: number } = {}) => {
-        for (let k = 0; k < 4 && !done(); k++) {
-            // session 11 fix 401a3 (MM_OPLOC_JAIL; qx405m: knocked out at the dentures crate, 4 crate ops from the cell = 'I can't
+        const from = bot.tickCount; let quietArms = false;
+        for (let k = 0; (k < 16 || (k < 60 && bot.tickCount - from < 700)) && !done(); k++) {
+            // 3 (MM_OPLOC_JAIL; a sim run: knocked out at the dentures crate, 4 crate ops from the cell = 'I can't
             // reach that!' for 200 t): jailed = fail now; the stage resume escapes (villageWalk) and comes back. =0 reverts.
             if (process.env.MM_OPLOC_JAIL !== '0' && inJail(bot.tile())) break;
-            if (k > 0 || npcsOf(bot, MELEE_AGGRO).some(n => n.d <= 1)) await clearFoes(label);
+            // the warehouse spiders are back 4 t after a kill: killing one before every try can put its next hit on the same tick of the
+            // question for hundreds of ticks. From the 5th try: every other try straight after the hit that closed the page (its next
+            // one is 6 t off: the question answered in one burst fits in that), the others 0-2 t later.
+            const late = k >= 4;
+            if (late && bot.getVarp(172) !== 1) { bot.ifButton(151); bot.queueFlush(); quietArms = true; }   // retaliating pulls us off the crate
+            if (!(late && k % 2) && (k > 0 || npcsOf(bot, MELEE_AGGRO).some(n => n.d <= 1))) await clearFoes(label);
+            if (late && k % 2 === 0 && (k >> 1) % 3) await bot.tick((k >> 1) % 3);
             opLocGo(bot, locAt(id, p.x, p.z, o2_.level ?? 0), 1, o2_.stand); bot.queueFlush();
-            await drive(bot, done, answers, o2_.maxTicks ?? 40);
+            // an npc hit closes the question (upstream): do not wait out the 40 t, ask again at once. After the
+            // answer the step itself runs with no page open (fade + teleport), so give that 8 t.
+            let seen = false, answered = false, shut = 0;
+            const opAt = bot.tickCount; let searched = -1;
+            const lost = () => {
+                // a spider's hit in the tick the question opens closes it before we ever see it: 6 t after the search without a page = ask again
+                if (searched < 0 && msgsSince(bot, opAt).some(m => /You search the crate/i.test(m))) searched = bot.tickCount;
+                if (!seen && !inDialog(bot) && searched >= 0 && bot.tickCount - searched >= 6) return true;
+                if (late && searched < 0 && !inDialog(bot) && bot.tickCount - opAt >= 8 && cheb(bot.tile(), p) <= 1) return true;   // the op was lost
+                if (inDialog(bot)) { seen = true; shut = 0; if (bot.dialogOptions().some(x => answers.some(re => re.test(x.text)))) answered = true; } else if (seen) shut++;
+                return seen && shut >= (answered ? 8 : late ? 1 : 2);
+            };
+            // the first page and the Yes behind it (multi2, option 1) go out together: a tick less for the next hit to close it
+            for (const end = bot.tickCount + (o2_.maxTicks ?? 40); !done() && !lost() && bot.tickCount < end && !bot.disposed; await bot.tick(1)) {
+                if (bot.chatModalId === -1) continue;
+                if (bot.dialogOptions().length) { for (const re of answers) if (bot.clickDialogByText(re) > 0) break; }
+                else { bot.resumeDialogPage(); (bot as any).sendResume(YES_OF_TWO); for (let i = 0; i < 3; i++) bot.resumeDialogPage(); }
+                bot.queueFlush();
+            }
         }
+        if (quietArms) { bot.ifButton(150); bot.queueFlush(); }
         if (!done()) fail(`${label} (${msgsSince(bot, bot.tickCount - 60).slice(-5).join(' | ')})`);
         at(label);
     };
@@ -539,7 +595,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     };
     /** From anywhere on the village side: bridge ladder (north side) -> L2 -> jumping square -> beach. */
     const toBeach = async () => {
-        for (let attempt = 0; attempt < 4 && !onBeach(bot.tile()); attempt++) {
+        for (let attempt = 0; attempt < 8 && !onBeach(bot.tile()); attempt++) {
             if (inJail(bot.tile())) await escapeJail(`escape-beach-${attempt}`);
             if (bot.minusedlevel === 0) {
                 await bot.walkTo(BRIDGE_N.x, BRIDGE_N.z, { near: 1, maxTicks: 200, level: 0 });
@@ -558,10 +614,10 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     };
     const toZooknock = async () => {
         if (bot.tile().z < 6400) {
-            // session 11 fix 392b (qx322m: knocked out between the beach and the cave ladder; 'walk cave-ladder ... at 2770,2793
+            // (knocked out between the beach and the cave ladder; 'walk cave-ladder ... at 2770,2793
             // no route' from INSIDE the jail, the resume then went to 'garkor' x5 = ROUTE STOPPED): out of the jail first (toBeach
             // escapes it and crosses again), then walk; re-try once more if knocked out on the way. MM_ZK_JAIL=0 reverts.
-            // fix 392b TEST (MM_ZK_JAIL_TEST=1): get jailed once (getJailed) right here, the first time per bot
+            // TEST (MM_ZK_JAIL_TEST=1): get jailed once (getJailed) right here, the first time per bot
             if (process.env.MM_ZK_JAIL_TEST === '1' && !(bot as any).__zkJailTest) { (bot as any).__zkJailTest = true; await getJailed('zk-jail-test'); }
             for (let j = 0; process.env.MM_ZK_JAIL !== '0' && j < 3 && (inJail(bot.tile()) || cheb(bot.tile(), { x: 2763, z: 2704 }) > 3); j++) {
                 if (inJail(bot.tile())) await toBeach();
@@ -574,21 +630,42 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         want = 'protectfrommelee';   // zombie monkeys / skeletons
         await walk(ZOOKNOCK_AT, 'to-zooknock', 2);
     };
+    /** mm-resume: Zooknock takes the order for a lost amulet or greegree again; nothing happens when he is still collecting */
+    const askAgain = async (lost: RegExp, collecting: RegExp, label: string) => {
+        const see = (re: RegExp) => inDialog(bot) && bot.dialogOptions().some(x => re.test(x.text));
+        let asked = false, ever = false, open = bot.tickCount;   // open = last tick with a page up: between two pages there is none for a tick or two
+        for (let k = 0; k < 4; k++) {
+            if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
+            await talk(bot, ZOOKNOCK, [], { done: () => { if (see(/^Yes$/)) asked = true; if (inDialog(bot)) open = bot.tickCount; return see(collecting) || (asked && bot.tickCount - open > 4); }, answers: [lost, /^Yes$/], maxTicks: 60, label });
+            log(bot, t0, `[mm-resume] ${label} ${k + 1}: asked ${asked}, menu ${bot.dialogOptions().map(x => x.text).join(' / ')}`); open = bot.tickCount; if (asked) ever = true; asked = false;
+            if (see(collecting)) break;
+        }
+        const ok = see(collecting); bot.closeModal(); bot.queueFlush(); await bot.tick(1);
+        log(bot, t0, `[mm-resume] ${label}: Zooknock is collecting again ${ok}${ever ? ' (asked)' : ''}`);
+        if (!ok) fail(`${label}: Zooknock does not collect again`);
+    };
     if (from('warehouse')) {
+        // knocked out here = in the jail cell: villageWalk escapes and the step runs again; dentures already found are kept
+        for (let round = 0; ; round++) { try {
         // S19 dentures: secure door (south wall), hand-walk east of the sleeping monkey's zone, crate from (2768,2769)
         // around the warehouse (its interior = the sleeping monkey's alarm) and north of the hall (Dugopul watches its south side)
         await villageWalk({ x: 2764, z: 2763 }, 'warehouse-door', 0, bot.tile().x > 2795 ? [{ x: 2806, z: 2772 }, { x: 2790, z: 2765 }, { x: 2776, z: 2770 }] : [{ x: 2776, z: 2770 }]);
         for (let k = 0; k < 3 && bot.tile().z < 2764; k++) { opLocGo(bot, locAt(4710, WH_DOOR.x, WH_DOOR.z), 1); bot.queueFlush(); await bot.until(() => bot.tile().z >= 2764, 6); }
         if (bot.tile().z < 2764) fail('warehouse door');
         for (const t of WH_PATH.slice(1)) { bot.sendRoute([t]); bot.queueFlush(); await bot.until(() => cheb(bot.tile(), t) === 0, 6); }
-        // fix 401a TEST (MM_DENT_JAIL_TEST=1): the qx405m case: get jailed once (getJailed) right before the dentures crate
+        // TEST (MM_DENT_JAIL_TEST=1): the sim run case: get jailed once (getJailed) right before the dentures crate
         if (process.env.MM_DENT_JAIL_TEST === '1' && !(bot as any).__dentJailTest) { (bot as any).__dentJailTest = true; await getJailed('dent-jail-test'); }
         await opLocAnswer(4715, { x: 2767, z: 2769 }, [/^Yes$/], () => bot.count(o2('mm_monkey_dentures')) > 0 && !inDialog(bot), 'dentures', { stand: { x: 2768, z: 2769 }, maxTicks: 20 });
         // S20 crate over the hole -> cellar (agility >= ~68 lands safely)
         await opLocAnswer(4714, { x: 2769, z: 2765 }, [/^Yes, I'm sure\.$/], () => bot.tile().z > 6400 && !inDialog(bot), 'hole');
+        break;
+        } catch (e) {
+            if (round >= 3 || !inJail(bot.tile())) throw e;
+            log(bot, t0, `warehouse: jailed, escape and again (${round + 1})`);
+        } }
     }
     if (from('cellar')) {
-        // session 8 (allchaos fork qt49gm 'mould' x7: the crate dialog ran to 'Yes' every time, but the pack was 28/28 and
+        // ('mould' x7: the crate dialog ran to 'Yes' every time, but the pack was 28/28 and
         // inv_add drops nothing in: quest_mm.rs2:934-942; the route's slot watcher only eats when hp has 20 room): free a slot
         // first (eat a shark, else drop one). MM_MOULD_SLOT=0 reverts.
         for (let k = 0; k < 3 && process.env.MM_MOULD_SLOT !== '0' && bot.free() < 1 && bot.count(o2('mm_monkey_amulet_mould')) === 0; k++) {
@@ -610,7 +687,10 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // S18 Zooknock: whole chain (found -> ... -> need_items) ends at a multi2; close it. S21: gold bar, dentures, mould.
         await toZooknock();
         at('at-zooknock');
-        await talkTo(ZOOKNOCK, null, 0, [], () => bot.dialogOptions().some(x => /What do we need for the monkey amulet\?/.test(x.text)), 'zooknock-story', 200);
+        let lostSeen = false;   // mm-resume: talkTo closes the menu, so remember it
+        const amuletLost = () => { if (process.env.MM_RESUME !== '0' && bot.dialogOptions().some(x => /^I've lost the monkey amulet/.test(x.text))) lostSeen = true; return lostSeen; };
+        await talkTo(ZOOKNOCK, null, 0, [], () => amuletLost() || bot.dialogOptions().some(x => /What do we need for the monkey amulet\?/.test(x.text)), 'zooknock-story', 200);
+        if (lostSeen) await askAgain(/^I've lost the monkey amulet/, /^What do we need for the monkey amulet\?/, 'amulet-again');
         bot.closeModal(); bot.queueFlush(); await bot.tick(1);
         for (const it of ['gold_bar', 'mm_monkey_dentures', 'mm_monkey_amulet_mould']) {
             if (bot.count(it) === 0 && it !== 'mm_monkey_amulet_mould') continue;
@@ -625,8 +705,8 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         for (let k = 0; k < 3 && bot.tile().z > 6400; k++) { opLocGo(bot, locAt(4781, CAVE_IN.x, CAVE_IN.z), 1); bot.queueFlush(); await bot.until(() => bot.tile().z < 6400, 8); }
         if (bot.tile().z > 6400) fail(`${label}: cave exit`);
         want = null; at(label);
-        // session 11 fix 342c: qx128m left the cave with the greegree off (cause unknown): say so when it happens
-        if (/^cave-out-2/.test(label) && !greegreeOn()) log(bot, t0, `342c: greegree OFF at ${label} (pack ${bot.free()} free, scim worn ${bot.isWorn(o2('rune_scimitar'))})`);
+        // a sim run left the cave with the greegree off (cause unknown): say so when it happens
+        if (/^cave-out-2/.test(label) && !greegreeOn()) log(bot, t0, `greegree OFF at ${label} (pack ${bot.free()} free, scim worn ${bot.isWorn(o2('rune_scimitar'))})`);
     };
     const inGarden = (t: Tile) => t.x >= 2740 && t.x <= 2746 && t.z >= 2792 && t.z <= 2798;
     const auntSafe = () => { const a = npc(bot, AUNT); return !a || !inGarden(a); };
@@ -706,7 +786,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             return { bfsTo, cheapest, occ };
     })();
     /**
-     * fix 304b (CONFIRMED qx59m: 'trapdoor: 30 t in the guards' reach at 2804,2785 (gorillas 2803,2786 2803,2783 2801,2785):
+     * (CONFIRMED a sim run: 'trapdoor: 30 t in the guards' reach at 2804,2785 (gorillas 2803,2786 2803,2783 2801,2785):
      * back off (no way out)' x13 over 450 t, the same three tiles every time; then the retry walked from that tile for 750 t
      * ('TRAVEL WEDGED ... NO tile and NO waypoint progress'), the prayer potions ran out and the bot DIED). The pocket
      * (2803-2804,2785: statue east) closed by three size-2 guards (blockwalk=all) never opens: the one that holds us swings
@@ -726,10 +806,10 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     const cxp = () => ['attack', 'strength', 'defence', 'hitpoints'].reduce((a, k) => a + bot.stat(k).xp, 0);
     const boxBreak = async (me0: Tile): Promise<void> => {
         const cands = guardsNextTo(me0); if (!cands.length) { if (o.verbose) log(bot, t0, 'box breaker: no guard next to us'); return; }
-        // the route account usually wears no weapon here (qx59m: robes only, a dragon longsword from the Upass leftovers in the
+        // the route account usually wears no weapon here (robes only, a dragon longsword from the Upass leftovers in the
         // pack): wield the best melee weapon held for the fight (fists barely hit defence 200) and take it off afterwards
         const W = ['dragon_longsword', 'dragon_scimitar', 'rune_scimitar', 'rune_longsword', 'rune_2h_sword', 'rune_battleaxe', 'adamant_scimitar'];
-        // fix 310a MM_SCIM: the route now wears a rune scimitar from the MM bank visit (route-legs mm.wear): fight with what is
+        // MM_SCIM: the route now wears a rune scimitar from the MM bank visit (route-legs mm.wear): fight with what is
         // worn and leave it on; else (MM_SCIM=0 / a standalone run) the best one held, taken off afterwards as before
         const wornW = W.find(n => { try { return bot.isWorn(o2(n)); } catch { return false; } });
         const wpn = wornW ? undefined : W.find(n => { try { return bot.count(n) > 0; } catch { return false; } });
@@ -761,11 +841,11 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // tiles next to a live guard flipped the plan east/west every 2 t as the guard stepped, 80 t of ping-pong).
         const cost = (x: number, z: number) => inGuardReach({ x, z }) ? 3 : 0;
         let plan: Tile[] = [];
-        // route runner (fix 107, qrl2m 'boxed in' after 300 t): give up after 600 t
+        // route runner ('boxed in' after 300 t): give up after 600 t
         const end = bot.tickCount + 600;
         // still boxed (no path at all): from the trapdoor's stand tile (or on the way to it) drop down the trapdoor and climb
         // the rope again: off the floor every guard drops us and wanders home, and the rope lands on a new random tile.
-        // (fix 130 tried a dip from ANY boxed tile and never reached the stand: 'dip 1-3: false' in qrqfm; that box was the
+        // (tried a dip from ANY boxed tile and never reached the stand: 'dip 1-3: false' in qrqfm; that box was the
         // old search's blind spot, reachable now. A dip is only tried here once the stand tile itself is reachable.)
         // A box also forms with a way out that a guard keeps shutting: sim mks0, the pocket z 2786 x 2805-2807 (statue and
         // trapdoor south, a wall east): the north guard steps along with us (npcs move before players), so every plan
@@ -818,13 +898,22 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     if (from('temple')) {
         // S22 temple trapdoor (gorillas: Protect from Melee), S23 enchanted bar on the wall of flame (mould held), S24 wool
         want = 'protectfrommelee';
-        // route runner (fix 90, qrj3m): re-entrant once the monkey-speak amulet is made (a resume after 'leave temple: boxed
+        // route runner (a sim run): re-entrant once the monkey-speak amulet is made (a resume after 'leave temple: boxed
         // in' redid the wall of flame: 'no enchanted bar'): skip to the rope up and out
         const amuletDone = () => bot.count(o2('mm_amulet_of_monkey_speak')) > 0 || bot.isWorn(o2('mm_amulet_of_monkey_speak'));
         if (!amuletDone()) {
         // Temple guards trap: auto-retaliate off for the whole temple step (see leaveTemple; on again at its end)
         await setRetaliate(false);
-        await bot.walkTo(2803, 2785, { near: 2, maxTicks: 200, level: 0 });   // gorillas (size 2) box the trapdoor: approach along z 2785
+        // a knockout on the way (the village guards, or the last hit of the jail guards) lands us in the cell again: escape and walk again
+        const toTemple = async () => {
+            for (let k = 0; k < 4; k++) {
+                if (inJail(bot.tile())) { log(bot, t0, `temple: jailed on the way, escape ${k + 1}`); await escapeJail(`escape-temple-${k}`); want = 'protectfrommelee'; }
+                await bot.walkTo(2803, 2785, { near: 2, maxTicks: 200, level: 0 });
+                if (!inJail(bot.tile())) return;
+            }
+            fail('temple: jailed four times on the way');
+        };
+        await toTemple();   // gorillas (size 2) box the trapdoor: approach along z 2785
         {
             const TD = { x: 2807, z: 2785 }, stands = [{ x: 2806, z: 2785 }];   // forceapproach=east, rotated: only the west tile reaches (sim probe)
             let end = bot.tickCount + 450, last = -9, boxed = 0, since = bot.tickCount, noWay = 0, boxTest = process.env.MM_BOX_TEST === '1';
@@ -834,15 +923,17 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             // lure ever failed long enough for the 15 t fallback. So after 30 t without getting down: step out of every guard's
             // reach (they drop us and wander home), wait, and come again.
             const outOfReach: Tile[] = []; for (let x = 2795; x <= 2811; x++) for (let z = 2776; z <= 2794; z++) if (!inGuardReach({ x, z })) outOfReach.push({ x, z });
+            let breaks = 0, jails = 0;
             while (bot.tile().z < 6400 && bot.tickCount < end) {
+                if (inJail(bot.tile()) && jails++ < 3) { await toTemple(); since = bot.tickCount; boxed = 0; noWay = 0; end = bot.tickCount + 450; continue; }
                 const me = bot.tile(), open = bot.liveLocs.get(`0,2807,2785`) === 4880;
                 const adj = stands.some(t => t.x === me.x && t.z === me.z);
                 if (!adj && bot.tickCount - since >= 30) {
                     const w = templeNav.cheapest(me, outOfReach, (x, z) => inGuardReach({ x, z }) ? 3 : 0);
                     if (o.verbose) log(bot, t0, `trapdoor: 30 t in the guards' reach at ${me.x},${me.z} (gorillas ${npcsOf(bot, [1460]).map(g => `${g.x},${g.z}`).join(' ')}): back off ${w ? `to ${JSON.stringify(w[w.length - 1] ?? me)}` : '(no way out)'}`);
                     if (w && w.length) { noWay = 0; bot.sendRoute(w); bot.queueFlush(); await bot.until(() => !inGuardReach(bot.tile()), 15); await bot.tick(8); }
-                    // fix 304b: boxed with no way out twice in a row (60 t) -> fight our way out (see boxBreak)
-                    else if (BOX_KILL && ++noWay >= 2) { noWay = 0; const b0 = bot.tickCount; await boxBreak(me); end = Math.max(end, bot.tickCount + 120); if (o.verbose) log(bot, t0, `trapdoor: box breaker ran ${bot.tickCount - b0} t`); }
+                    // boxed with no way out twice in a row (60 t) -> fight our way out (see boxBreak)
+                    else if (BOX_KILL && ++noWay >= 2) { noWay = 0; const b0 = bot.tickCount; await boxBreak(me); if (++breaks <= 10) end = Math.max(end, bot.tickCount + 120); if (o.verbose) log(bot, t0, `trapdoor: box breaker ran ${bot.tickCount - b0} t`); }
                     since = bot.tickCount; boxed = 0;
                 }
                 else if (boxTest && BOX_KILL && guardsNextTo(me).length) { boxTest = false; if (o.verbose) log(bot, t0, 'trapdoor: MM_BOX_TEST: box breaker on the adjacent guard'); await boxBreak(me); since = bot.tickCount; }
@@ -902,7 +993,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         const WAIT = { x: 2750, z: 2791 }, GATE = { x: 2743, z: 2791 };   // the Aunt's patrol: garden <-> house, and out through the gate to (2741,2786)
         const inHouse = (t: Tile) => t.x >= 2733 && t.x <= 2739 && t.z >= 2792 && t.z <= 2794;
         await villageWalk(WAIT, 'garden-east', 1);
-        const childAnswers = [/^Well I'll be a monkey's uncle!$/, /^How many bananas did Aunty want\?$/, /^Yes/];
+        const childAnswers = [/^Well I'll be a monkey's uncle!$/, /^How many bananas did Aunty want\?$/, /^Yes/, ...(process.env.MM_RESUME !== '0' ? [/^I've lost that toy you gave me/, /^Wow - can I borrow it\?$/, /^Ok, I promise!$/] : [])];   // mm-resume: the talisman again
         let tGiven = -1, lastOp = -9, lastClick = -9, lastSig = ''; const hist: string[] = [];
         const end = bot.tickCount + 700;
         while (!bot.count(o2('mm_monkey_talisman')) && bot.tickCount < end) {
@@ -940,6 +1031,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     if (from('zooknock2')) {
         // S29 Zooknock: talisman + Karamja monkey bones -> greegree; chapter 3 cutscene follows (queued)
         await toZooknock();
+        if (process.env.MM_RESUME !== '0' && ((bot as any).__mmResume || stage === 'zooknock2')) await askAgain(/^Can you make another monkey talisman\?$/, /^What do we need for the monkey talisman\?$/, 'greegree-again');   // mm-resume
         for (const it of ['mm_monkey_talisman', 'mm_normal_monkey_bones']) {
             await useOnNpc(ZOOKNOCK, it, it === 'mm_normal_monkey_bones' ? () => bot.count(o2('mm_monkey_greegree_for_normal_monkey')) > 0 && !inDialog(bot) : () => bot.count(it) === 0 && !inDialog(bot), `zooknock-${it}`);
         }
@@ -968,7 +1060,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         }
         if (!greegreeOn()) fail('wear greegree');
     };
-    /** fix 310a MM_SCIM: the rune scimitar is worn from the bank (route-legs mm.wear). Wearing
+    /** MM_SCIM: the rune scimitar is worn from the bank (route-legs mm.wear). Wearing
      *  the greegree swaps it into the pack (slot-neutral); when the greegree comes off, wield it again from the pack, which
      *  frees that slot, so outside monkey form the pack is what it was without the scimitar (the phase-3 demon kit hand-off
      *  fills the pack to 28/28). */
@@ -976,7 +1068,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     const scimBack = async () => {
         if (!SCIM_ON || greegreeOn() || bot.slot('rune_scimitar') < 0 || bot.isWorn(o2('rune_scimitar'))) return;
         for (let k = 0; k < 3 && !bot.isWorn(o2('rune_scimitar')) && bot.slot('rune_scimitar') >= 0; k++) await wield(bot, ['rune_scimitar']);
-        if (o.verbose) log(bot, t0, `310a: rune scimitar ${bot.isWorn(o2('rune_scimitar')) ? 'worn again' : 'NOT worn'} after the greegree, free ${bot.free()}`);
+        if (o.verbose) log(bot, t0, `rune scimitar ${bot.isWorn(o2('rune_scimitar')) ? 'worn again' : 'NOT worn'} after the greegree, free ${bot.free()}`);
     };
     const unwearGreegree = async (rewieldScim = true) => {
         for (let k = 0; k < 4 && greegreeOn(); k++) { bot.unequipItem(o2(GREEGREE)); bot.queueFlush(); await bot.until(() => !greegreeOn(), 4); }
@@ -989,7 +1081,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         const stand = north ? { x: 2720, z: 2765 } : { x: 2720, z: 2767 };
         const done = () => north ? bot.tile().z >= 2768 && bot.tile().x >= 2715 && bot.tile().x <= 2725 : bot.tile().z <= 2765 && bot.tile().x >= 2715 && bot.tile().x <= 2725;
         if (done()) return;
-        // session 11 fix 342 MM_GATE_JAIL (qx128m seed 9528: the greegree was off at cave-out-2 (the safety loop prayed
+        // MM_GATE_JAIL (a sim run seed 9528: the greegree was off at cave-out-2 (the safety loop prayed
         // Protect from Missiles = !greegreeOn), a ravine archer's knockout (mm_archer.rs2 aa_archer_knockout: 1 arrow in 20,
         // only without a greegree) put us in the jail cell (2770-2776,2793-2794), and every 'ch3' resume (x6) asked travel
         // for the gate from inside the locked cell: 'no route' in 6 t -> STOPPED qp 68). 342b: jailed = escape first (the
@@ -1000,16 +1092,16 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         if (north && process.env.MM_GATE_JAIL !== '0') {
             if (process.env.MM_GATE_JAIL_TEST === '1' && !(globalThis as any).__mmGateJailTest) {
                 (globalThis as any).__mmGateJailTest = true;
-                log(bot, t0, '342 TEST: greegree off, waiting for a ravine knockout');
+                log(bot, t0, 'TEST: greegree off, waiting for a ravine knockout');
                 await unwearGreegree(false); await getJailed('342-test-jailed');
             }
             if (inJail(bot.tile())) {
-                log(bot, t0, `342b: jailed at ${JSON.stringify(bot.tile())} before the ravine gate: escape (the village is north of the gate)`);
+                log(bot, t0, `jailed at ${JSON.stringify(bot.tile())} before the ravine gate: escape (the village is north of the gate)`);
                 if (!greegreeOn()) await wearGreegree();
                 await escapeJail('gate-jail-escape');
                 return;
             }
-            if (!greegreeOn()) { log(bot, t0, `342a: greegree OFF at ${JSON.stringify(bot.tile())} before the ravine: wear it`); await wearGreegree(); }
+            if (!greegreeOn()) { log(bot, t0, `greegree OFF at ${JSON.stringify(bot.tile())} before the ravine: wear it`); await wearGreegree(); }
         }
         await walk(stand, north ? 'gate-south' : 'gate-north', 1);
         for (let k = 0; k < 3 && cheb(bot.tile(), stand) > 0; k++) { bot.sendRoute([stand]); bot.queueFlush(); await bot.until(() => cheb(bot.tile(), stand) === 0, 6); }
@@ -1017,11 +1109,12 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         if (!done()) fail(`ravine gate ${north ? 'north' : 'south'}`);
     };
     const toLumdo = async () => {
+        if (bot.tile().z > 6400) await leaveCave('cave-out-2r');   // mm-resume: straight from Zooknock with a new greegree
         // from the village side as a monkey: back through the ravine gate, then east along the beach
         if (!onBeach(bot.tile()) && !(bot.tile().x >= 2715 && bot.tile().x <= 2725 && bot.tile().z <= 2765)) await ravineGate(false);   // monkeys cannot use the jumping square
         await walk({ x: 2803, z: 2709 }, 'lumdo-atoll', 2);
     };
-    // 266b (allchaos qx09m: a throw at Lumdo resumed at 'kruk' with Lumdo's flight already landed, on Crash Island (2894,2726):
+    // (a chaos run: a throw at Lumdo resumed at 'kruk' with Lumdo's flight already landed, on Crash Island (2894,2726):
     // 'wear greegree' x4, STOPPED qp 68). Crash Island (mapsquare 45_42) is outside ~mm_greegree_zone (quest_mm.rs2), so the
     // greegree only says "nothing happens" there; nor is Kruk's work left to do (we only fly from the atoll after
     // Awowogei's mission). On Crash Island at a 'kruk' (or 'ch3') resume = skip to 'tozoo' (Lumdo is skipped too, 266a).
@@ -1042,14 +1135,14 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     } }
     if (from('kruk')) { if (!crashResume) {
         if (!greegreeOn()) await wearGreegree();
-        // session 11 (audit): a resume INTO this stage (startAt 'kruk': only mmStaged's retries pass it) after Kruk already
+        // (audit): a resume INTO this stage (startAt 'kruk': only mmStaged's retries pass it) after Kruk already
         // escorted us (%mm_kruk = kruk_spoken) dead-ended: Kruk only says 'far too busy' (mm_kruk.rs2:10-13), x6. The journal's
         // Awowogei line shows whether the captive mission is given (then only the way out is left); else the Elder Guard's
         // 'I must speak with Awowogei again.' (mm_elder_guard.rs2:27-36, only once Kruk is spoken) takes us in without the
         // watchtower pocket; if he does not offer it, the pocket and Kruk as before. MM_KRUK_RESUME=0 reverts.
         let krukMission = false, krukIn = false;
         const inHallK = () => bot.minusedlevel === 0 && bot.tile().x >= 2800 && bot.tile().x <= 2804 && bot.tile().z >= 2759 && bot.tile().z <= 2765;
-        if (stage === 'kruk' && process.env.MM_KRUK_RESUME !== '0') {
+        if ((stage === 'kruk' || (process.env.MM_RESUME !== '0' && inHallK())) && process.env.MM_KRUK_RESUME !== '0') {   // mm-resume: the Elder Guard may have let us in
             if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
             const j = await readJournal(bot, 'mm');
             krukMission = j.ok && /asked\s+to\s+rescue\s+one\s+of\s+the\s+Karamjan|rescued\s+one\s+of\s+the\s+monkeys/i.test(j.text);
@@ -1084,7 +1177,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         if (bot.minusedlevel !== 0) fail('east watchtower down');
         at('kruk-pocket');
         await talkTo(KRUK, null, 0, [], () => bot.tile().x >= 2795 && bot.tile().z >= 2758 && !inDialog(bot), 'kruk', 80);
-        // TEST (session 11 proof): SR_FAIL_AT=mm-kruk-out leaves the hall after Kruk's escort (no mission yet), then throws
+        // TEST (proof): SR_FAIL_AT=mm-kruk-out leaves the hall after Kruk's escort (no mission yet), then throws
         if (process.env.SR_FAIL_AT === 'mm-kruk-out' && !(globalThis as any).__mmKrukOut) { (globalThis as any).__mmKrukOut = 1; await talkTo(ELDER, null, 0, [/^I would like to leave now\.$/], () => bot.tile().z <= 2756 && !inDialog(bot), 'leave-hall-test', 60); at('mm-kruk-out'); }
         }
         if (!krukMission) {
@@ -1107,7 +1200,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     if (from('tozoo')) {
         // S36 Lumdo -> Crash Island -> Waydar glider -> Gnomeball pitch -> spirit tree -> Battlefield of Khazard -> zoo
         await unwearGreegree();
-        // 266a (allchaos qx09m: 'lumdo-crash dialog' at (2802,2706) after 20 t with the dialog seen, then Lumdo's flight landed
+        // (a chaos run: 'lumdo-crash dialog' at (2802,2706) after 20 t with the dialog seen, then Lumdo's flight landed
         // us on Crash Island anyway a few ticks AFTER the throw; the level-up text in the log was stale, 1,300 t old). Lumdo's
         // script (mm_lumdo.rs2) is chatplayer, chatnpc, if_close, fade_out, p_delay(3), p_teleport: done = ON Crash Island
         // (any interrupting page is paged by talk(); a level-up box is not a dialog), wait out the flight, re-talk only from the
@@ -1126,12 +1219,12 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             await bot.until(() => !inDialog(bot), 4);
             dismiss(bot);
             // TEST (266 proof): SR_FAIL_AT=mm-lumdo-flown throws once on Crash Island BEFORE the 'lumdo-crash' mark, so the retry
-            // resumes at stage 'kruk' (the qx09m case)
+            // resumes at stage 'kruk' (the sim run case)
             try { failHook('mm-lumdo-flown'); } catch (e) { cleanup(); throw e; }
             at('lumdo-crash');
         } else
         await talkTo(LUMDO, null, 0, [/^Can you take me back to Crash Island\?$/], () => cheb(bot.tile(), { x: 2894, z: 2726 }) <= 4 && !inDialog(bot), 'lumdo-crash', 40);
-        await talkTo(WAYDAR, null, 0, [/^I need to return to your kingdom\.$/], () => cheb(bot.tile(), { x: 2393, z: 3466 }) <= 6 && !inDialog(bot), 'waydar-home', 60);
+        await talkTo(WAYDAR, null, 0, [/^I need to return to your kingdom\.$/], () => cheb(bot.tile(), { x: 2393, z: 3466 }) <= 6 && !inDialog(bot), 'waydar-home', 200);   // the island's snakes and spiders keep closing his page
         await closeMain();
         await walk({ x: 2459, z: 3446 }, 'spirit-tree', 1);
         let ok = false;
@@ -1153,7 +1246,20 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // landing can be <= 3 from the cage tile (mk A/B seed 4612: out at 2605,3283, 'minder-out dialog' after 60 t).
         // Done = outside his cage zones (mm_monkey_minder.rs2:7, 0_40_51 = 2560,3264).
         const inCage = (t: Tile) => (t.x >= 2598 && t.x <= 2600 && t.z >= 3274 && t.z <= 3278) || (t.x >= 2600 && t.x <= 2604 && t.z >= 3276 && t.z <= 3282) || (t.x >= 2605 && t.x <= 2606 && t.z >= 3276 && t.z <= 3281);
-        await talkTo(MINDER, null, 0, [/.*/], () => !inCage(bot.tile()) && !inDialog(bot), 'minder-out', 60);
+        // the landing can also be a square of those zones OUTSIDE the bars (2606,3279): his 'No problem.' after the jump counts too
+        let freed = false;
+        const released = () => { if (inDialog(bot) && [...bot.ifText.values()].some(t => /^No problem\.$/.test(t))) freed = true; return freed || !inCage(bot.tile()); };
+        // his talk can be cut (a monkey in the way, a level-up box) and leave us in the cage with no page open: wait, then ask him again.
+        // Outside the cage he asks about the monkeys instead, which also means we are out.
+        const outside = () => { if (bot.dialogOptions().some(x => /Why have the monkeys been multiplying/.test(x.text))) freed = true; return released(); };
+        for (let k = 0; k < 4 && !outside(); k++) {
+            await talkPastMonkey(MINDER, mt => ({ done: () => outside() && !inDialog(bot), answers: [/.*/], maxTicks: mt, label: 'minder-out' }), 40, () => { });
+            await bot.until(outside, 8);   // the fade and the jump can land after the talk gave up
+            if (!outside() && o.verbose) log(bot, t0, `minder-out: round ${k + 1}, still in the cage at ${JSON.stringify(bot.tile())}`);
+        }
+        if (!outside()) fail('minder-out: still in the monkey cage after 4 talks');
+        await bot.until(() => !inDialog(bot), 6);
+        dismiss(bot); at('minder-out');
     }
     if (from('fromzoo')) {
         // S40 zoo -> the Grand Tree ON FOOT. NOT the spirit trees (young tree -> village -> stronghold): every spirit-tree hop
@@ -1167,10 +1273,10 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         at('stronghold-2');
     }
     if (from('hangar2')) {
-        // route runner (fix 68): re-entrant by position (a stage resume on Crash Island walked for the trunk door, qri2m)
+        // route runner: re-entrant by position (a stage resume on Crash Island walked for the trunk door, a sim run)
         const onCrash2 = () => cheb(bot.tile(), CRASH) <= 20, atAtoll2 = () => cheb(bot.tile(), ATOLL) <= 6;
         if (!onCrash2() && !atAtoll2()) {
-            // session 9 (allchaos qu07m: 'waydar-crash-2 dialog' in the hangar, then every resume walked for the trunk door from
+            // (a chaos run: 'waydar-crash-2 dialog' in the hangar, then every resume walked for the trunk door from
             // the hangar: 'walk trunk-door-out' 900 t x5, STOPPED): already in the hangar = straight to Waydar (MM_HANGAR_RESUME=0)
             if (!(hangarResume && inHangar2())) {
                 await trunkTo(1);
@@ -1181,13 +1287,18 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         await closeMain();
         if (!atAtoll2()) await talkTo(LUMDO, null, 0, [/.*/], () => cheb(bot.tile(), ATOLL) <= 6 && !inDialog(bot), 'lumdo-atoll', 60);
     }
-    // session 8 (allchaos qt50m: 'sigil teleport' failed in chapter 4, every resume re-ran throne2 and died at 'no backpack
+    // (a chaos run: 'sigil teleport' failed in chapter 4, every resume re-ran throne2 and died at 'no backpack
     // monkey to hand over' x6): with the sigil already held/worn throne2 is done. MM_SIGIL_RESUME=0 reverts.
     const sigilHeld = () => bot.count(o2('mm_sigil')) > 0 || bot.isWorn(o2('mm_sigil'));
+    if ((bot as any).__mmResume?.sigil && order.indexOf('throne2') < stop && order.indexOf(stage) <= order.indexOf('throne2') && !sigilHeld()) {   // mm-resume
+        await toZooknock();
+        await talkTo(1424, null, 0, [], () => sigilHeld() && !inDialog(bot), 'sigil-again', 120);
+        want = null;
+    }
     if (from('throne2') && process.env.MM_SIGIL_RESUME !== '0' && sigilHeld() && bot.count(o2('mm_monkey_in_backpack')) === 0) log(bot, t0, 'resume: sigil held, throne2 already done');
     else if (from('throne2')) {
         // S41 Elder Guard ("I must speak with Awowogei again.") -> throne: the backpack monkey; out; S42 Garkor -> chapter 4 cutscene; S43 sigil
-        // session 11 (audit: after the backpack monkey is handed over at 'awowogei-2', any throw before the sigil resumed here and
+        // (audit: after the backpack monkey is handed over at 'awowogei-2', any throw before the sigil resumed here and
         // failed 'throne: no backpack monkey' x6, a deterministic dead end): no monkey + the journal's Awowogei line 'I have
         // rescued one of the monkeys from the zoo' (mm_awowogei > sent_mission, mm_journal.rs2) = handed over already: out of the
         // hall, Garkor (mm_garkor.rs2 seek_alliance -> mm_garkor_p4 -> chapter 4 cutscene; learned_plan -> the sigil).
@@ -1217,7 +1328,8 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         await talkTo(ELDER, null, 0, [/^I would like to leave now\.$/], () => bot.tile().z <= 2756 && !inDialog(bot), 'leave-hall-2', 60);
         } else if (!inCutZone()) {
             log(bot, t0, `resume: the backpack monkey is with Awowogei already (journal): out of the hall, to Garkor from ${JSON.stringify(bot.tile())}`);
-            if (!greegreeOn()) await wearGreegree();
+            if (!greegreeOn() && bot.slot(GREEGREE) < 0 && process.env.MM_RESUME !== '0') { await getJailed('jail-3'); await escapeJail('escape-3'); await villageWalk(GARKOR_STAND, 'garkor-human', 1); }   // mm-resume
+            else if (!greegreeOn()) await wearGreegree();
             if (inHall()) await talkTo(ELDER, null, 0, [/^I would like to leave now\.$/], () => bot.tile().z <= 2756 && !inDialog(bot), 'leave-hall-2r', 60);
             else if (onBeach(bot.tile()) || (bot.tile().z <= 2765 && bot.tile().x <= 2730)) await ravineGate(true);
         }
@@ -1232,14 +1344,14 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             if (!inDialog(bot)) { const t = bot.tile(); bot.sendRoute([{ x: t.x, z: t.z + 1 }]); bot.queueFlush(); await bot.until(() => inDialog(bot) || back(), 6); }
         } else {
             if (!(await walkOp(bot, GARKOR_STAND, null, () => cheb(bot.tile(), GARKOR_STAND) <= 1, { maxTicks: 200 }))) fail('walk garkor-3');
-            // TEST (session 11 proof): SR_FAIL_AT=mm-ch4-cut stops the talk on the first cutscene page in the cut zone, closes it (as a drop) and throws
+            // TEST (proof): SR_FAIL_AT=mm-ch4-cut stops the talk on the first cutscene page in the cut zone, closes it (as a drop) and throws
             const cutTest = () => process.env.SR_FAIL_AT === 'mm-ch4-cut' && !(globalThis as any).__mmCh4Cut && inCutZone() && inDialog(bot);
             await talkPastMonkey(GARKOR, mt => ({ done: () => cutTest() || monkeyChat() || back() || (handed && sigilNow()), answers: [/.*/], maxTicks: mt, label: 'ch4-start' }), 60, () => { });
             if (cutTest()) { (globalThis as any).__mmCh4Cut = 1; bot.closeModal(); bot.queueFlush(); await bot.tick(1); at('mm-ch4-cut'); }
         }
         if (!(handed && sigilNow() && !away)) { let q = 0; const end = bot.tickCount + 300;
           while (bot.tickCount < end && !(back() && q >= 4)) {
-            // TEST (session 11 proof): SR_FAIL_AT=mm-ch4-cut closes a cutscene page while away (as a drop) and throws
+            // TEST (proof): SR_FAIL_AT=mm-ch4-cut closes a cutscene page while away (as a drop) and throws
             if ((away || inCutZone()) && inDialog(bot) && process.env.SR_FAIL_AT === 'mm-ch4-cut' && !(globalThis as any).__mmCh4Cut) { (globalThis as any).__mmCh4Cut = 1; bot.closeModal(); bot.queueFlush(); await bot.tick(1); at('mm-ch4-cut'); }
             if (inDialog(bot)) { q = 0; for (let k = 0; k < 4; k++) bot.resumeDialogPage(); bot.queueFlush(); } else q++; await bot.tick(1); } }
         if (!back() && !(handed && sigilNow())) fail(`chapter 4 cutscene (away ${away})`);
@@ -1252,7 +1364,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     if (from('demon')) {
         // S44 greegree off, scimitar on, sigil on (10-tick timer -> arena L1 -> allies + demon). Do not act during the ~25 t chain.
         const inArena = () => bot.minusedlevel === 1 && bot.tile().z > 6400;
-        // session 11 fix 291c MM_DEATH_RESUME (CONFIRMED qx42m: a ws 1012 engine restart mid-fight, 39 t offline, 'DIED while
+        // MM_DEATH_RESUME (CONFIRMED a sim run: a ws 1012 engine restart mid-fight, 39 t offline, 'DIED while
         // disconnected' -> Lumbridge, pack 24 -> 3; the fight loop read 'demon out of view' as killed, logged 'demon' AT
         // LUMBRIDGE, then 'final-battle Garkor' and 6 resumes 'wear sigil' at (3220,3218)): out of the arena with neither the
         // sigil nor the staff, the demon kit died with us. A replica sigil needs Waymottin (Zooknock's cave, mm_garkor.rs2) and
@@ -1260,23 +1372,23 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         const fix291c = process.env.MM_DEATH_RESUME !== '0';
         const kitGone = () => !inArena() && bot.count(o2('mm_sigil')) === 0 && !bot.isWorn(o2('mm_sigil')) && bot.count(o2('staff_of_fire')) === 0 && !bot.isWorn(o2('staff_of_fire'));
         if (fix291c && kitGone()) fail(`DIED before the demon was killed: sigil + demon kit lost (no replica-sigil path), pack ${bot.inv().length}`);
-        // fix 310a: the scimitar sits in the pack while the greegree is on (+1 vs before): with a full pack the greegree cannot
+        // the scimitar sits in the pack while the greegree is on (+1 vs before): with a full pack the greegree cannot
         // come off, so leave it on and let the staff wield below swap it out (slot-neutral). No scimitar re-wield here.
         if (!(SCIM_ON && greegreeOn() && bot.free() === 0)) await unwearGreegree(false);
-        else log(bot, t0, `310a: pack full (scimitar held): the staff wield swaps the greegree out`);
-        // session 11 fix 291a MM_STAFF_FIX (INFERRED qx42m: the staff of fire stayed in the pack after the one-shot wield (pack line
+        else log(bot, t0, `pack full (scimitar held): the staff wield swaps the greegree out`);
+        // MM_STAFF_FIX (INFERRED a sim run: the staff of fire stayed in the pack after the one-shot wield (pack line
         // at q+325 'staff_of_fire,...' with the sigil already worn; no server answer logged), so every Fire Wave was refused
         // ('not enough Fire Runes' x75+), the allies alone took the demon 170 -> 96 in 400 t, and the long fight met the 1012
         // drop that killed us): wield with retries and check it; in the fight re-wield whenever it is not worn. =0 reverts.
-        // TEST (MM_STAFF_TEST=1): the first demon attempt skips the pre-fight wield (the qx42 state), so the in-fight check must do it.
+        // TEST (MM_STAFF_TEST=1): the first demon attempt skips the pre-fight wield (the sim run state), so the in-fight check must do it.
         const fix291a = process.env.MM_STAFF_FIX !== '0';
         const STAFF = process.env.MM_DEMON === 'melee' ? 'rune_scimitar' : 'staff_of_fire';
         const staffTest = process.env.MM_STAFF_TEST === '1' && !(globalThis as any).__mmStaffTest;
-        if (staffTest) { (globalThis as any).__mmStaffTest = 1; log(bot, t0, `TEST 291a: ${STAFF} wield skipped`); }
+        if (staffTest) { (globalThis as any).__mmStaffTest = 1; log(bot, t0, `TEST: ${STAFF} wield skipped`); }
         else {
             await wield(bot, [STAFF]);
             for (let k = 0; fix291a && k < 4 && !bot.isWorn(o2(STAFF)) && bot.slot(STAFF) >= 0; k++) {
-                log(bot, t0, `fix 291a: ${STAFF} not worn after the wield (try ${k + 1}): again`);
+                log(bot, t0, `${STAFF} not worn after the wield (try ${k + 1}): again`);
                 if (bot.chatModalId !== -1) { bot.closeModal(); bot.queueFlush(); await bot.tick(1); }
                 await wield(bot, [STAFF]);
             }
@@ -1287,26 +1399,32 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // timer, twice (MM_SIGIL_RESUME=0 reverts)
         for (let k = 0; k < 2 && process.env.MM_SIGIL_RESUME !== '0' && !(await bot.until(inArena, 40)); k++) {
             log(bot, t0, `sigil teleport not yet (try ${k + 1}): re-wearing the sigil`);
+            if (process.env.MM_SEAL !== '0' && bot.free() < 1) {   // mm-seal: with a full pack the sigil does not come off, so its timer never starts again
+                const s = bot.inv().find(x => x.obj === o2('shark'));
+                if (s) { if (bot.stat('hitpoints').level - bot.stat('hitpoints').cur >= 20) bot.opHeld1(s.obj, s.slot); else bot.dropItem(s.obj, s.slot); bot.queueFlush(); await bot.until(() => bot.free() > 0, 5); }
+            }
+            const t9 = bot.tickCount;
             bot.unequipItem(o2('mm_sigil')); bot.queueFlush(); await bot.until(() => !bot.isWorn(o2('mm_sigil')), 4);
+            if (process.env.MM_SEAL !== '0') log(bot, t0, `sigil off ${!bot.isWorn(o2('mm_sigil'))}, free ${bot.free()}, modal ${bot.chatModalId}/${bot.mainModalId}, msgs ${msgsSince(bot, t9 - 40).slice(-3).join(' | ')}`);
             bot.opHeld2(o2('mm_sigil'), bot.slot('mm_sigil')); bot.queueFlush(); await bot.until(() => bot.isWorn(o2('mm_sigil')), 4);
         }
         if (!(await bot.until(inArena, 40))) fail('sigil teleport');
         at('arena');
         // S45 melee with Protect from Magic (spells do 0; its melee still lands at defence 1: eat)
         want = 'protectfrommagic';
-        // session 11 fix 297 (qx56m: DIED in the demon fight holding 10 sharks; hp 69 -> 38 -> 17 -> 10 -> 5 -> 0 in 40 t parked
+        // (DIED in the demon fight holding 10 sharks; hp 69 -> 38 -> 17 -> 10 -> 5 -> 0 in 40 t parked
         // at 2699,9168 = 1 tile from the demon's body, every eat 'NOT eaten' and no step taken (ops silently discarded).
         // CONFIRMED: auto_retaliate.rs2 playerhit_n_retaliate p_opnpc(2) after every demon cast re-targets us onto the demon
         // with the staff (melee) and walks us into its melee range (mm_demon.rs2: npc_range < 3 -> 50% melee, strength 170,
         // no prayer against it); there the kite branch ran up to 168 findLongPath searches EVERY tick. INFERRED (engine log
-        // 'tick 29500: 74/500 ticks ran on the 200 ms deadline without an ack (qx56m 74)', the death window): that CPU made the
+        // 'tick 29500: 74/500 ticks ran on the 200 ms deadline without an ack (a sim run 74)', the death window): that CPU made the
         // client fall tens of ticks behind the server, so it read hp 38 while the server player was already dying and every
         // eat/step landed during the death delay):
         //   297a MM_DEMON_NORETAL: auto-retaliate OFF for the magic demon fight (back on afterwards; cleanup also restores it).
         //   297b MM_KITE_FAST: kite search at most every 2 t, nearest candidates first, <= 12 path searches; slow searches logged.
         //   297c MM_DEMON_ADJ_EAT: in its melee range eat at 85% (one melee hit can be ~30).
         // =0 reverts each. TEST MM_DEMON_TEST=1: the first 12 t of the fight walk INTO the demon's melee range with
-        // auto-retaliate ON (the qx56 state), then the normal loop must get out and eat.
+        // auto-retaliate ON (the sim run state), then the normal loop must get out and eat.
         const MAGIC_D = process.env.MM_DEMON !== 'melee';
         const fix297a = process.env.MM_DEMON_NORETAL !== '0' && MAGIC_D, fix297b = process.env.MM_KITE_FAST !== '0';
         const fix297c = process.env.MM_DEMON_ADJ_EAT !== '0';
@@ -1316,17 +1434,17 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         let testFrom = process.env.MM_DEMON_TEST === '1' ? 0 : -1, testInside = -1, testAtt = -99, demonSeenAt = -1;
         if (fix297a) await setRetaliate(false);
         demonAdjacent = false; demonEat297 = fix297c;
-        let killed = false, lastOp = -99, seen = false, lastWield = -99, rewields = 0; const end = bot.tickCount + 900;
+        let killed = false, lastOp = -99, seen = false, lastWield = -99, rewields = 0; const end = bot.tickCount + 1400;
         try {
         while (bot.tickCount < end) {
             if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); }
-            // 291c: out of the arena (death / a lost teleport) the demon is merely out of view, not killed
+            // out of the arena (death / a lost teleport) the demon is merely out of view, not killed
             if (fix291c && !inArena()) { if (kitGone()) fail(`DIED in the demon fight: sigil + demon kit lost, pack ${bot.inv().length}`); fail('jungle demon: out of the arena'); }
             const d = npc(bot, DEMON);
             if (d && demonSeenAt < 0) demonSeenAt = bot.tickCount;
             // TEST 297 window (see testFrom above)
             if (testFrom === 0 && d && demonSeenAt >= 0 && bot.tickCount - demonSeenAt >= 40) {
-                testFrom = bot.tickCount; log(bot, t0, 'TEST 297: melee the demon with auto-retaliate on (the qx56 state)');
+                testFrom = bot.tickCount; log(bot, t0, 'TEST: melee the demon with auto-retaliate on');
                 bot.ifButton(150); bot.queueFlush();
             }
             if (testFrom > 0 && d) {
@@ -1338,14 +1456,14 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
                     demonAdjacent = bd < 3;
                     await bot.tick(1); continue;
                 }
-                log(bot, t0, `TEST 297: done, ${testInside >= 0 ? `${bot.tickCount - testInside} t in melee range` : 'never in melee range'}, hp ${bot.stat('hitpoints').cur}, retaliate ${bot.getVarp(172) === 1 ? 'off' : 'on'}`);
+                log(bot, t0, `TEST: done, ${testInside >= 0 ? `${bot.tickCount - testInside} t in melee range` : 'never in melee range'}, hp ${bot.stat('hitpoints').cur}, retaliate ${bot.getVarp(172) === 1 ? 'off' : 'on'}`);
                 testFrom = -1;
             }
-            // 297a: the button sent on arrival can land in the cutscene's p_delay and be dropped (qyy01): keep re-sending it
+            // the button sent on arrival can land in the cutscene's p_delay and be dropped: keep re-sending it
             if (fix297a && bot.getVarp(172) !== 1 && bot.tickCount - lastRet >= 3) { bot.ifButton(151); bot.queueFlush(); lastRet = bot.tickCount; retSends++; }
-            // 291a: re-wield the staff whenever it is not worn (a discarded wear; TEST: the skipped one)
+            // re-wield the staff whenever it is not worn (a discarded wear; TEST: the skipped one)
             if (fix291a && !bot.isWorn(o2(STAFF)) && bot.slot(STAFF) >= 0 && bot.tickCount - lastWield >= 4) {
-                if (++rewields <= 3) log(bot, t0, `fix 291a: ${STAFF} not worn in the fight: wield (#${rewields})`);
+                if (++rewields <= 3) log(bot, t0, `${STAFF} not worn in the fight: wield (#${rewields})`);
                 bot.opHeld2(o2(STAFF), bot.slot(STAFF)); bot.queueFlush(); lastWield = bot.tickCount;
             }
             if (d) {
@@ -1355,7 +1473,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
                 const me = bot.tile();
                 demonAdjacent = boxDist(me) < 3;
                 if (MAGIC && boxDist(me) < 3) {   // keep >= 3 tiles from its 3x3 body: it then only casts (Protect from Magic: 0)
-                    // 297b: one search per 2 t, nearest candidates first, at most 12 path searches (old: up to 168 every tick)
+                    // one search per 2 t, nearest candidates first, at most 12 path searches (old: up to 168 every tick)
                     if (!fix297b || bot.tickCount - lastKite >= 2) {
                     const n = await nav(); let best: Tile[] | null = null; const w0 = Date.now(); let calls = 0;
                     const cands: Tile[] = [];
@@ -1415,7 +1533,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         if (bot.tile().z > 6400) fail('zooknock final teleport');
         at('out-of-arena');
     }
-    // session 11 fix 375 MM_OFFATOLL_STAGE (qx242m: after the demon kill a ravine archer's knockout (mm_archer.rs2:51,
+    // MM_OFFATOLL_STAGE (after the demon kill a ravine archer's knockout (mm_archer.rs2:51,
     // strongqueue with the arrow's flight delay, then p_delay 2+3 -> jail telejump) landed AFTER the Varrock teleport
     // (law 3 -> 2): inVarrock() held, the young tree was op'd from the jail for 180 t -> 'young tree', and the resume went
     // to 'demon' = the sigil, which never fires once %mm_main >= mm_defeated_demon (mm_demon.rs2:18): 'sigil teleport' x5,
@@ -1426,7 +1544,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         const fix375 = process.env.MM_OFFATOLL_STAGE !== '0';
         const jailed = () => fix375 && inJail(bot.tile());
         // off the atoll: Varrock teleport -> young tree -> Tree Gnome Village -> stronghold (no village walk, no jail risk)
-        // (, mk A/B seed 4611: a village guard knocked us out while the spell was cast: the jail telejump moved us
+        // (mk A/B seed 4611: a village guard knocked us out while the spell was cast: the jail telejump moved us
         // > 8 tiles, so tele() said ok, and the young tree was op'd from the jail cell for 180 t -> 'young tree'. Check that
         // we are in Varrock; from the jail: escape and cast again.)
         const inVarrock = () => cheb(bot.tile(), { x: 3213, z: 3424 }) <= 20;
@@ -1439,7 +1557,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             }
             if (!inVarrock()) fail(`varrock teleport (at ${JSON.stringify(bot.tile())})`);
             for (let k = 0; k < 3 && !ok && !jailed(); k++) { opLocGo(bot, locAt(1317, 3177, 3506), 1); bot.queueFlush(); ok = await drive(bot, () => (cheb(bot.tile(), { x: 2543, z: 3168 }) <= 4 && !inDialog(bot)) || jailed(), [/^Yes please\.$/], 60) && !jailed(); }
-            if (!ok && jailed()) log(bot, t0, `fix 375: jailed after the Varrock teleport (a late knockout) at ${JSON.stringify(bot.tile())}: escape and cast again (round ${r + 1})`);
+            if (!ok && jailed()) log(bot, t0, `jailed after the Varrock teleport (a late knockout) at ${JSON.stringify(bot.tile())}: escape and cast again (round ${r + 1})`);
         }
         if (!ok) fail('young tree');
         ok = false;
@@ -1449,9 +1567,9 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
     }
     if (from('reward')) {
         // S47 Narnode (>= 3 free slots) -> coins + diamonds, quest complete (queued); S48 Daero: training option 2
-        // fix 310a: the carried scimitar can cost one more slot here: drop up to 3 spent quest items (was 1) until 3 are free
+        // the carried scimitar can cost one more slot here: drop up to 3 spent quest items (was 1) until 3 are free
         for (let k = 0; k < (SCIM_ON ? 3 : 1) && bot.free() < 3; k++) { const junk = bot.inv().find(x => [o2('mm_gnome_royal_seal'), o2('mm_amulet_of_monkey_speak'), o2(GREEGREE)].includes(x.obj)); if (!junk) break; const f0 = bot.free(); bot.dropItem(junk.obj, junk.slot); bot.queueFlush(); await bot.tick(1); if (SCIM_ON) await bot.until(() => bot.free() > f0, 3); }
-        // session 11 fix 271 MM_REWARD_RESUME (qyj03: 'narnode-reward dialog' x6; the 1st try got the qp, then daero-training
+        // MM_REWARD_RESUME ('narnode-reward dialog' x6; the 1st try got the qp, then daero-training
         // failed; every retry re-read qp0 AFTER the quest was complete, so 'qp > qp0' could never come true and Narnode only
         // said 'Good of you to stop by' (mm_narnode.rs2:2-8)): a resume at 'reward' reads the journal first ('QUEST COMPLETE'
         // = skip Narnode; 'enrolled in the Royal Guard training' = skip Daero too), Narnode's post-quest line also counts as
@@ -1472,7 +1590,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
         // reports and points us to Daero (mm_narnode.rs2:14-40, no fall-through to mm_narnode_reward); the reward (and the qp)
         // comes on the next talk. talkTo re-ops only while no dialog has opened, so it waited out the first talk for 120 t.
         const reported = () => [...bot.ifText.values()].some(t => /mandatory training programme|in charge of the training programme/.test(t));
-        // session 9 (allchaos qu05m: 'narnode-report dialog' with a crowd trade's texts on screen, then every resume went back to
+        // (a chaos run: 'narnode-report dialog' with a crowd trade's texts on screen, then every resume went back to
         // 'demon' and the sigil): a report talk that did not show its line is not fatal: the reward talk (done = quest points)
         // follows anyway. MM_REPORT_SOFT=0 reverts.
         if (process.env.MM_REPORT_SOFT === '0') await talkTo(NARNODE, NARNODE_AT, 0, [/.*/], () => (bot.getVarp(101) > qp0 || reported()) && !inDialog(bot), 'narnode-report', 120);
@@ -1490,12 +1608,12 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
             m.ok = bot.stat('defence').xp > def0;
         } else {
             if (!narnodeDone() && !(bot.getVarp(101) > qp0)) {
-                // a reward that was given but whose queued quest-complete script waits behind an open modal (qyj01): close, give it 3 t
+                // a reward that was given but whose queued quest-complete script waits behind an open modal: close, give it 3 t
                 bot.closeModal(); bot.queueFlush(); await bot.until(() => bot.getVarp(101) > qp0, 3);
             }
             if (!narnodeDone() && !(bot.getVarp(101) > qp0)) await talkTo(NARNODE, NARNODE_AT, 0, [/.*/], () => (bot.getVarp(101) > qp0 || postComplete()) && !inDialog(bot), 'narnode-reward', 120);
             // the quest-complete scroll + the queued 'sign up for training' chat (mm_narnode.rs2 mm_complete_dialogue) play out
-            // HERE, not on the way to Daero, where they ate the Daero talk (qyj03, INFERRED): page them until 4 t quiet (<= 24 t)
+            // HERE, not on the way to Daero, where they ate the Daero talk (INFERRED): page them until 4 t quiet (<= 24 t)
             for (let k = 0, q = 0; k < 24 && q < 4; k++) {
                 if (bot.mainModalId !== -1) { bot.closeModal(); bot.queueFlush(); q = 0; }
                 else if (inDialog(bot)) { bot.resumeDialogPage(); bot.queueFlush(); q = 0; }
@@ -1503,7 +1621,7 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
                 await bot.tick(1);
             }
             await closeMain();
-            failHook('mm-reward-got');   // TEST mark (fix 271 proof): quest complete, Daero not yet talked to = the qyj03 state
+            failHook('mm-reward-got');   // TEST mark (proof): quest complete, Daero not yet talked to = the sim run state
             if (!trainedJ) {
                 const def0 = bot.stat('defence').xp;
                 for (let k = 0; k < 2 && !(bot.stat('defence').xp > def0); k++) {
@@ -1512,13 +1630,13 @@ export async function monkeyMadnessLeg(bot: SpeedBot, o: { verbose?: boolean; st
                         await talkTo(DAERO, DAERO_BAR, 1, [/^Focus on improving attack and defence techniques\.\.\.$/], () => bot.stat('defence').xp > def0 && !inDialog(bot), 'daero-training', 120);
                     } catch (e) {
                         if (k === 1) throw e;
-                        log(bot, t0, `fix 271: daero-training try ${k + 1} failed (${(e as Error).message.slice(0, 80)}): close + re-talk`);
+                        log(bot, t0, `daero-training try ${k + 1} failed (${(e as Error).message.slice(0, 80)}): close + re-talk`);
                         dismiss(bot); bot.queueFlush(); await bot.tick(2);
                     }
                 }
                 await closeMain();
                 m.ok = bot.stat('defence').xp > def0;
-            } else log(bot, t0, 'fix 271: journal says the Daero training is done: skip it');
+            } else log(bot, t0, 'journal says the Daero training is done: skip it');
         }
     }
     stopSafety();
